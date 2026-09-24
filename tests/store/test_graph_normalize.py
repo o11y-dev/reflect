@@ -370,7 +370,7 @@ def test_rebuild_graph_adds_semantic_workflow_nodes(tmp_path):
         conn.execute(
             """
             INSERT INTO specs(id, repo_id, title, status, owner, source_path, created_at, updated_at)
-            VALUES ('spec-1', 'repo-1', 'SQL report parity', 'active', 'semyont', 'docs/specs/sql-report-parity.md', ?, ?)
+            VALUES ('spec-1', 'repo-1', 'SQL report parity', 'active', 'fixture-owner', 'docs/specs/sql-report-parity.md', ?, ?)
             """,
             (now, now),
         )
