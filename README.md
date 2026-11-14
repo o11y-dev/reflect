@@ -346,6 +346,148 @@ An approved-but-uninstalled workflow is never selected as executable guidance.
 Workflow identity comes from contract semantics; a title or wording edit alone
 does not invent a new procedure.
 
+### UI: turn an Inbox finding into a workflow
+
+1. Open **Inbox** and inspect **View Task Evidence** on a finding.
+2. Select **Create workflow from finding**. If a workflow is already linked,
+   use **Open Linked Workflow** instead.
+3. Edit the draft instructions and verification steps, and select the target
+   project folder. Reflect retains the server-resolved finding evidence,
+   project scope, target metric and baseline link. These describe the observed
+   problem; they do not prove the proposed instructions will help.
+4. Select **Save draft and preview**, inspect the exact project file changes,
+   then explicitly select **Enable workflow**. Saving a draft does not install it.
+5. Run comparable tasks in that project. Use **Skills → Where used** to inspect
+   captured usage, and **Impact** to inspect the baseline, subsequent executions,
+   comparison and exclusion reasons.
+
+For example, a finding about repeated tool failures can become a procedure to
+inspect the failure, change the relevant input or state, and verify recovery
+before retrying. Treat those instructions as a proposed intervention until
+captured executions support a comparison.
+
+**Workflows → Create workflow** also accepts standalone instructions, but does
+not automatically attach an Inbox finding or its baseline. Use the Inbox action
+when you want to preserve that connection. Conflicting saves keep your edits;
+open the existing linked draft to review the difference.
+
+### CLI: inspect, enable and monitor the same workflow
+
+Replace the uppercase IDs with IDs returned by Reflect. Run preview and apply
+from the target project directory; the CLI uses the current working directory.
+
+```bash
+cd /path/to/project
+reflect improve --path .                    # inspect findings for this project
+reflect improve OBSERVATION_ID --json       # inspect a selected finding
+reflect workflows list                     # includes drafts created in the UI
+reflect workflows show WORKFLOW_ID          # instructions and exact file diff
+reflect workflows apply WORKFLOW_ID         # explicitly enable after review
+reflect skills                             # find the registered skill ID
+reflect skills show SKILL_ID --json         # versions, installs and captured usage
+reflect impact --workflow-id WORKFLOW_ID --json
+reflect workflows rollback WORKFLOW_ID      # optional: undo the installation
+```
+
+The CLI currently has **no create-from-finding or dismiss/restore command**.
+Use the Inbox for those actions, then continue with the shared workflow ID in
+the CLI. `reflect workflows add SKILL.md` imports an existing skill as a pending
+draft; it does not attach a finding's metric or baseline. Its `--from-workflow ID`
+option links bounded source-session evidence from an existing workflow, not
+the full finding-to-impact relationship.
+
+### Generate skills and monitor their use
+
+Agent-assisted discovery proposes reusable instructions from captured work;
+it does not install them. Choose a supported, locally available agent CLI:
+
+```bash
+reflect skills discover --agent codex --period week
+reflect skills show SKILL_ID --json
+# After explicitly reviewing the draft, from the target project:
+reflect skills apply SKILL_ID
+```
+
+For a particular detected loop, use `reflect loops show LOOP_ID --json`, then
+`reflect loops build LOOP_ID --agent codex` to generate a pending draft from its
+bounded evidence. Discovery and loop building are separate from creating a
+draft for a selected Inbox finding.
+
+You can also author a `SKILL.md` and stage it with
+`reflect workflows add ./SKILL.md`. For example:
+
+```markdown
+---
+name: verify-before-retry
+description: Use after a failed tool call before retrying the same operation.
+---
+1. Inspect the error and confirm the intended operation and target.
+2. Identify and change the failed precondition or input before retrying.
+3. Retry once and verify the result; stop and report the blocker if it persists.
+```
+
+This example is a proposed procedure, not evidence of effectiveness. Review the
+returned workflow ID with `reflect workflows show ID` before applying it.
+
+After subsequent work, inspect **Skills → Where used** or
+`reflect skills show SKILL_ID --json`. Use `reflect skills sync` explicitly to
+reconcile files and registry state; plain `reflect skills` is read-only. Use
+`reflect refresh` explicitly when fresh telemetry analysis is needed. Discovery
+can request that preparation with `--refresh`; it otherwise uses existing
+prepared evidence and may require waiting for an active refresh.
+
+With the packaged Reflect skill and MCP configured, an example request is:
+
+> Inspect this project's repeated failures, show the supporting executions,
+> and propose a reusable skill for review. After I enable it, show where it was
+> used and whether comparable task outcomes changed. Explain any missing baseline.
+
+The skill uses `reflect_context` to retrieve eligible guidance at task start,
+`reflect_record_milestone` for contracted checkpoints, and `reflect_complete`
+after validation. `reflect_skills` and `reflect_impact` inspect the registry and
+comparison evidence. These tool calls do not automatically authorize installation.
+
+**Installation, observed usage and measured improvement are different states.**
+A skill read or reported use does not prove adherence or causality. Impact needs
+a supported metric, an identifiable project/task scope, a usable pre-install
+baseline and enough comparable post-install executions. It can remain collecting
+evidence or explicitly unmeasurable; missing evidence is never a zero or a saving.
+
+### Explore the evidence ontology graph
+
+Open **Explore → Graph** to inspect captured relationships, or use the skill's
+**Where used** view for usage linked to sessions and executions. The ontology
+defines allowed entity and relationship types; it validates graph structure,
+not whether a relationship proves success.
+
+This subset uses the actual relationship names:
+
+```mermaid
+flowchart LR
+    Agent -->|ran_session| Session
+    Session -->|worked_in_repo| Repo
+    Session -->|used_skill| Skill
+    Session -->|has_execution| Execution
+    Session -->|executed_tool_call| ToolCall
+    Execution -->|checked_by| ToolCall
+    ToolCall -->|instance_of_tool| Tool
+    ToolCall -->|touched_path| Path
+```
+
+Other supported entities include workspaces, folders, MCP servers, subagents,
+specifications, memories and outcomes. See the canonical
+[ontology vocabulary](src/reflect/store/graph_ontology.py) for allowed endpoints.
+Graph views are filtered and bounded, so a missing displayed edge does not prove
+that an event never occurred. Follow source evidence and verification timestamps;
+a later relevant edit can invalidate an earlier check.
+
+Findings, workflow approvals and impact comparisons are linked application
+records, not additional node types in this ontology. Use the finding evidence
+ledger and Impact comparison for that lifecycle. The graph helps trace what
+happened; it does not replace the before/after measurement. There is currently
+no dedicated `reflect graph` CLI command; use the browser graph and the CLI/MCP
+evidence inspection commands above.
+
 ## Reflect MCP
 
 `reflect-mcp` is a local stdio MCP server. Its main tools are:
