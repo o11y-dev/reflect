@@ -2473,6 +2473,51 @@ def doctor(ctx) -> None:
         _run_doctor()
 
 
+@doctor.command("sessions")
+@click.option("--agent", type=click.Choice(["codex", "cursor"]), default="codex", show_default=True)
+@click.option("--date", "selected_date", type=click.DateTime(formats=["%Y-%m-%d"]),
+              help="Native creation, latest update, or timestamped activity on this local day (default: today).")
+@click.option("--db-path", type=click.Path(path_type=Path), default=REFLECT_HOME / "state" / "reflect.db")
+@click.option("--json", "as_json", is_flag=True, help="Emit the full session comparison as JSON.")
+def doctor_sessions(agent: str, selected_date: datetime | None, db_path: Path, as_json: bool) -> None:
+    """Locate native sessions in the published default dashboard.
+
+    The date selects local native records. The dashboard comparison uses the
+    current configured window across all agents and its first 50 matches.
+    Creation and latest-update metadata can omit intermediate historical activity.
+    """
+    from reflect.session_diagnostics import SessionDiagnosticError, diagnose_sessions
+
+    try:
+        report = diagnose_sessions(db_path, agent, (selected_date or datetime.now()).date())
+    except SessionDiagnosticError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        echo_json(report)
+        return
+    click.echo(f"{agent} · {report['date']} · {report['native_count']} native sessions")
+    click.echo(f"{report['day_start']} to {report['day_end']} (exclusive)")
+    click.echo(report["day_evidence"])
+    if publication := report["publication"]:
+        click.echo(f"Published {publication['completed_at']} · {publication['generation']}")
+        scope = report["dashboard"]
+        click.echo(f"Default Sessions · all agents · {scope['range_days']} days · "
+                   f"{scope['page_rows']} of {scope['total_matching']} matches · {scope['ancestor_rows']} additional parents")
+    else:
+        click.echo("No completed snapshot has been published.")
+    if report["undated_native_count"]:
+        click.echo(f"{report['undated_native_count']} native IDs lack date evidence.")
+    for warning in report["warnings"]:
+        click.echo(warning)
+    for status, count in report["counts"].items():
+        click.echo(f"{status.replace('_', ' ')}  {count}")
+    for row in report["sessions"]:
+        parent = f"  parent {row['parent_session_id']}" if row.get("parent_session_id") else ""
+        newer = "  newer native activity" if row.get("day_activity_after_publication") else ""
+        reason = f"  {row['reason'].replace('_', ' ')}" if row.get("reason") else ""
+        click.echo(f"{row['session_id']}  {row['status'].replace('_', ' ')}{parent}{reason}{newer}")
+
+
 def _delivery_agent_key(value: object) -> str:
     return normalize_agent_key(value)
 

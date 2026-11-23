@@ -629,6 +629,7 @@ def build_dashboard_payload(
         list_sessions,
         select_session_scope,
         session_first_prompts,
+        session_navigation_parents,
     )
 
     days = 1 if range_name == "24h" else (
@@ -659,8 +660,10 @@ def build_dashboard_payload(
             }
         page = list_sessions(conn, session_ids={row["id"] for row in nav_sessions}, limit=limit, offset=offset)
         sessions_page = page.model_dump()
-        session_rows = sessions_page["rows"]
-        first_prompts = session_first_prompts(conn, {row.session_id for row in page.rows})
+        visible_ids = {row.session_id for row in page.rows}
+        parent_rows = session_navigation_parents(conn, visible_ids)
+        session_rows = [*sessions_page["rows"], *(row.model_dump() for row in parent_rows)]
+        first_prompts = session_first_prompts(conn, visible_ids | {row.session_id for row in parent_rows})
         scoped_overview = aggregate_session_scope(conn, scoped_session_ids)
         period_activity = None
         if date_from and date_to:
@@ -695,6 +698,8 @@ def build_dashboard_payload(
     sessions = [session_card_from_row(dict(row), first_prompt=first_prompts.get(str(row["session_id"]), ""),
         measurement=measurement["sessions"].get(str(row["session_id"])),
         cost_scope=measurement["scope"]["kind"] if str(row["session_id"]) in measurement["sessions"] else "session_lifetime") for row in session_rows]
+    for session in sessions[len(page.rows):]:
+        session["navigation_context"] = True
     # The overview is computed before navigation pagination. Usage is event-scoped.
     scoped_overview.update(input_tokens=measurement["totals"]["input_tokens"],
         output_tokens=measurement["totals"]["output_tokens"],
