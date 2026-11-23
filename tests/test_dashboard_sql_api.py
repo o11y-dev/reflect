@@ -1095,6 +1095,38 @@ def test_dashboard_totals_and_search_include_sessions_beyond_navigation_page(tmp
     assert older["sessions"][0]["id"] == "population-504"
 
 
+def test_dashboard_keeps_parents_with_children_across_page_and_search_boundaries(tmp_path):
+    from reflect.dashboard_queries import build_dashboard_payload
+
+    db_path = tmp_path / "reflect.db"
+    _seed_sql_report_db(db_path)
+    conn = connect_sqlite(db_path)
+    try:
+        for sid, title, parent, started in (
+            ("root", "Original session", None, "2026-04-01"),
+            ("worker", "Review worker", "root", "2026-04-02"),
+            ("review", "Review leaf", "worker", "2026-05-02"),
+        ):
+            conn.execute("""INSERT INTO sessions(id,agent_id,title,parent_session_id,started_at,status,
+                input_tokens,created_at,updated_at) VALUES(?,'agent-codex',?,?,?,'completed',10,?,?)""",
+                (sid, title, parent, started, started, started))
+        conn.commit()
+    finally:
+        conn.close()
+
+    for term, total in (("", 4), ("review leaf", 1)):
+        payload = build_dashboard_payload(db_path, limit=1, q=term, lazy_all_tabs=True,
+                                          include_comparison=False)
+        assert payload["session_list_total"] == payload["sqlite"]["overview"]["session_count"] == total
+        assert [row["session_id"] for row in payload["sqlite"]["sessions"]["rows"]] == ["review"]
+        cards = {row["id"]: row for row in payload["sessions"]}
+        assert set(cards) == {"review", "worker", "root"}
+        assert cards["review"].get("navigation_context") is not True
+        assert cards["worker"]["navigation_context"] is True
+        assert cards["worker"]["parent_session_id"] == "root"
+        assert cards["root"]["navigation_context"] is True
+
+
 def test_dashboard_minimal_snapshot_skips_all_tab_builders(tmp_path, monkeypatch):
     from reflect.dashboard_queries import build_dashboard_payload
 

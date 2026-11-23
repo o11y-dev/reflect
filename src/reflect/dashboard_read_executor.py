@@ -14,7 +14,8 @@ def read_revision(db_path: Path, operation: ReadOperation) -> tuple[str, ...]:
     from reflect.store.snapshots import SnapshotReadContext
     with SnapshotReadContext(db_path) as context:
         revision = context.review_state.revision if context.review_state else 0
-        return (context.snapshot.generation, str(revision))
+        revision_key = (context.snapshot.generation, str(revision))
+        return (*revision_key, "session-last-activity-v2") if operation == "dashboard" else revision_key
 
 
 class DashboardReadBusyError(RuntimeError):

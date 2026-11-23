@@ -12,6 +12,8 @@
 
 ### Added
 
+- Compare local Codex and Cursor session records with the published Sessions page using `reflect doctor sessions`.
+
 - Durable local backend jobs and authenticated loopback API, with process-isolated refresh, crash recovery, and published evidence generations.
 
 - Create a workflow directly from an Inbox finding, retaining its server-resolved evidence, repository scope and measurement metric through preview and enablement. Existing linked workflows are reused; proposed instructions remain explicitly unverified.
@@ -45,6 +47,8 @@
 
 ### Fixed
 
+- Sessions shows resumed conversations by last observed activity and groups standalone Codex tool transport traces in an expandable table. Codex workers use their saved role and nickname when a chat name is missing.
+
 - Recover Codex request usage and estimates from OTLP logs when a session’s earlier trace records carry no usage.
 
 - Recognize the current OpenTelemetry cache-write token attribute when normalizing input usage for pricing.
@@ -58,6 +62,7 @@
 - Restore captured prompt previews in the Sessions list and search by saved titles or captured prompts. Group linked child sessions under expandable parent rows and label Codex auto-reviews.
 - Explain missing session costs by distinguishing uncaptured tokens, usage outside the selected dates, and unresolved pricing for Codex auto-reviews.
 - Link Codex subagent and auto-review sessions to their recorded parent threads, including retained sessions and parents imported later.
+- Keep parent rows with their matching child sessions when the Sessions page would otherwise split them.
 - Run asynchronous skill discovery and loop builds from the invoking project directory so Codex CLI trust checks use the user's repository instead of the backend server's working directory.
 - Retain accepted task receipts until their completed evidence generation is published, and journal workflow file changes for crash recovery.
 

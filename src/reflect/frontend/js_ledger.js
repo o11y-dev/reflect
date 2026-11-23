@@ -1319,7 +1319,7 @@ function sqlTab(name){
   return ((D.sqlite && D.sqlite.tabs) || {})[name] || {};
 }
 
-let filteredDashboardSessions = (D.sessions || []).slice();
+let filteredDashboardSessions = (D.sessions || []).filter(session => !session.navigation_context);
 let dashboardSelectedSessionId = currentParams().get('session') || '';
 const lazySqlTabRequests = new Map();
 const exploreViewStates = new Map([['usage', 'ready']]);

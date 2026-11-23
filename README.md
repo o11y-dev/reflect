@@ -72,6 +72,21 @@ report server for login startup; pass `--no-autostart` to opt out.
 configuration from an observed event, an ingested session, and reconciled
 logical calls.
 
+If a conversation seems to be missing from **Sessions**, compare its native
+record with the published dashboard using the local calendar date:
+
+```bash
+reflect doctor sessions --agent codex
+reflect doctor sessions --agent cursor --date 2026-11-18 --json
+```
+
+The date uses native creation, latest update, and available transcript timestamps.
+A day between creation and the latest update may have incomplete evidence.
+The command inspects the current publication without starting a refresh. A
+session can be present under a collapsed parent, beyond the first 50 matching
+rows, or outside the dashboard’s current date range. The date selects the
+native records to check; the dashboard comparison uses its configured range.
+
 ### Ask through your agent
 
 Use Reflect in the agent where the work is already happening:
@@ -656,6 +671,16 @@ poetry run reflect --demo
 poetry run reflect doctor
 poetry run pytest tests/test_dashboard_sql_api.py -q
 poetry run pytest -q
+```
+
+The `sessions-browser` PR job installs Reflect and opens its packaged dashboard
+in Chromium. To run that check locally, use a fresh virtual environment in the
+repository and run:
+
+```bash
+python -m pip install ".[test,e2e]"
+python -m playwright install chromium
+python -I -m pytest -q --no-cov e2e/test_installed_sessions.py
 ```
 
 The browser is authored in `src/reflect/frontend/`. Regenerate both shipped

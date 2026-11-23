@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections import defaultdict
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import yaml
 
 from reflect.agent_capabilities import get_agent_capability
 from reflect.opencode_store import OpenCodeSessionStore, opencode_database_path
-from reflect.utils import _json_loads, _load_json_lines
+from reflect.utils import _json_dumps, _json_loads, _load_json_lines
 
 _TITLE_LIMIT = 200
 _METADATA_LIMIT = 64 * 1024
@@ -23,22 +24,23 @@ def _title(value: object) -> str:
     return " ".join(value.split())[:_TITLE_LIMIT] if isinstance(value, str) else ""
 
 
-def _cursor_title(directory: Path) -> str:
+def cursor_chat_metadata(directory: Path) -> Iterator[tuple[str, object, object]]:
+    """Yield only the display label and native creation/update milliseconds."""
     try:
         with (directory / "meta.json").open("rb") as stream:
             data = stream.read(_METADATA_LIMIT + 1)
         if len(data) <= _METADATA_LIMIT:
             metadata = _json_loads(data)
-            if isinstance(metadata, dict) and (title := _title(metadata.get("title"))):
-                return title
+            if isinstance(metadata, dict):
+                yield _title(metadata.get("title")), metadata.get("createdAtMs"), metadata.get("updatedAtMs")
     except (OSError, ValueError):
         pass
 
     # The SQLite store contains chat blobs and private keys. Read only the
-    # bounded metadata record and return only its name.
+    # bounded metadata record and project only the public fields above.
     path = directory / "store.db"
     if not path.is_file():
-        return ""
+        return
     try:
         uri = path.resolve().as_uri() + "?mode=ro"
         # A closed chat can be read without creating WAL sidecars.
@@ -53,10 +55,13 @@ def _cursor_title(directory: Path) -> str:
             payload = row[0]
             metadata = _json_loads(payload if payload.lstrip().startswith("{") else bytes.fromhex(payload))
             if isinstance(metadata, dict):
-                return _title(metadata.get("name"))
+                yield _title(metadata.get("name")), metadata.get("createdAt"), metadata.get("updatedAt")
     except (OSError, ValueError, sqlite3.Error):
         pass
-    return ""
+
+
+def _cursor_title(directory: Path) -> str:
+    return next((name for name, _, _ in cursor_chat_metadata(directory) if name), "")
 
 
 def _cursor_titles(home: Path, ids: set[str]) -> dict[str, str]:
@@ -77,6 +82,27 @@ def _codex_titles(home: Path, ids: set[str]) -> dict[str, str]:
                 titles[session_id] = title
     except (OSError, ValueError):
         pass
+    missing = ids - titles.keys()
+    if missing:
+        # The thread name and role are display metadata. The title and preview
+        # columns may contain raw user text even in metadata-only capture.
+        path = home / "state_5.sqlite"
+        if path.is_file():
+            uri = path.resolve().as_uri() + "?mode=ro"
+            if not path.with_name(path.name + "-wal").exists():
+                uri += "&immutable=1"
+            try:
+                with closing(sqlite3.connect(uri, uri=True, timeout=0.05)) as conn:
+                    for sid, name, role, nickname in conn.execute(
+                        "SELECT id, name, agent_role, agent_nickname FROM threads "
+                        "WHERE id IN (SELECT value FROM json_each(?))",
+                        (_json_dumps(sorted(missing)),),
+                    ):
+                        label = _title(name) or " · ".join(filter(None, (_title(role), _title(nickname))))
+                        if label:
+                            titles[sid] = label
+            except sqlite3.Error:
+                pass
     return titles
 
 

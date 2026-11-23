@@ -39,6 +39,11 @@ assert.equal(identity({agent:'claude',id:'two-87654321'}).title,'claude · 87654
 assert.equal(identity({}).title,'Session');
 assert.equal(identity({primary_model:'recorded-model'}).missingPrompt,true);
 assert.notEqual(identity({id:'prefix-one'}).title,identity({id:'prefix-two'}).title);
+assert.equal(identity({runtime_only:true,id:'transport-12345678'}).title,'Codex tool transport · 12345678');
+const resumed={created_at:'2026-09-24T08:00:00',last_active_at:'2026-11-22T12:49:00'};
+assert.match(context.sessionActivityLabel(resumed,new Date('2026-11-22T13:00:00')),/^Today, /);
+context.fmtWorkflowDate=t=>t;
+assert.equal(context.sessionActivityLabel(resumed,new Date('2026-11-23T02:00:00')),resumed.last_active_at);
 const badge=context.renderSessionQualityBadge;
 assert.match(badge({quality_available:true,quality_score:93,quality_coverage_pct:70}),/Heuristic 93\/100/);
 assert.match(badge({quality_available:true,quality_score:93,quality_coverage_pct:70}),/70% evidence coverage/);
