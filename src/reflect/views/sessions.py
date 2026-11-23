@@ -16,6 +16,8 @@ class SessionRow(ReflectModel):
     title: str | None = None
     parent_session_id: str | None = None
     started_at: str
+    last_active_at: str | None = None
+    runtime_only: bool = False
     ended_at: str | None = None
     duration_ms: int
     event_count: int
@@ -93,6 +95,23 @@ def session_first_prompts(conn: sqlite3.Connection, session_ids: set[str]) -> di
     return {sid: prompt for sid, prompt in rows if prompt}
 
 
+def session_navigation_parents(conn: sqlite3.Connection, session_ids: set[str]) -> list[SessionRow]:
+    """Bring ancestors of paginated matching rows into the session tree."""
+    if not session_ids:
+        return []
+    parents = {row[0] for row in conn.execute("""
+        WITH RECURSIVE ancestors(id) AS (
+          SELECT value FROM json_each(?)
+          UNION
+          SELECT s.parent_session_id FROM ancestors a JOIN sessions s ON s.id = a.id
+          WHERE s.parent_session_id IS NOT NULL
+        ) SELECT id FROM ancestors
+    """, (_json_dumps(sorted(session_ids)),))} - session_ids
+    if not parents:
+        return []
+    return list_sessions(conn, session_ids=parents, limit=len(parents), include_context_only=True).rows
+
+
 def list_sessions(
     conn: sqlite3.Connection,
     *,
@@ -157,6 +176,14 @@ def list_sessions(
             ELSE s.started_at
           END AS started_at,
           s.ended_at,
+          COALESCE(NULLIF(s.last_observed_at, ''), NULLIF(s.ended_at, ''), s.started_at) AS last_active_at,
+          CASE WHEN COALESCE(a.name, sr.agent) = 'codex' AND s.parent_session_id IS NULL
+            AND (SELECT st.type = 'runtime_span' AND st.summary GLOB 'code_mode.grpc.*'
+                 FROM steps st WHERE st.session_id = s.id LIMIT 1)
+            THEN NOT EXISTS (
+              SELECT 1 FROM steps st WHERE st.session_id = s.id
+                AND (st.type <> 'runtime_span' OR COALESCE(st.summary, '') NOT GLOB 'code_mode.grpc.*')
+            ) ELSE 0 END AS runtime_only,
           COALESCE(
             sr.duration_ms,
             CASE
@@ -191,13 +218,7 @@ def list_sessions(
         LEFT JOIN repos r ON r.id = s.repo_id
         LEFT JOIN session_rollups sr ON sr.session_id = s.id
         {where_sql}
-        ORDER BY
-          CASE
-            WHEN (s.started_at IS NULL OR s.started_at = '' OR substr(s.started_at, 1, 4) < '2000')
-              AND s.ended_at IS NOT NULL AND s.ended_at <> '' AND substr(s.ended_at, 1, 4) >= '2000'
-            THEN s.ended_at
-            ELSE s.started_at
-          END DESC,
+        ORDER BY julianday(last_active_at) DESC,
           s.id ASC
         LIMIT ? OFFSET ?
         """,

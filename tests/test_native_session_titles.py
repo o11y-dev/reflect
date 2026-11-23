@@ -29,6 +29,14 @@ def test_native_titles_match_agent_and_full_session_id(tmp_path, monkeypatch):
         '{"id":"codex-chat","thread_name":"Updated title"}\n'
     )
 
+    with closing(sqlite3.connect(codex_home / "state_5.sqlite")) as conn, conn:
+        conn.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, name TEXT, agent_role TEXT, agent_nickname TEXT)")
+        conn.executemany("INSERT INTO threads VALUES (?,?,?,?)", [
+            ("codex-chat", "Other name", None, None),
+            ("codex-worker", None, "reviewer", "Ada"),
+            ("codex-named", "Review telemetry", None, None),
+        ])
+
     claude_project = tmp_path / "claude" / "projects" / "project"
     claude_project.mkdir(parents=True)
     (claude_project / "claude-chat.jsonl").write_text(
@@ -41,6 +49,8 @@ def test_native_titles_match_agent_and_full_session_id(tmp_path, monkeypatch):
         {"agent": "cursor", "id": "cursor-child"},
         {"agent": "cursor", "id": "chat"},
         {"agent": "codex", "id": "codex-chat"},
+        {"agent": "codex", "id": "codex-worker"},
+        {"agent": "codex", "id": "codex-named"},
         {"agent": "claude", "id": "claude-chat"},
         {"agent": "claude", "id": "other-chat"},
     ]}
@@ -48,7 +58,7 @@ def test_native_titles_match_agent_and_full_session_id(tmp_path, monkeypatch):
     rows = with_native_session_titles(payload)["sessions"]
     assert [row.get("native_title") for row in rows] == [
         "Work on title imports", "Check the adapter", None,
-        "Updated title", "Named Claude session", None,
+        "Updated title", "reviewer · Ada", "Review telemetry", "Named Claude session", None,
     ]
     assert all("native_title" not in row for row in payload["sessions"])
     assert "private" not in json.dumps(rows)

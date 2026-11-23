@@ -5358,7 +5358,7 @@ function sqlTab(name){
   return ((D.sqlite && D.sqlite.tabs) || {})[name] || {};
 }
 
-let filteredDashboardSessions = (D.sessions || []).slice();
+let filteredDashboardSessions = (D.sessions || []).filter(session => !session.navigation_context);
 let dashboardSelectedSessionId = currentParams().get('session') || '';
 const lazySqlTabRequests = new Map();
 const exploreViewStates = new Map([['usage', 'ready']]);
@@ -5976,10 +5976,20 @@ function sessionListIdentity(session){
     || String(session.title || '').trim()
     || String(session.first_prompt || '').trim();
   if (label) return {title:label.slice(0, 80) + (label.length > 80 ? '…' : ''), missingPrompt:false};
+  if (session.runtime_only) return {title:'Codex tool transport · ' + String(session.full_id || session.id).slice(-8), missingPrompt:false};
   const model = String(session.primary_model || '').trim();
   const agent = session.agent && session.agent !== 'unknown' ? formatAgentLabel(session.agent) : '';
   const id = String(session.full_id || session.id || '').slice(-8);
   return {title:[model || agent || 'Session', id].filter(Boolean).join(' · '), missingPrompt:true};
+}
+
+function sessionActivityLabel(session, now = new Date()){
+  const timestamp = session.last_active_at || session.ended_at || session.created_at;
+  const active = new Date(timestamp);
+  if (active.toDateString() === now.toDateString()) {
+    return 'Today, ' + active.toLocaleTimeString(undefined, {hour:'numeric', minute:'2-digit'});
+  }
+  return fmtWorkflowDate(timestamp);
 }
 
 function sessionTableRows(sessions, isExpanded){
@@ -6234,6 +6244,10 @@ class SessionConversationPlayhead {
   const params = currentParams();
   const initialSessionId = params.get('session');
   const sessionIndex = id => sessions.findIndex(item => item.full_id === id || item.id === id);
+  if (['stale','recorded'].includes(D.publication?.state)) {
+    D._navigationFromCache = true;
+    D._navigationRefreshPending = true;
+  }
   D._navigationCompletedAt = D.snapshot_completed_at || D._navigationCompletedAt || '';
   D._navigationLoadedAt = D._navigationLoadedAt || new Date().toISOString();
   function navigationSnapshotLabel(){
@@ -6400,7 +6414,7 @@ class SessionConversationPlayhead {
   });
 
   function sessionTimeMs(session){
-    const value = Date.parse(session.created_at || '');
+    const value = Date.parse(session.last_active_at || session.ended_at || session.created_at || '');
     return Number.isFinite(value) ? value : 0;
   }
 
@@ -6507,6 +6521,7 @@ class SessionConversationPlayhead {
           for (const key of detailKeys) delete summary[key];
         }
         delete existing._navigationOnly;
+        delete existing.navigation_context;
         return Object.assign(existing, summary);
       });
       if (selected && !next.some(item => (item.full_id || item.id) === (selected.full_id || selected.id))) {
@@ -6801,18 +6816,19 @@ class SessionConversationPlayhead {
 
   function renderSessionList(){
     const filtered = filteredSessions();
-    filteredDashboardSessions = filtered.map(s => sessions[s._idx]);
+    filteredDashboardSessions = filtered.filter(s => !s.navigation_context).map(s => sessions[s._idx]);
+    const matchingCount = filteredDashboardSessions.length;
     updateAgentPills();
     renderFilterChips();
     const hasFilters = Boolean(filterState.q || filterState.agents.size || filterState.model !== 'all' || filterState.status !== 'all' || filterState.range !== 'all' || filterState.sort !== 'recent');
-    const totalSessions = Number(publishedSessionTotal ?? filtered.length);
+    const totalSessions = Number(publishedSessionTotal ?? matchingCount);
     listHead.textContent = D._unpublishedNavigation
       ? 'Session list is preparing'
       : D._navigationFromCache
-      ? `${fmt(filtered.length)} cached sessions · ${navigationSnapshotLabel()}`
-      : filtered.length < totalSessions && reportSupportsServerFiltering()
-      ? `Showing ${fmt(filtered.length)} of ${fmt(totalSessions)} sessions`
-      : `${fmt(filtered.length)} session${filtered.length === 1 ? '' : 's'} in view`;
+      ? `${fmt(matchingCount)} cached sessions · ${navigationSnapshotLabel()}`
+      : matchingCount < totalSessions && reportSupportsServerFiltering()
+      ? `Showing ${fmt(matchingCount)} of ${fmt(totalSessions)} sessions`
+      : `${fmt(matchingCount)} session${matchingCount === 1 ? '' : 's'} in view`;
     publishExploreMatchingCount();
     document.dispatchEvent(new CustomEvent('dashboard-filters-changed', {
       detail: { sessions: filteredDashboardSessions.slice(), hasFilters, selectedSessionId: dashboardSelectedSessionId, filters: {...filterState, agents:[...filterState.agents]} }
@@ -6824,9 +6840,12 @@ class SessionConversationPlayhead {
     const scrollLeft = listEl.querySelector('.analysis-table-scroll')?.scrollLeft || 0;
     const active = document.activeElement.closest('#sb-list [data-session-id], #sb-list [data-session-branch]');
     const rows = sessionTableRows(filtered, id => expandedSessionGroups.get(id) ?? Boolean(filterState.q));
-    listEl.innerHTML = filtered.length ? analysisTable(
-      ['Session', 'Agent', 'Started', 'Events', 'Tokens', 'Cost', 'Quality'],
-      rows.map(({session, depth, childCount, expanded}) => {
+    const transportOpen = listEl.querySelector('.session-transport')?.open ?? Boolean(filterState.q);
+    const transportRows = rows.filter(row => row.session.runtime_only && !row.depth && !row.childCount);
+    const transport = new Set(transportRows);
+    const table = entries => analysisTable(
+      ['Session', 'Agent', 'Last active', 'Events', 'Tokens', 'Cost', 'Quality'],
+      entries.map(({session, depth, childCount, expanded}) => {
         const id = session.full_id || session.id;
         const title = sessionListIdentity(session);
         const highlighted = id === focusedSessionId;
@@ -6835,7 +6854,7 @@ class SessionConversationPlayhead {
         const cost = sessionCostPresentation(session, estimated);
         const unit = String(session.pricing_unit || sqlTab('usage').pricing_unit || 'usd').toUpperCase();
         const costLabel = cost.status === 'estimated' ? `${fmtCost(cost.cost)} ${unit}` : cost.label;
-        const context = [session.parent_session_id ? 'Child session' : '',
+        const context = [session.navigation_context ? 'Parent shown for context' : session.parent_session_id ? 'Child session' : '',
           session.primary_model === 'codex-auto-review' ? 'Codex auto-review' : '',
           title.missingPrompt ? 'Prompt text unavailable' : ''].filter(Boolean).join(' · ');
         const branchLabel = `${fmt(childCount)} child session${childCount === 1 ? '' : 's'}`;
@@ -6845,12 +6864,17 @@ class SessionConversationPlayhead {
           <th scope="row"><div class="session-row-identity${depth ? ' session-row-child' : ''}" style="--session-depth:${Math.min(depth, 6)}">
             <button type="button" class="analysis-toggle" data-session-id="${escHtml(id)}"${highlighted ? ' aria-current="true"' : ''}>${escHtml(title.title)}</button>
             ${context ? `<small class="analysis-subline">${escHtml(context)}</small>` : ''}${branch}</div></th>
-          <td>${escHtml(formatAgentLabel(session.agent))}</td><td>${escHtml(fmtWorkflowDate(session.created_at))}</td>
+          <td>${escHtml(formatAgentLabel(session.agent))}</td><td title="Started ${escHtml(fmtWorkflowDate(session.created_at))}">${escHtml(sessionActivityLabel(session))}</td>
           <td>${fmt(session.event_count || 0)}</td><td>${tokens > 0 ? `${estimated ? '~' : ''}${fmtTokenShort(tokens)}` : '—'}</td>
           <td title="${escHtml(cost.reason || '')}">${escHtml(costLabel)}</td><td>${renderSessionQualityBadge(session)}</td>
         </tr>`;
       }).join('')
-    ) : `<p class="session-ledger-empty">${D._unpublishedNavigation ? 'Session navigation is updating.' : hasFilters ? 'No sessions match this scope. Adjust the filters to broaden it.' : 'No sessions have been captured yet.'}</p>`;
+    );
+    const conversations = rows.filter(row => !transport.has(row));
+    const transportGroup = transportRows.length
+      ? `<details class="session-transport advanced-review"${transportOpen ? ' open' : ''}><summary>Tool transport traces (${fmt(transportRows.length)})</summary>${table(transportRows)}</details>` : '';
+    listEl.innerHTML = filtered.length ? (conversations.length ? table(conversations) : '') + transportGroup
+      : `<p class="session-ledger-empty">${D._unpublishedNavigation ? 'Session navigation is updating.' : hasFilters ? 'No sessions match this scope. Adjust the filters to broaden it.' : 'No sessions have been captured yet.'}</p>`;
     const scroller = listEl.querySelector('.analysis-table-scroll');
     if (scroller) scroller.scrollLeft = scrollLeft;
     if (active) {

@@ -526,6 +526,10 @@ def test_list_sessions_paginates_and_filters_from_sql(tmp_path):
         assert [row.session_id for row in model_page.rows] == ["sess-1"]
         assert [row.session_id for row in cost_page.rows] == ["sess-2"]
         assert cost_page.rows[0].repo == "example/telemetry-app"
+        resumed = "2026-11-22T10:12:00+00:00"
+        conn.execute("UPDATE sessions SET last_observed_at=? WHERE id='sess-1'", (resumed,))
+        latest = list_sessions(conn, limit=1).rows[0]
+        assert (latest.session_id, latest.last_active_at) == ("sess-1", resumed)
     finally:
         conn.close()
 
@@ -579,6 +583,10 @@ def test_list_sessions_excludes_context_only_records_without_deleting_them(tmp_p
             """,
             (now, now, now),
         )
+        conn.execute("UPDATE steps SET type='runtime_span', summary='code_mode.grpc.callback' WHERE session_id='context-only'")
+        assert list_sessions(conn, session_ids={"context-only"}).rows[0].runtime_only
+        conn.execute("UPDATE steps SET type='tool_call' WHERE id='work-step'")
+        assert not list_sessions(conn, session_ids={"context-only"}).rows[0].runtime_only
         conn.commit()
 
         assert {row.session_id for row in list_sessions(conn).rows} == {

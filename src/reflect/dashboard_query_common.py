@@ -90,6 +90,8 @@ def session_card_from_row(
         "first_prompt": first_prompt or row.get("first_prompt") or row.get("title") or "",
         "started_at": row.get("started_at"),
         "ended_at": row.get("ended_at"),
+        "last_active_at": row.get("last_active_at") or row.get("ended_at") or row.get("started_at"),
+        "runtime_only": bool(row.get("runtime_only")),
         "created_at": row.get("started_at"),
         "duration_ms": int(row.get("duration_ms") or 0),
         "event_count": int(row.get("event_count") or 0),

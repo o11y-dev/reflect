@@ -54,7 +54,7 @@ otel-hook = "otel_hook:cli"
 
 [project.optional-dependencies]
 test = ["pytest>=7.0", "pytest-cov>=4.0"]
-e2e = ["playwright>=1.40"]
+e2e = ["playwright>=1.45"]
 omega = ["omega-memory>=1.5,<2"]
 
 [tool.pytest.ini_options]

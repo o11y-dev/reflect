@@ -221,7 +221,7 @@ def test_dashboard_html_builds_agent_filters_from_data_without_allowlist(path: P
     assert "function agentIconSvg(agent)" in text
     assert "agentTab.agent_comparison || []" in text
     assert "Object.keys(sqlTab('models').models_by_count || {})" in text
-    assert "publishedSessionTotal ?? filtered.length" in text
+    assert "publishedSessionTotal ?? matchingCount" in text
     assert "fetch(reportUrlWithCurrentFilters()" in text
     assert "['q','agents','agent','model','status','range','session','tab','view']" in text
     assert "if (scheduleDashboardReload()) return;" in text
