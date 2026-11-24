@@ -12,6 +12,8 @@
 
 ### Added
 
+- Explore’s Git & delivery pie chart shows captured command counts and shares across the selected scope, including commands with unknown outcomes.
+
 - Compare local Codex and Cursor session records with the published Sessions page using `reflect doctor sessions`.
 
 - Durable local backend jobs and authenticated loopback API, with process-isolated refresh, crash recovery, and published evidence generations.
@@ -46,6 +48,10 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Count successful Git commit receipts with abbreviated SHAs when the captured local checkout resolves the abbreviation to one commit. Existing receipts are checked on upgrade.
+- Recover PR and MR creation receipts when a captured broker call returns the artifact identity through its owning execution cell.
+- Match background PR and MR creation commands to their captured terminal poll and artifact URL in the same session.
 
 - Sessions shows resumed conversations by last observed activity and groups standalone Codex tool transport traces in an expandable table. Codex workers use their saved role and nickname when a chat name is missing.
 

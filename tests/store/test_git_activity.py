@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 
@@ -116,6 +117,10 @@ def test_refresh_is_idempotent_scoped_and_artifact_counts_precede_pagination(tmp
     result = git_activity(conn, limit=1)
     assert result["total_operations"] == 3 and len(result["operations"]) == 1
     assert result["created_merge_requests"] == 1
+    assert result["command_counts"] == [
+        {"provider": "gitlab", "operation": "create", "count": 2},
+        {"provider": "gitlab", "operation": "read", "count": 1},
+    ]
     assert git_activity(conn, session_ids={"s2"})["total_operations"] == 1
     assert git_activity(conn, session_ids=set())["total_operations"] == 0
     conn.execute("UPDATE tool_calls SET input_preview_redacted='{}' WHERE id='call1'")
@@ -137,6 +142,7 @@ def test_event_window_and_undated_coverage(tmp_path):
     result = git_activity(conn, date_from="2026-11-01T00:00:00Z", date_to="2026-11-02T00:00:00Z")
     assert result["total_operations"] == 1
     assert result["undated_operations"] == 1
+    assert result["command_counts"] == [{"provider": "gitlab", "operation": "create", "count": 1}]
     conn.close()
 
 
@@ -157,6 +163,8 @@ def test_command_chain_keeps_each_git_observation_without_claiming_results(tmp_p
     result = git_activity(conn, session_ids={"s1"})
     assert {row["operation"] for row in result["operations"]} == {"add", "commit"}
     assert result["states"] == {"unresolved": 2}
+    assert result["command_counts"] == [{"provider": "git", "operation": op, "count": 1}
+                                        for op in ("add", "commit")]
     assert result["distinct_commits"] == 0
     assert all(row["repository"] is None and row["artifact_id"] is None for row in result["operations"])
     refresh_git_activity(conn, session_ids={"s1"})
@@ -207,4 +215,111 @@ def test_captured_input_migration_repairs_git_without_queuing_raw_replay(tmp_pat
     assert git_activity(conn)['operations'][0]['operation'] == 'status'
     assert conn.execute('SELECT phase FROM pending_refresh').fetchall() == [('improvements',)]
     assert migrate(conn) == []
+    conn.close()
+
+
+def test_commit_receipts_resolve_on_upgrade_and_survive_checkout_removal(tmp_path):
+    repo = tmp_path / "checkout"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    git = ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.test",
+           "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    subprocess.run([*git, "commit", "--allow-empty", "-qm", "test"], check=True)
+    sha = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    migrate(conn)
+    for i in (1, 2):
+        add_call(conn, "s1", f"call{i}", "git commit -m test",
+                 result={"exit_code": 0, "output": f"[main {sha[:7]}] test"})
+    conn.execute("INSERT INTO repos(id,full_name,created_at,updated_at) VALUES('repo','other','now','now')")
+    conn.execute("UPDATE sessions SET repo_id='repo'")
+    conn.execute("UPDATE tool_calls SET input_preview_redacted=json_set(input_preview_redacted,'$.workdir',?)",
+                 (str(repo),))
+    refresh_git_activity(conn)
+    assert git_activity(conn)["distinct_commits"] == 1
+    conn.execute("UPDATE evidence SET raw_json=json_set(raw_json,'$.artifact_key',NULL,'$.repository','other')")
+    conn.execute("DELETE FROM schema_migrations WHERE version=59")
+    assert migrate(conn) == [59]
+    result = git_activity(conn)
+    assert {r["artifact_key"] for r in result["operations"]} == {f"{repo}@{sha}"}
+    assert result["distinct_commits"] == 1
+    repo.rename(tmp_path / "moved")
+    refresh_git_activity(conn)
+    assert git_activity(conn)["distinct_commits"] == 1
+    conn.close()
+
+
+@pytest.mark.parametrize(("poll_session","chars","exit_code","expected"), [
+    ("s1","",0,1), ("s2","",0,0), ("s1","echo unexpected",0,0), ("s1","",1,0),
+])
+def test_deferred_create_requires_matching_passive_terminal_receipt(tmp_path, poll_session, chars, exit_code, expected):
+    conn = connect_sqlite(tmp_path / "db")
+    migrate(conn)
+    add_call(conn, "s1", "call1", "glab mr create", result={"session_id": 678, "output": ""})
+    add_call(conn, poll_session, "call2", "", result={"exit_code": exit_code, "output": URL})
+    conn.execute("UPDATE tool_calls SET tool_name='write_stdin', input_preview_redacted=? WHERE id='call2'",
+                 (json.dumps({"session_id": 678, "chars": chars}),))
+    refresh_git_activity(conn)
+    report = git_activity(conn)
+    assert report["total_operations"] == 1
+    assert report["created_merge_requests"] == expected
+    if expected:
+        record = report["operations"][0]
+        assert (record["tool_call_id"], record["result_tool_call_id"]) == ("call1", "call2")
+        conn.execute("UPDATE evidence SET raw_json=json_set(raw_json,'$.state','unresolved',"
+                     "'$.reason','result_does_not_confirm_operation','$.artifact_key',NULL)")
+        conn.execute("DELETE FROM schema_migrations WHERE version=60")
+        assert migrate(conn) == [60]
+        assert git_activity(conn)["created_merge_requests"] == 1
+    conn.close()
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_deferred_create_keeps_intermediate_poll_but_rejects_reused_handle(tmp_path, reuse):
+    conn = connect_sqlite(tmp_path / "db")
+    migrate(conn)
+    pending = {"session_id": 678, "output": ""}
+    add_call(conn, "s1", "call1", "glab mr create", result=pending)
+    add_call(conn, "s1", "call2", "echo replacement" if reuse else "", result=pending)
+    add_call(conn, "s1", "call3", "", result={"exit_code": 0, "output": URL})
+    for call in (["call3"] if reuse else ["call2", "call3"]):
+        conn.execute("UPDATE tool_calls SET tool_name='write_stdin',input_preview_redacted=? WHERE id=?",
+                     (json.dumps({"session_id": 678}), call))
+    refresh_git_activity(conn)
+    assert git_activity(conn)["created_merge_requests"] == (0 if reuse else 1)
+    conn.close()
+
+
+def test_broker_create_uses_only_its_own_projected_receipt(tmp_path):
+    conn = connect_sqlite(tmp_path / "db")
+    migrate(conn)
+    result = [{"type": "input_text", "text": "{}"},
+              {"type": "input_text", "text": json.dumps({"iid": 42, "url": URL})}]
+    script = ("const r=await tools.mcp__gitlab_mcp__create_merge_request(args);"
+              "const x=r.structuredContent?.result;text(x?{iid:x.iid,url:x.web_url}:r);")
+    parent = {"gen_ai.client.tool.input": script, "gen_ai.client.tool.output": json.dumps(result)}
+    add_call(conn, "s1", "call1", "", attrs=parent)
+    conn.execute("UPDATE tool_calls SET tool_name='exec',input_preview_redacted=NULL WHERE id='call1'")
+    add_call(conn, "s1", "call2", "")
+    conn.execute("UPDATE steps SET summary='code_mode.handler.execute',raw_attrs_json=? WHERE id='call2'",
+                 (json.dumps({"cell.id": "cell1", "call_id": "call1"}),))
+    for call in ("call3", "call4"):
+        add_call(conn, "s1", call, "", attrs={"cell.id": "cell1", "runtime_tool_call_id":"tool-2",
+                 "tool_namespace":"mcp__gitlab_mcp", "tool_name":"create_merge_request"})
+        conn.execute("UPDATE tool_calls SET tool_name='create_merge_request',input_preview_redacted=NULL,"
+                     "output_preview_redacted=NULL WHERE id=?", (call,))
+    refresh_git_activity(conn)
+    g = git_activity(conn)
+    assert g["created_merge_requests"] == 1
+    assert all(r["result_tool_call_id"] == "call1" for r in g["operations"])
+    conn.execute("UPDATE evidence SET raw_json=json_set(raw_json,'$.state','attempted',"
+                 "'$.reason','terminal_result_missing','$.artifact_key',NULL)")
+    conn.execute("DELETE FROM schema_migrations WHERE version=61")
+    assert migrate(conn) == [61]
+    assert git_activity(conn)["created_merge_requests"] == 1
+    for altered in (script.replace("x.web_url","x.other_url"), script.replace("x.iid","42"),
+                    script.replace("create_merge_request","get_merge_request")):
+        conn.execute("UPDATE tool_calls SET raw_attrs_json=? WHERE id='call1'",
+                     (json.dumps({**parent,"gen_ai.client.tool.input":altered}),))
+        refresh_git_activity(conn)
+        assert git_activity(conn)["created_merge_requests"] == 0
     conn.close()
