@@ -6,12 +6,14 @@ text identifies an attempted operation; only its own result can confirm it.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shlex
 import sqlite3
+import subprocess
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -258,7 +260,7 @@ def operation_for_tool(row: dict[str, Any]) -> GitOperation | None:
         state, reason = "unresolved", "result_does_not_confirm_operation"
     artifact = _artifact_url(str(obj.get("web_url") or obj.get("html_url") or obj.get("url") or text))
     values = asdict(op)
-    if artifact:
+    if artifact and op.provider != "git":
         values.update(artifact_url=artifact[0], repository=artifact[1], artifact_id=artifact[2], artifact_key=artifact[3])
     if not failed and single and op.reason != "help_or_dry_run":
         if op.provider == "git":
@@ -330,32 +332,205 @@ def _git_observations(row: dict[str, Any]):
         yield None, op
 
 
+def _operations_with_receipts(calls):
+    """Pair a yielded create command with its own later, passive terminal poll."""
+    pending = {}
+    for row in calls:
+        tool = shell_tool_name(row.get("tool_name"))
+        observations = list(_git_observations(row))
+        if tool == "exec_command" and (pending or any(op.operation == "create" for _, op in observations)):
+            attrs = _object(row.get("raw_attrs_json"))
+            output = _object(row.get("output_preview_redacted") or attrs.get("gen_ai.client.tool.output"))
+            handle = output.get("session_id")
+            if type(handle) is int and output.get("exit_code") is None:
+                key = row["session_id"], handle
+                if previous := pending.pop(key, None):
+                    yield previous
+                if len(observations) == 1:
+                    index, op = observations[0]
+                    if index is None and op.operation == "create" and op.reason == "result_does_not_confirm_operation":
+                        pending[key] = (row, index, op)
+                        continue
+        elif pending and tool == "write_stdin":
+            attrs = _object(row.get("raw_attrs_json"))
+            inputs = _object(row.get("input_preview_redacted")) or _object(attrs.get("gen_ai.client.tool.input"))
+            handle = inputs.get("session_id")
+            if type(handle) is int and (original := pending.pop((row["session_id"], handle), None)):
+                start, index, op = original
+                output = _object(row.get("output_preview_redacted") or attrs.get("gen_ai.client.tool.output"))
+                if inputs.get("chars", "") == "" and row["seq"] > start["seq"] and row.get("status") != "error":
+                    if output.get("session_id") == handle and output.get("exit_code") is None:
+                        pending[row["session_id"], handle] = original
+                        continue
+                    if type(output.get("exit_code")) is int:
+                        terminal = operation_for_tool({**start, "output_preview_redacted": output})
+                        if terminal and (terminal.state == "failed" or
+                                (terminal.state == "confirmed" and f":{op.artifact_kind}:" in (terminal.artifact_key or ""))):
+                            yield {**start, "result_tool_call_id": row["id"]}, index, terminal
+                            continue
+                yield original
+        for index, op in observations:
+            yield row, index, op
+    yield from pending.values()
+
+
+# Only a final projection of fields from the awaited provider response is a receipt.
+# A URL printed by another statement in the same cell is insufficient.
+_PROJECTED_CREATE = re.compile(
+    r"(?:^|[;\n])\s*const\s+(?P<response>\w+)\s*=\s*await\s+tools\.(?P<tool>\w+)"
+    r"\(\s*\w+\s*\)\s*;\s*(?:store\(\s*[\"']\w+[\"']\s*,\s*(?P=response)\s*\)\s*;\s*)?"
+    r"const\s+(?P<item>\w+)\s*=\s*(?P=response)\.structuredContent\??\.result\s*;\s*"
+    r"text\(\s*(?P=item)\s*\?\s*\{(?P<fields>[\w\s:,.?]+)\}\s*:\s*(?P=response)\s*\)\s*;?\s*\Z"
+)
+
+
+def _broker_create_receipt(conn: sqlite3.Connection, row: dict, op: GitOperation) -> tuple[GitOperation, str] | None:
+    """Follow the observed broker cell to its native wrapper and terminal return."""
+    attrs = _object(row.get("raw_attrs_json"))
+    cell, namespace = attrs.get("cell.id"), attrs.get("tool_namespace")
+    if not cell or not namespace or not attrs.get("runtime_tool_call_id"):
+        return None
+    wrappers = conn.execute("""
+        SELECT tc.id,tc.raw_attrs_json FROM tool_calls tc
+        WHERE tc.session_id=? AND tc.tool_name='exec' AND tc.logical_call_id=(
+            SELECT MIN(json_extract(raw_attrs_json,'$.call_id')) FROM steps
+            WHERE session_id=? AND summary='code_mode.handler.execute'
+              AND json_extract(raw_attrs_json,'$."cell.id"')=?
+            HAVING COUNT(DISTINCT json_extract(raw_attrs_json,'$.call_id'))=1)
+        AND tc.status NOT IN ('error','failed','failure') LIMIT 2
+    """, (row["session_id"], row["session_id"], cell)).fetchall()
+    if len(wrappers) != 1:
+        return None
+    parent_id, parent_attrs = wrappers[0]
+    parent = _object(parent_attrs)
+    code = parent.get("gen_ai.client.tool.input")
+    if not isinstance(code, str) or len(code) > _MAX_COMMAND_CHARS:
+        return None
+    projection = _PROJECTED_CREATE.search(code)
+    tool = f"{namespace}__{attrs.get('tool_name')}"
+    if not projection or projection["tool"] != tool or code.count(f"tools.{tool}(") != 1:
+        return None
+    fields = {}
+    for entry in projection["fields"].split(","):
+        pair = re.fullmatch(r"(\w+)\s*:\s*" + re.escape(projection["item"]) + r"\.(\w+(?:\??\.\w+)*)", entry.strip())
+        if not pair or pair[1] in fields:
+            return None
+        fields[pair[1]] = pair[2]
+    output = parent.get("gen_ai.client.tool.output")
+    if isinstance(output, str):
+        try:
+            output = _json.loads(output)
+        except ValueError:
+            return None
+    if not isinstance(output, list) or not output or not isinstance(output[-1], dict):
+        return None
+    result = _object(output[-1].get("text"))
+    returned = {source: result.get(label) for label, source in fields.items()}
+    url = returned.get("web_url") or returned.get("html_url")
+    number = returned.get("iid" if op.provider == "gitlab" else "number")
+    if not isinstance(url, str) or type(number) is not int:
+        return None
+    artifact = _artifact_url(url)
+    if not artifact or artifact[0] != url or artifact[2] != str(number) or f":{op.artifact_kind}:" not in artifact[3]:
+        return None
+    return replace(op, state="confirmed", reason="created_artifact_returned", artifact_url=url,
+                   repository=artifact[1], artifact_id=artifact[2], artifact_key=artifact[3]), parent_id
+
+
+def _resolve_commit(conn, evidence_id: str, op: GitOperation, row: dict) -> GitOperation:
+    """Expand Git's abbreviated success receipt only in the recorded checkout."""
+    short = op.artifact_id or ""
+    if (op.provider != "git" or op.operation != "commit" or op.state != "confirmed"
+            or op.artifact_key or not op.repository or not re.fullmatch(r"[0-9a-f]{7,63}", short)):
+        return op
+    inputs = _object(row.get("input_preview_redacted"))
+    directory = inputs.get("workdir") or _object(row.get("raw_attrs_json")).get("gen_ai.client.cwd") or op.repository
+    if not isinstance(directory, str) or not Path(directory).is_absolute():
+        return op
+    # Retain an already verified identity when a temporary checkout disappears.
+    prior = conn.execute("SELECT json_extract(raw_json,'$.artifact_key') FROM evidence WHERE id=?",
+                         (evidence_id,)).fetchone()
+    prefix = directory + "@"
+    if prior and isinstance(prior[0], str) and prior[0].startswith(prefix + short):
+        return replace(op, repository=directory, artifact_key=prior[0])
+    env = {"PATH": os.environ.get("PATH", os.defpath), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_REPLACE_OBJECTS": "1",
+           "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+    try:
+        git_dir = Path(directory) / ".git"
+        if not git_dir.exists():
+            return op
+        git = ["git", f"--git-dir={git_dir}"]
+        lookup = subprocess.run([*git, "rev-parse", f"--disambiguate={short}"], env=env,
+                                capture_output=True, text=True, timeout=2, check=True)
+        sha = lookup.stdout.strip()
+        if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha) or not sha.startswith(short):
+            return op
+        kind = subprocess.run([*git, "cat-file", "-t", sha], env=env,
+                              capture_output=True, text=True, timeout=2, check=True)
+        if kind.stdout.strip() == "commit":
+            return replace(op, repository=directory, artifact_key=prefix + sha)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return op
+
+
+def backfill_commit_keys(conn: sqlite3.Connection) -> None:
+    candidates = conn.execute("""
+        SELECT e.id AS evidence_id,e.raw_json AS receipt,tc.* FROM evidence e
+        JOIN tool_calls tc ON tc.id=json_extract(e.raw_json,'$.tool_call_id')
+        WHERE e.kind='vcs_operation' AND json_extract(e.raw_json,'$.provider')='git'
+        AND json_extract(e.raw_json,'$.operation')='commit' AND json_extract(e.raw_json,'$.state')='confirmed'
+        AND json_extract(e.raw_json,'$.artifact_key') IS NULL
+    """)
+    columns = [field[0] for field in candidates.description]
+    for raw in candidates.fetchall():
+        row = dict(zip(columns, raw, strict=True))
+        receipt = _object(row.pop("receipt"))
+        op = GitOperation(**{k: v for k, v in receipt.items() if k in GitOperation.__dataclass_fields__})
+        for call in tool_invocations(row):
+            if call.get("wrapper_index") != receipt.get("invocation_index"):
+                continue
+            resolved = _resolve_commit(conn, row["evidence_id"], op, call)
+            if resolved.artifact_key:
+                conn.execute("UPDATE evidence SET raw_json=json_set(raw_json,'$.artifact_key',?,'$.repository',?), "
+                             "updated_at=? WHERE id=?", (resolved.artifact_key, resolved.repository,
+                             datetime.now(UTC).isoformat(), row["evidence_id"]))
+            break
+
+
 def refresh_git_activity(conn: sqlite3.Connection, *, session_ids: set[str] | None = None) -> dict[str, int]:
     """Reconcile only this projection's rows; caller owns the transaction."""
     if session_ids == set():
         return {"operations": 0}
-    where = f"WHERE tc.session_id IN ({','.join('?' for _ in session_ids)})" if session_ids is not None else ""
+    where = f"WHERE st.session_id IN ({','.join('?' for _ in session_ids)})" if session_ids is not None else ""
     rows = conn.execute(f"""
-        SELECT tc.*, st.started_at AS observed_at, s.repo_id, r.full_name AS repository
-        FROM tool_calls tc JOIN steps st ON st.id=tc.step_id
-        JOIN sessions s ON s.id=tc.session_id LEFT JOIN repos r ON r.id=s.repo_id
-        {where}
-    """, sorted(session_ids) if session_ids is not None else []).fetchall()
-    columns = [c[0] for c in conn.execute("SELECT tc.*, '' AS observed_at, '' AS repo_id, '' AS repository FROM tool_calls tc LIMIT 0").description]
+        SELECT tc.*, st.seq, st.started_at AS observed_at, s.repo_id, r.full_name AS repository
+        FROM steps st CROSS JOIN tool_calls tc INDEXED BY idx_tool_calls_step
+          ON tc.step_id=st.id AND tc.session_id=st.session_id
+        JOIN sessions s ON s.id=st.session_id LEFT JOIN repos r ON r.id=s.repo_id
+        {where} ORDER BY st.session_id,st.seq
+    """, sorted(session_ids) if session_ids is not None else [])
+    columns = [c[0] for c in rows.description]
     now = datetime.now(UTC).isoformat()
     seen: set[str] = set()
     projected = (call for raw in rows for call in tool_invocations(dict(zip(columns, raw, strict=True))))
-    observations = ((row, index, op) for row in projected for index, op in _git_observations(row))
-    for row, index, op in observations:
+    for row, index, op in _operations_with_receipts(projected):
         identity = f"{row['session_id']}:{row.get('logical_call_id') or row['id']}"
         if "wrapper_index" in row:
             identity += f":invocation:{row['wrapper_index']}"
         if index is not None:
             identity += f":command:{index}"
         evidence_id = "vcs_" + hashlib.sha256(identity.encode()).hexdigest()[:32]
+        op = _resolve_commit(conn, evidence_id, op, row)
+        if (op.source == "mcp" and op.operation == "create" and op.state == "attempted"
+                and (receipt := _broker_create_receipt(conn, row, op))):
+            op, row["result_tool_call_id"] = receipt
         seen.add(evidence_id)
         observed_at = row["observed_at"] if _object(row["raw_attrs_json"]).get("reflect.time.provenance") not in {"inferred", "synthetic"} else None
         payload = {"schema_version": 1, **asdict(op), "tool_call_id": row["id"], "logical_call_id": row.get("logical_call_id"), "invocation_index": row.get("wrapper_index"), "observed_at": observed_at}
+        if "result_tool_call_id" in row:
+            payload["result_tool_call_id"] = row["result_tool_call_id"]
         conn.execute("""
             INSERT INTO evidence(id,session_id,step_id,repo_id,kind,summary,confidence,raw_json,created_at,updated_at)
             VALUES(?,?,?,?, 'vcs_operation', ?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -397,13 +572,25 @@ def git_activity(conn: sqlite3.Connection, *, session_ids: set[str] | None = Non
     ):
         counts[label] = conn.execute(f"SELECT COUNT(DISTINCT {key}) {source} AND {state}='confirmed' AND {kind}=? AND {action}=?", [*params, artifact_kind, operation]).fetchone()[0]
     states = dict(conn.execute(f"SELECT {state},COUNT(*) {source} GROUP BY {state}", params).fetchall())
-    unidentified = conn.execute(f"SELECT COUNT(*) {source} AND {state}='confirmed' AND {action} IN ('create','commit','merge') AND {key} IS NULL", params).fetchone()[0]
+    provider = "json_extract(e.raw_json,'$.provider')"
+    command_counts = [
+        {"provider": provider_name, "operation": operation, "count": count}
+        for provider_name, operation, count in conn.execute(
+            f"SELECT {provider}, {action}, COUNT(*) {source} GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2", params
+        )
+    ]
+    unidentified, successful_commits = conn.execute(f"""
+        SELECT COUNT(*) FILTER (WHERE {key} IS NULL), COUNT(*) FILTER (WHERE {kind}='commit' AND {action}='commit')
+        {source} AND {state}='confirmed' AND {action} IN ('create','commit','merge')
+    """, params).fetchone()
     rows = conn.execute("SELECT e.id,e.session_id,e.step_id,e.raw_json " + source + " ORDER BY julianday(json_extract(e.raw_json,'$.observed_at')) DESC,e.id LIMIT ? OFFSET ?", [*params, max(0, min(limit, 500)), max(0, offset)]).fetchall()
     records = [{"evidence_id": r[0], "session_id": r[1], "step_id": r[2], **_object(r[3])} for r in rows]
     return {
         "scope": {"date_from": date_from, "date_to": date_to, "captured_sessions_only": True},
         "total_operations": sum(states.values()), "states": states, **counts,
         "undated_operations": undated,
+        "command_counts": command_counts,
         "unidentified_confirmed_artifacts": unidentified,
+        "successful_commit_records": successful_commits,
         "operations": records,
     }

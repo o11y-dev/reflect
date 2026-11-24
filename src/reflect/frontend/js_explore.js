@@ -103,7 +103,9 @@ function renderMeasurementCoverage(){
       return true;
     }).slice(0,10);
     const operationRow = op => `<li><div><strong>${escHtml([op.provider,op.operation].filter(Boolean).join(' ') || 'Operation')}</strong><span class="usage-operation-state">${escHtml(op.state || 'unknown')}</span><p title="${escHtml(op.repository || '')}">${escHtml(op.repository || 'Repository unknown')} · ${escHtml(op.artifact_id || 'Artifact not identified')}</p></div>${op.session_id ? `<a class="usage-link" href="${escHtml(sessionInspectionUrl({session_id:op.session_id,evidence_focus_id:op.evidence_id}))}">Inspect session <span aria-hidden="true">↗</span></a>` : '<span class="usage-copy">Session unknown</span>'}</li>`;
-    gitEl.innerHTML = `<div class="usage-widget-head"><h3>Git &amp; delivery</h3><span class="usage-unit">Confirmed distinct artifacts</span></div><dl class="usage-delivery-counts">${fact('Commits',git.distinct_commits)}${fact('PRs created',git.created_pull_requests)}${fact('PRs merged',git.merged_pull_requests)}${fact('MRs created',git.created_merge_requests)}${fact('MRs merged',git.merged_merge_requests)}</dl><div class="usage-delivery-note"><span>${decimal(git.total_operations)} captured operation records</span><span>${decimal(git.states ? git.states.unresolved ?? 0 : null)} unresolved</span><span>${decimal(git.undated_operations)} undated</span></div><p class="usage-copy">Captured records can include multiple callbacks for the same command. Artifact totals require a result tied to the individual operation. Cost is reported at the session level.</p>${operations.length ? `<details class="usage-evidence"${examplesOpen ? " open" : ""}><summary>Inspect recent command examples <span>${operations.length} of ${decimal(git.total_operations)}</span></summary><ol class="usage-operations">${operations.map(operationRow).join('')}</ol></details>` : `<p class="usage-empty">${known(git.total_operations) ? 'No operation details were captured in this scope.' : 'Git activity is not available yet.'}</p>`}`;
+    gitEl.innerHTML = `<div class="usage-widget-head"><h3>Git &amp; delivery</h3></div>
+      ${renderGitCommandMix(git)}
+      <h4 class="usage-git-label">Delivery confirmed by captured commands</h4><dl class="usage-delivery-counts">${fact('Successful commit records',git.successful_commit_records)}${fact('Identified commits',git.distinct_commits)}${fact('PRs created',git.created_pull_requests)}${fact('PRs merged',git.merged_pull_requests)}${fact('MRs created',git.created_merge_requests)}${fact('MRs merged',git.merged_merge_requests)}</dl><div class="usage-delivery-note"><span>${decimal(git.total_operations)} captured operation records</span><span>${decimal(git.states ? git.states.attempted ?? 0 : null)} attempted</span><span>${decimal(git.states ? git.states.unresolved ?? 0 : null)} unresolved</span><span>${decimal(git.undated_operations)} undated${git.scope?.date_from || git.scope?.date_to ? ' excluded from this window' : ''}</span></div><p class="usage-copy">A command can produce multiple captured records. Identified commits are deduplicated by verified full SHA in each repository. PR and MR counts require a captured creation or merge result. A later merge in the provider can fall outside captured sessions. Cost is reported at the session level.</p>${operations.length ? `<details class="usage-evidence"${examplesOpen ? " open" : ""}><summary>Inspect recent command examples <span>${operations.length} of ${decimal(git.total_operations)}</span></summary><ol class="usage-operations">${operations.map(operationRow).join('')}</ol></details>` : ''}`;
   }
   const diagnostics = document.getElementById('usage-diagnostics');
   if (diagnostics) diagnostics.ontoggle = () => {
@@ -111,6 +113,37 @@ function renderMeasurementCoverage(){
       for (const id of ['eventChart','eventBarChart']) Chart.getChart(document.getElementById(id))?.resize();
     });
   };
+}
+
+function renderGitCommandMix(git){
+  const counts = git.command_counts;
+  if (!counts?.length) {
+    const message = git.total_operations === 0 ? 'No Git commands were captured in this scope.'
+      : git.total_operations > 0 ? 'Command breakdown unavailable for this report.' : 'Git activity is not available yet.';
+    return `<p class="usage-empty">${message}</p>`;
+  }
+  // The SQL groups cover every captured record, including unverified operations.
+  const total = git.total_operations;
+  const slices = counts.slice(0, 6).map(row => ({
+    label: [row.provider, row.operation].join(' '), count: row.count,
+  }));
+  if (counts.length > slices.length) {
+    const rest = counts.slice(slices.length);
+    slices.push({label: 'Other commands', count: rest.reduce((sum, row) => sum + row.count, 0)});
+  }
+  const colors = ['#f28a1a','#72b0ca','#dfbc70','#a799ce','#79b59a','#d68c89','#888681'];
+  let cumulative = 0;
+  const stops = slices.map(({count}, i) => {
+    const start = cumulative;
+    cumulative += count;
+    return `${colors[i]} ${100*start/total}% ${100*cumulative/total}%`;
+  });
+  const legend = slices.map(({label, count}, i) => `<li>
+    <i aria-hidden="true" style="background:${colors[i]}"></i><span>${escHtml(label)}</span>
+    <strong>${count.toLocaleString()}</strong><small>${(count/total).toLocaleString(undefined,{style:'percent',maximumFractionDigits:1})}</small></li>`).join('');
+  return `<figure class="usage-command-mix"><figcaption>Observed commands</figcaption>
+    <div class="usage-command-plot"><div class="usage-command-pie" aria-hidden="true" style="background:conic-gradient(${stops.join(',')})"></div>
+    <ul aria-label="Command counts and shares">${legend}</ul></div></figure>`;
 }
 
 /* Heatmap */
