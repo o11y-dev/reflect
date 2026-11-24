@@ -168,3 +168,21 @@ assert.match(element('measurement-scope').textContent,/1 undated session totals 
 assert.match(element('measurement-scope').textContent,/Select All time/);
 assert.ok(!element('measurement-summary').innerHTML.includes('>971</strong>'));
 """)
+
+
+def test_git_pie_uses_full_command_counts_even_when_all_artifacts_are_zero():
+    _run_widgets(r"""
+context.D={git_activity:{total_operations:20,distinct_commits:0,command_counts:
+  ['diff','show','status','add','commit','push','fetch','log'].map((operation,i)=>({
+    provider:'git',operation,count:i===0?13:1})),operations:[]}};
+context.renderMeasurementCoverage();
+const html=element('measurement-git').innerHTML;
+assert.match(html,/conic-gradient\(/);
+assert.match(html,/git diff<\/span>\s*<strong>13<\/strong><small>65%/);
+assert.match(html,/Other commands<\/span>\s*<strong>2<\/strong><small>10%/);
+assert.match(html,/Identified commits<\/dt><dd><strong[^>]*>0/);
+context.D.git_activity={total_operations:0,command_counts:[]};
+context.renderMeasurementCoverage();
+assert.doesNotMatch(element('measurement-git').innerHTML,/conic-gradient/);
+assert.match(element('measurement-git').innerHTML,/No Git commands/);
+""")

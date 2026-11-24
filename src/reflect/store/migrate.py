@@ -465,6 +465,21 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
                 from reflect.store.workspaces import backfill_codex_spawn_lineage
 
                 backfill_codex_spawn_lineage(conn, timestamp=datetime.now(UTC).isoformat())
+            if migration.version == 59:
+                from reflect.store.git_activity import backfill_commit_keys
+
+                backfill_commit_keys(conn)
+            if migration.version in (60, 61):
+                from reflect.store.git_activity import refresh_git_activity
+
+                source, reason = ("cli", "result_does_not_confirm_operation") if migration.version == 60 else ("mcp", "terminal_result_missing")
+                sessions = conn.execute("""
+                    SELECT DISTINCT session_id FROM evidence WHERE kind='vcs_operation'
+                    AND json_extract(raw_json,'$.source')=? AND json_extract(raw_json,'$.operation')='create'
+                    AND json_extract(raw_json,'$.reason')=?
+                """, (source, reason)).fetchall()
+                for (session_id,) in sessions:
+                    refresh_git_activity(conn, session_ids={session_id})
             conn.execute(
                 "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
                 (migration.version, migration.name, datetime.now(UTC).isoformat()),
