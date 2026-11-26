@@ -854,7 +854,10 @@ def prepare_sql_report_db(
                            phases=("improvements",))
         conn.commit()
         evidence_inputs = pending_state.capture()
-        service = ImprovementService(conn)
+        def workflow_progress(message: str) -> None:
+            report_preparation_progress(progress, PreparationStage.REFRESHING_IMPROVEMENTS, message)
+
+        service = ImprovementService(conn, progress=workflow_progress)
         fingerprint = analysis_inputs_fingerprint(
             hot_session_ids, days=analysis_days,
             contracts=service._contract_inputs_fingerprint(),
@@ -867,11 +870,8 @@ def prepare_sql_report_db(
             or (cost_inputs is not None and cost_inputs.requires_full_refresh)
             or initial_report_inputs.requires_full_refresh or report_inputs.requires_full_refresh
         )
-        report_preparation_progress(
-            progress,
-            PreparationStage.REFRESHING_IMPROVEMENTS,
-            "Refreshing evidence-backed improvements...",
-        )
+        session_count = len(evidence_session_ids)
+        workflow_progress(f"Preparing execution evidence for {session_count:,} session{'s' if session_count != 1 else ''}...")
         timings["improvement_dependencies_seconds"] = perf_counter() - phase_started
         if analysis_days is None and analysis_session_ids is None:
             improvement_result = service.refresh(
@@ -895,6 +895,7 @@ def prepare_sql_report_db(
             (fingerprint, datetime.now(UTC).isoformat()),
         )
         conn.commit()
+        workflow_progress("Measuring active workflows...")
         measurement_result = service.measurements.measure_active()
         if measurement_result["created"]:
             service.skills.sync_measurements()
