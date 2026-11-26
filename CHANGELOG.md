@@ -49,6 +49,8 @@
 
 ### Fixed
 
+- Workflow analysis collects repeated tool failures in two cohort queries, eliminating repeated history reads for each matching tool and repository. Refresh progress now names the operation or rule being evaluated.
+
 - Count successful Git commit receipts with abbreviated SHAs when the captured local checkout resolves the abbreviation to one commit. Existing receipts are checked on upgrade.
 - Recover PR and MR creation receipts when a captured broker call returns the artifact identity through its owning execution cell.
 - Match background PR and MR creation commands to their captured terminal poll and artifact URL in the same session.

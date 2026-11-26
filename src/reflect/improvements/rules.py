@@ -4,7 +4,7 @@ import math
 import re
 import sqlite3
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from reflect.improvements.analysis_scope import AnalysisScope
 from reflect.improvements.base import (
@@ -84,72 +84,47 @@ class RepeatedToolFailureRule(BaseImprovementRule):
 
     def detect(self, conn: sqlite3.Connection, *, scope: AnalysisScope | None = None) -> list[ObservationDraft]:
         scope = scope or AnalysisScope()
+        failed = """(lower(COALESCE(tc.status, '')) IN ('error', 'failed', 'failure')
+                      OR NULLIF(tc.error_type, '') IS NOT NULL)"""
         rows = conn.execute(
             f"""
-            WITH tool_totals AS (
-              SELECT s.repo_id,
-                     lower(trim(tc.tool_name)) AS tool_key,
-                     MIN(tc.tool_name) AS tool_name,
-                     COUNT(*) AS total_calls
-              FROM tool_calls tc
-              JOIN {scope.sessions} s ON s.id = tc.session_id
-              GROUP BY s.repo_id, lower(trim(tc.tool_name))
-            ), failed_tools AS (
-              SELECT s.repo_id,
-                     lower(trim(tc.tool_name)) AS tool_key,
-                     MIN(tc.tool_name) AS tool_name,
-                     COUNT(*) AS failures,
-                     COUNT(DISTINCT tc.session_id) AS affected_sessions
-              FROM tool_calls tc
-              JOIN {scope.sessions} s ON s.id = tc.session_id
-              WHERE lower(COALESCE(tc.status, '')) IN ('error', 'failed', 'failure')
-                 OR NULLIF(tc.error_type, '') IS NOT NULL
-              GROUP BY s.repo_id, lower(trim(tc.tool_name))
-              HAVING COUNT(*) >= 2 AND COUNT(DISTINCT tc.session_id) >= 2
-            )
-            SELECT f.repo_id, f.tool_key, f.tool_name,
-                   f.failures, f.affected_sessions, t.total_calls
-            FROM failed_tools f
-            JOIN tool_totals t
-              ON t.tool_key = f.tool_key
-             AND COALESCE(t.repo_id, '') = COALESCE(f.repo_id, '')
-            ORDER BY f.failures DESC, f.tool_name
+            SELECT s.repo_id, lower(trim(tc.tool_name)) AS tool_key,
+                   MIN(tc.tool_name) FILTER (WHERE {failed}) AS tool_name,
+                   COUNT(*) FILTER (WHERE {failed}) AS failures,
+                   COUNT(DISTINCT tc.session_id) FILTER (WHERE {failed}) AS affected_sessions,
+                   COUNT(*) AS total_calls
+            FROM tool_calls tc JOIN {scope.sessions} s ON s.id = tc.session_id
+            GROUP BY s.repo_id, tool_key
+            HAVING affected_sessions >= 2
+            ORDER BY failures DESC, tool_name
             """
         ).fetchall()
+        if not rows:
+            return []
+        # Read failures once for the cohort. Keep complete session counts and
+        # only the newest 20 evidence records for each qualifying group.
+        counts = {(repo, key): Counter() for repo, key, *_ in rows}
+        examples = defaultdict(list)
+        for repo_id, tool_key, call_id, session_id, step_id, status, error_type in conn.execute(
+            f"""
+            SELECT s.repo_id, lower(trim(tc.tool_name)), tc.id, tc.session_id,
+                   tc.step_id, tc.status, tc.error_type
+            FROM tool_calls tc JOIN {scope.sessions} s ON s.id = tc.session_id
+            WHERE {failed}
+            ORDER BY tc.created_at DESC, tc.id DESC
+            """
+        ):
+            group = (repo_id, tool_key)
+            if group in counts:
+                counts[group][session_id] += 1
+                if len(examples[group]) < 20:
+                    examples[group].append((call_id, session_id, step_id, status, error_type))
+
         findings: list[ObservationDraft] = []
         for repo_id, tool_key, tool_name, failures, affected_sessions, total_calls in rows:
-            source_rows = conn.execute(
-                f"""
-                SELECT tc.session_id, COUNT(*) AS failures
-                FROM tool_calls tc
-                JOIN {scope.sessions} s ON s.id = tc.session_id
-                WHERE lower(trim(tc.tool_name)) = ?
-                  AND COALESCE(s.repo_id, '') = COALESCE(?, '')
-                  AND (
-                    lower(COALESCE(tc.status, '')) IN ('error', 'failed', 'failure')
-                    OR NULLIF(tc.error_type, '') IS NOT NULL
-                  )
-                GROUP BY tc.session_id
-                ORDER BY failures DESC, tc.session_id
-                """,
-                (tool_key, repo_id),
-            ).fetchall()
-            evidence_rows = conn.execute(
-                f"""
-                SELECT tc.id, tc.session_id, tc.step_id, tc.status, tc.error_type
-                FROM tool_calls tc
-                JOIN {scope.sessions} s ON s.id = tc.session_id
-                WHERE lower(trim(tc.tool_name)) = ?
-                  AND COALESCE(s.repo_id, '') = COALESCE(?, '')
-                  AND (
-                    lower(COALESCE(tc.status, '')) IN ('error', 'failed', 'failure')
-                    OR NULLIF(tc.error_type, '') IS NOT NULL
-                )
-                ORDER BY tc.created_at DESC
-                LIMIT 20
-                """,
-                (tool_key, repo_id),
-            ).fetchall()
+            group = (repo_id, tool_key)
+            source_rows = sorted(counts[group].items(), key=lambda item: (-item[1], item[0]))
+            evidence_rows = examples[group]
             rate = float(failures) / max(1, int(total_calls))
             impact = min(
                 100.0,

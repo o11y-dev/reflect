@@ -51,6 +51,32 @@ def test_scope_bounds_aggregation_and_evidence_before_detection(conn):
     assert not conn.execute("SELECT 1 FROM sqlite_temp_master WHERE name='reflect_analysis_scope'").fetchone()
 
 
+def test_failure_evidence_queries_do_not_grow_per_tool(conn):
+    rule = RepeatedToolFailureRule()
+
+    def evaluate():
+        statements = []
+        conn.set_trace_callback(statements.append)
+        try:
+            findings = rule.evaluate(conn)
+        finally:
+            conn.set_trace_callback(None)
+        return findings, sum("from tool_calls" in sql.lower() for sql in statements)
+
+    _, initial_reads = evaluate()
+    conn.executemany(
+        """INSERT INTO tool_calls(id, step_id, session_id, tool_name, status, error_type, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'ok', 'timeout', ?, ?)""",
+        [(f"extra-{n:02}", f"s{n % 2}", ("hot-a", "hot-b")[n % 2],
+          (" read ", "READ")[n % 2], f"{NOW}-{n:02}", NOW) for n in range(25)],
+    )
+    findings, reads = evaluate()
+    extra = next(finding for finding in findings if finding.occurrence_count == 25)
+    assert [(s.session_id, s.occurrence_count) for s in extra.source_sessions] == [("hot-a", 13), ("hot-b", 12)]
+    assert [e.tool_call_id for e in extra.evidence] == [f"extra-{n:02}" for n in range(24, 4, -1)]
+    assert reads == initial_reads
+
+
 def _observation(conn, sessions, fingerprint):
     repository = ImprovementRepository(conn)
     rule = RepeatedToolFailureRule()
