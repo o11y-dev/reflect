@@ -5,12 +5,14 @@ import json
 import os
 import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
 from reflect.config import load_litellm_config, load_model_aliases, resolve_config
 from reflect.utils import _json_dumps, _json_loads, logger
+
+PRICED_SERVICE_TIERS = ("priority", "flex", "ultrafast")
 
 _DEFAULT_FALLBACK_PRICES: dict[str, dict[str, float]] = {
     # Conservative fallback values; source of truth should be live LiteLLM map.
@@ -62,6 +64,7 @@ class ModelPricing:
     output_cost_per_token: float | None = None
     cache_creation_cost_per_token: float | None = None
     cache_read_cost_per_token: float | None = None
+    service_tiers: dict[str, ModelPricing] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -114,23 +117,14 @@ def pricing_inputs_fingerprint(
 ) -> str:
     """Hash only pricing inputs that can change persisted cost estimates."""
 
-    prices = {
-        str(key).strip().lower(): {
-            "model_key": value.model_key,
-            "input": value.input_cost_per_token,
-            "output": value.output_cost_per_token,
-            "cache_creation": value.cache_creation_cost_per_token,
-            "cache_read": value.cache_read_cost_per_token,
-        }
-        for key, value in pricing_table.prices.items()
-    }
+    prices = {str(key).strip().lower(): asdict(value) for key, value in pricing_table.prices.items()}
     normalized_aliases = {
         str(key).strip().lower(): str(value).strip().lower()
         for key, value in aliases.items()
         if str(key).strip() and str(value).strip()
     }
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "pricing_unit": pricing_table.pricing_unit,
         "prices": prices,
         "aliases": normalized_aliases,
@@ -185,13 +179,18 @@ def _coerce_model_pricing(model_key: str, payload: dict) -> ModelPricing:
         value = next((payload[key] for key in keys if payload.get(key) is not None), None)
         return float(value) if value is not None else None
 
-    return ModelPricing(
-        model_key=model_key,
-        input_cost_per_token=rate("input_cost_per_token"),
-        output_cost_per_token=rate("output_cost_per_token"),
-        cache_creation_cost_per_token=rate("cache_creation_input_token_cost", "cache_creation_cost_per_token"),
-        cache_read_cost_per_token=rate("cache_read_input_token_cost", "cache_read_cost_per_token"),
+    rate_keys = (
+        ("input_cost_per_token",),
+        ("output_cost_per_token",),
+        ("cache_creation_input_token_cost", "cache_creation_cost_per_token"),
+        ("cache_read_input_token_cost", "cache_read_cost_per_token"),
     )
+    tiers = {}
+    for tier in PRICED_SERVICE_TIERS:
+        rates = [rate(*(f"{key}_{tier}" for key in keys)) for keys in rate_keys]
+        if any(value is not None for value in rates):
+            tiers[tier] = ModelPricing(model_key, *rates)
+    return ModelPricing(model_key, *(rate(*keys) for keys in rate_keys), service_tiers=tiers)
 
 
 
@@ -320,6 +319,7 @@ def calculate_cost(
     aliases: dict[str, str] | None = None,
     *,
     unknown_rate_buckets: frozenset[str] = frozenset(),
+    service_tier: str = "",
 ) -> CostBreakdown:
     aliases = load_model_aliases() if aliases is None else aliases
     requested_model = model or ""
@@ -331,6 +331,8 @@ def calculate_cost(
         or pricing_table.prices.get(alias_target.strip().lower())
         or pricing_table.prices.get(requested_model.lower())
     )
+    if model_pricing is not None and service_tier not in ("", "default", "auto", "standard"):
+        model_pricing = model_pricing.service_tiers.get(service_tier) if isinstance(service_tier, str) else None
     if model_pricing is None or not any(rate is not None for rate in (
         model_pricing.input_cost_per_token, model_pricing.output_cost_per_token,
         model_pricing.cache_creation_cost_per_token, model_pricing.cache_read_cost_per_token,

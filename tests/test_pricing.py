@@ -119,6 +119,14 @@ class TestLoadPricingTable:
 
 
 class TestCalculateCost:
+    @pytest.mark.parametrize("tier", ["priority", "ambiguous"])
+    def test_no_applicable_tier_rate_stays_missing(self, tier):
+        table = PricingTable({"model": ModelPricing("model", input_cost_per_token=0.1)}, "cache", 0)
+        value = calculate_cost({"input": 10}, "model", table, service_tier=tier)
+        assert value.total_cost_usd == 0
+        assert value.resolution.source == "missing"
+        assert value.missing_price_buckets == ("input",)
+
     def test_unknown_cache_write_variant_preserves_tokens_and_known_cost(self):
         table = PricingTable({"model": ModelPricing("model", 0.1, 0.2, 0.3, 0.4)}, "cache", 0)
         value = calculate_cost(

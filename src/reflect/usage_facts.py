@@ -6,6 +6,16 @@ from dataclasses import dataclass
 from typing import Any
 
 
+def token_count(value: object) -> int:
+    if value in (None, ""):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+
 @dataclass(frozen=True)
 class UsageFacts:
     buckets: dict[str, int | None]

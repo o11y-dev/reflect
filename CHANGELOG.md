@@ -4,6 +4,8 @@
 
 ### Dependencies
 
+- Use the Zstandard backport for reading compressed sessions on Python 3.12 and 3.13.
+
 - Add PyYAML to read GitHub Copilot CLI workspace metadata.
 
 - Declare httpx as a runtime dependency for the shared asynchronous local backend client.
@@ -48,6 +50,11 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Codex reads retained Zstandard rollouts after archiving, keeping the same session, tool and usage identities.
+- Reconcile Codex usage per request across native rollouts, response logs and hooks, including retained sessions with partial telemetry coverage.
+- Preserve Copilot’s reported AI units separately from partial USD estimates.
+- Codex cost estimates use observed service tiers, and Copilot usage keeps per-model uncached input, cache reads and cache writes separate.
 
 - Workflow analysis collects repeated tool failures in two cohort queries, eliminating repeated history reads for each matching tool and repository. Refresh progress now names the operation or rule being evaluated.
 
