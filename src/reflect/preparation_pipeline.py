@@ -131,7 +131,6 @@ def prepare_usage_db(
                     conn,
                     file_path=session_file,
                     agent=native_agent,
-                    source_id=f"native_session:{native_agent}:{session_file}",
                     skip_existing_sessions=native_agent != "opencode",
                     skip_unchanged=True,
                 )
@@ -461,7 +460,6 @@ def prepare_sql_report_db(
                     for candidate in native_session_ids
                 ):
                     continue
-                source_ref = f"native_session:{agent}:{session_file}"
                 if agent == "codex":
                     codex_native_files.append(session_file)
                     context_file_result = ingest_codex_context_file(
@@ -474,7 +472,6 @@ def prepare_sql_report_db(
                     conn,
                     file_path=session_file,
                     agent=agent,
-                    source_id=source_ref,
                     session_ids=native_session_ids,
                     skip_existing_sessions=agent != "opencode",
                     skip_unchanged=True,
@@ -1036,6 +1033,7 @@ def reprice_sql_store(
               lc.cache_read_input_tokens,
               lc.reasoning_output_tokens,
               lc.estimated_cost_usd,
+              st.ended_at,
               lc.raw_attrs_json
             FROM llm_calls lc JOIN steps st ON st.id=lc.step_id
             {llm_scope}
@@ -1058,6 +1056,11 @@ def reprice_sql_store(
                 rejected_model_sessions.add(row["session_id"])
             if model:
                 session_model_hints.setdefault(row["session_id"], model)
+            service_tier = (
+                attrs.get("gen_ai.response.service_tier")
+                or attrs.get("gen_ai.request.service_tier")
+                or ""
+            )
             breakdown = calculate_cost(
                 {
                     "input": facts.tokens["input_tokens"],
@@ -1068,6 +1071,7 @@ def reprice_sql_store(
                 model,
                 pricing_table,
                 aliases=aliases,
+                service_tier=service_tier,
                 # The current price contract has one cache-write rate. Use it
                 # only when the recorded five-minute bucket covers all writes;
                 # an absent or mixed TTL cannot be priced as five-minute.
@@ -1094,7 +1098,20 @@ def reprice_sql_store(
                 session_costs[row["session_id"]] = (
                     session_costs.get(row["session_id"], 0.0) + breakdown.total_cost_usd
                 )
-            attrs["reflect.cost.source"] = breakdown.resolution.source
+            cost_source = breakdown.resolution.source
+            if attrs.get("gen_ai.client.name") == "copilot" and cost_source not in {"missing", "unavailable"}:
+                # A catalogue estimate cannot establish the Copilot charge
+                # after plan allowances, even when every token bucket is priced.
+                cost_source = "partial"
+            attrs["reflect.cost.source"] = cost_source
+            if service_tier:
+                attrs["reflect.cost.service_tier"] = service_tier
+            else:
+                attrs.pop("reflect.cost.service_tier", None)
+            if not service_tier and facts.present and attrs.get("gen_ai.client.name") == "codex":
+                attrs["reflect.cost.service_tier_source"] = "default_assumed"
+            else:
+                attrs.pop("reflect.cost.service_tier_source", None)
             attrs["reflect.cost.price_source"] = pricing_table.source
             attrs["reflect.cost.fingerprint"] = pricing_fingerprint
             attrs["reflect.cost.breakdown"] = {

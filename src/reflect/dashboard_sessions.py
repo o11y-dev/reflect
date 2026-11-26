@@ -1411,4 +1411,6 @@ def _native_session_path(session_row: dict[str, object]) -> Path | None:
     if not separator or not path_text:
         return None
     path = Path(path_text).expanduser()
+    if _agent == "codex" and path.suffix == ".jsonl" and not path.is_file():
+        path = path.with_suffix(".jsonl.zst")
     return path if path.is_file() else None

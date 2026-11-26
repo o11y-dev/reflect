@@ -56,7 +56,7 @@ def test_unrelated_catalogue_changes_skip_history_and_repeated_inventory_scan(st
     assert not any("FROM steps" in query or "FROM llm_calls" in query for query in queries)
 
 
-@pytest.mark.parametrize("change", ["input", "cache", "missing-cache", "alias", "unit", "missing-model"])
+@pytest.mark.parametrize("change", ["input", "cache", "missing-cache", "alias", "unit", "missing-model", "tier"])
 def test_changes_affecting_observed_model_invalidate_historical_costs(store, change):
     conn, state, aliases, tables = store
     model(conn, "used")
@@ -68,6 +68,9 @@ def test_changes_affecting_observed_model_invalidate_historical_costs(store, cha
         tables[0] = replace(tables[0], prices={"used": replace(price, cache_read_cost_per_token=0.04)})
     elif change == "missing-cache":
         tables[0] = replace(tables[0], prices={"used": replace(price, cache_read_cost_per_token=None)})
+    elif change == "tier":
+        priority = ModelPricing("used", input_cost_per_token=0.04)
+        tables[0] = replace(tables[0], prices={"used": replace(price, service_tiers={"priority": priority})})
     elif change == "alias":
         aliases.write_text(json.dumps({"used": "different"}))
         tables[0] = replace(tables[0], prices={"different": replace(price, model_key="different")})

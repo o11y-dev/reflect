@@ -1,5 +1,9 @@
 """Integration tests: files → TelemetryStats via analyze_telemetry."""
 
+import json
+from datetime import datetime
+
+import pytest
 from conftest import (
     CLAUDE,
     COPILOT,
@@ -16,7 +20,80 @@ from conftest import (
     wrap_otlp,
 )
 
+from reflect.pricing import ModelPricing, PricingTable
 from reflect.processing import analyze_telemetry
+
+
+def test_session_cost_prices_observed_model_and_tier(monkeypatch, tmp_path):
+    table = PricingTable({
+        "gpt-4o": ModelPricing("gpt-4o", input_cost_per_token=0.01),
+        "gpt-4.1": ModelPricing("gpt-4.1", input_cost_per_token=0.02, service_tiers={
+            "priority": ModelPricing("gpt-4.1-priority", input_cost_per_token=0.03),
+        }),
+    }, "cache", 0)
+    monkeypatch.setattr("reflect.pricing.load_pricing_table", lambda: table)
+    spans = [
+        make_span("Stop", agent=COPILOT, model="gpt-4o", session="mixed", input_tokens=100),
+        make_span("Stop", agent=COPILOT, model="gpt-4.1", session="mixed", input_tokens=100),
+        make_span("Stop", agent=COPILOT, model="gpt-4o", session="mixed", input_tokens=20),
+    ]
+    spans[1]["attributes"]["gen_ai.response.service_tier"] = "priority"
+    spans[2]["attributes"].pop("gen_ai.request.model")
+    trace_file = tmp_path / "traces.jsonl"
+    trace_file.write_text(wrap_otlp(spans, agent=COPILOT) + "\n", encoding="utf-8")
+
+    stats = analyze_telemetry(tmp_path / "sessions", tmp_path / "spans", trace_file)
+
+    assert stats.session_costs["mixed"]["total_cost_usd"] == pytest.approx(4.2)
+    assert stats.session_costs["mixed"]["pricing_source"] == "partial"
+    assert stats.model_costs_usd == pytest.approx({"gpt-4o": 1.2, "gpt-4.1": 3.0})
+
+
+def test_codex_native_usage_wins_with_distinct_telemetry_fallback(monkeypatch, tmp_path):
+    model = "gpt-4o"
+    session = "codex-mixed"
+    when = "2026-05-08T00:42:08.990Z"
+    when_ns = int(datetime.fromisoformat(when).timestamp() * 1_000_000_000)
+    native = tmp_path / "rollout-codex-mixed.jsonl"
+    records = [
+        {"type": "session_meta", "payload": {"id": session, "model": model}},
+        {"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 10},
+        }}},
+    ]
+    native.write_text("".join(json.dumps({"timestamp": when, **row}) + "\n" for row in records))
+    sessions = tmp_path / "sessions"
+    monkeypatch.setattr("reflect.processing._default_sessions_dir", lambda: sessions)
+    monkeypatch.setattr("reflect.parsing._discover_rich_session_files", lambda: [("codex", native)])
+    table = PricingTable({
+        model: ModelPricing(model, input_cost_per_token=0.01, service_tiers={
+            "priority": ModelPricing(f"{model}-priority", input_cost_per_token=0.03),
+        }),
+    }, "cache", 0)
+    monkeypatch.setattr("reflect.pricing.load_pricing_table", lambda: table)
+
+    duplicate = make_span("Usage", agent="codex", model=model, session=session,
+                          start_ns=when_ns, duration_ms=0, input_tokens=100, output_tokens=10)
+    duplicate["attributes"].update({
+        "gen_ai.usage.cache_read.input_tokens": 0,
+        "gen_ai.response.service_tier": "priority",
+        "reflect.usage.grain": "request",
+    })
+    independent = make_span("Usage", agent="codex", model=model, session=session,
+                            start_ns=when_ns + 10_000_000_000, duration_ms=0, input_tokens=20)
+    independent["attributes"]["gen_ai.request.id"] = "independent-request"
+    overlap = make_span("Stop", agent="codex", model=model, session=session,
+                        start_ns=when_ns, duration_ms=0, input_tokens=500)
+    tool = make_span("PostToolUse", agent="codex", model=model, session=session, tool="Read")
+    trace_file = tmp_path / "traces.jsonl"
+    trace_file.write_text(wrap_otlp([duplicate, independent, overlap, tool], agent="codex") + "\n")
+
+    stats = analyze_telemetry(sessions, tmp_path / "spans", trace_file)
+
+    assert stats.total_input_tokens == stats.agents["codex"].total_input_tokens == 120
+    assert stats.session_tokens[session]["output"] == 10
+    assert stats.session_costs[session]["input_cost_usd"] == pytest.approx(3.2)
+    assert stats.tools_by_count["Read"] == 1
 
 
 class TestAnalyzeOtlpTraces:

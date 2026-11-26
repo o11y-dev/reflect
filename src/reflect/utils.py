@@ -20,8 +20,23 @@ except ImportError:
     _json_dumps = _json_stdlib.dumps
 
 
+def jsonl_source_path(path: Path) -> Path:
+    """Keep the source identity stable when a retained rollout is compressed."""
+    return path.with_suffix("") if path.name.endswith(".jsonl.zst") else path
+
+
+def open_jsonl_bytes(path: Path):
+    if path.name.endswith(".jsonl.zst"):
+        try:
+            from compression import zstd
+        except ImportError:  # Python 3.12 and 3.13
+            from backports import zstd
+        return zstd.open(path, "rb")
+    return path.open("rb")
+
+
 def _load_json_lines(file_path: Path) -> Iterable[dict]:
-    with file_path.open("r", encoding="utf-8") as handle:
+    with open_jsonl_bytes(file_path) as handle:
         for raw_line in handle:
             line = raw_line.strip()
             if not line:

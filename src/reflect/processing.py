@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from reflect.codex_usage import CodexUsageRecord, select_codex_usage
 from reflect.command_patterns import command_pattern, shell_command
 from reflect.models import AgentStats, TelemetryStats
-from reflect.parsing import _default_sessions_dir, _default_spans_dir
+from reflect.parsing import _default_sessions_dir, _default_spans_dir, _extract_model_name
 from reflect.store.provenance import telemetry_agent_name, unassigned_codex_classification
 from reflect.telemetry_facts import (
     SubagentTracker,
@@ -87,6 +89,95 @@ def _extract_file_path(attrs: dict) -> str:
     return ""
 
 
+_PricingTokens = dict[str, dict[tuple[str, str, bool], Counter[str]]]
+
+
+def _span_usage_tokens(attrs: dict) -> dict[str, int]:
+    def int_attr(key: str) -> int:
+        try:
+            return int(attrs.get(key) or 0)
+        except (ValueError, TypeError):
+            return 0
+
+    return {
+        "input": int_attr("gen_ai.usage.input_tokens"),
+        "output": int_attr("gen_ai.usage.output_tokens"),
+        "cache_creation": int_attr("gen_ai.usage.cache_creation.input_tokens")
+        or int_attr("gen_ai.usage.cache_creation_input_tokens"),
+        "cache_read": int_attr("gen_ai.usage.cache_read.input_tokens")
+        or int_attr("gen_ai.usage.cache_read_input_tokens"),
+    }
+
+
+def _record_usage(
+    tokens: dict[str, int],
+    attrs: dict,
+    session_id: str,
+    token_totals: dict | None,
+    session_tokens: dict | None,
+    session_pricing_tokens: _PricingTokens | None,
+) -> None:
+    if not any(tokens.values()):
+        return
+    if token_totals is not None:
+        for key, count in tokens.items():
+            token_totals[key] += count
+    if not session_id or session_tokens is None:
+        return
+    entry = session_tokens.setdefault(session_id, {"source": "local_telemetry", "note": ""})
+    for key, count in tokens.items():
+        entry[key] = entry.get(key, 0) + count
+    if session_pricing_tokens is None:
+        return
+    model = _extract_model_name(attrs)
+    tier = attrs.get("gen_ai.response.service_tier") or attrs.get("gen_ai.request.service_tier") or ""
+    unknown_cache_write_ttl = tokens["cache_creation"] > 0 and (
+        attrs.get("gen_ai.usage.cache_creation.5m_input_tokens") != tokens["cache_creation"]
+        or attrs.get("gen_ai.usage.cache_creation.1h_input_tokens")
+    )
+    session_pricing_tokens.setdefault(session_id, {}).setdefault(
+        (model, tier, bool(unknown_cache_write_ttl)), Counter(),
+    ).update(tokens)
+
+
+class _CodexUsageLedger:
+    """Reconcile overlapping sources before adding usage to legacy report totals."""
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, dict[str, list[tuple[dict, float | None]]]] = defaultdict(
+            lambda: defaultdict(list),
+        )
+        self.native_span_ids: set[tuple[str, str]] = set()
+
+    def add(self, session_id: str, span: dict, attrs: dict, origin: str) -> None:
+        if str(attrs.get("reflect.native.record_id") or "").startswith("codex:"):
+            origin = "native"
+        if origin == "native" and (span_id := span.get("spanId")):
+            key = (session_id, span_id)
+            if key in self.native_span_ids:
+                return
+            self.native_span_ids.add(key)
+        end_ns = int(span.get("end_time_ns") or span.get("start_time_ns") or 0)
+        when = None
+        # Missing native timestamps may be encoded as the epoch in serialized spans.
+        if end_ns >= 946684800 * 1_000_000_000 and attrs.get("reflect.time.provenance") not in {
+            "unavailable", "synthetic", "inferred",
+        }:
+            when = end_ns / 1_000_000_000
+        self.sessions[session_id][origin].append((attrs, when))
+
+    def accepted(self) -> Iterator[tuple[str, dict]]:
+        for session_id, sources in self.sessions.items():
+            origins = {"native": "native_session", "logs": "native_otlp_log", "traces": "hook_otlp_trace"}
+            records = {
+                origins[origin]: [CodexUsageRecord(id(attrs), attrs, when) for attrs, when in observations]
+                for origin, observations in sources.items()
+            }
+            for record, reason, fields in select_codex_usage(records):
+                if reason is None:
+                    yield session_id, {**record.attrs, **fields}
+
+
 def _process_span(
     span: dict,
     events_by_type: Counter,
@@ -116,13 +207,15 @@ def _process_span(
     session_conversation: dict[str, list[dict]] | None = None,
     subagent_tracker: SubagentTracker | None = None,
     seen_shell_calls: set[tuple[str, str]] | None = None,
+    session_pricing_tokens: _PricingTokens | None = None,
+    codex_usage: _CodexUsageLedger | None = None,
+    usage_origin: str = "traces",
 ) -> None:
     """Process a single flat span dict and update counters."""
     if subagent_stops_by_type is None:
         subagent_stops_by_type = Counter()
     from reflect.parsing import (
         _extract_event,
-        _extract_model_name,
         _extract_session_id,
         _shorten_mcp_server,
     )
@@ -267,47 +360,18 @@ def _process_span(
             "event": event,
         })
 
-    # Token usage extraction
-    def _int_attr(key: str) -> int:
-        v = attrs.get(key)
-        if v is None:
-            return 0
-        try:
-            return int(v)
-        except (ValueError, TypeError):
-            return 0
-
-    input_tok = _int_attr("gen_ai.usage.input_tokens")
-    output_tok = _int_attr("gen_ai.usage.output_tokens")
-    cache_create_tok = _int_attr("gen_ai.usage.cache_creation.input_tokens") or _int_attr(
-        "gen_ai.usage.cache_creation_input_tokens"
-    )
-    cache_read_tok = _int_attr("gen_ai.usage.cache_read.input_tokens") or _int_attr(
-        "gen_ai.usage.cache_read_input_tokens"
-    )
-
-    if token_totals is not None and (input_tok or output_tok or cache_create_tok or cache_read_tok):
-        token_totals["input"] += input_tok
-        token_totals["output"] += output_tok
-        token_totals["cache_creation"] += cache_create_tok
-        token_totals["cache_read"] += cache_read_tok
-
-    if session_tokens is not None and session_id and (input_tok or output_tok or cache_create_tok or cache_read_tok):
-        if session_id not in session_tokens:
-            session_tokens[session_id] = {
-                "input": 0,
-                "output": 0,
-                "cache_creation": 0,
-                "cache_read": 0,
-                "source": "local_telemetry",
-                "note": "",
-            }
-        session_tokens[session_id]["input"] += input_tok
-        session_tokens[session_id]["output"] += output_tok
-        session_tokens[session_id]["cache_creation"] += cache_create_tok
-        session_tokens[session_id]["cache_read"] += cache_read_tok
-        session_tokens[session_id].setdefault("source", "local_telemetry")
-        session_tokens[session_id].setdefault("note", "")
+    tokens = _span_usage_tokens(attrs)
+    input_tok, output_tok = tokens["input"], tokens["output"]
+    cache_create_tok, cache_read_tok = tokens["cache_creation"], tokens["cache_read"]
+    agent_name = telemetry_agent_name(attrs)
+    defer_usage = codex_usage is not None and agent_name == "codex" and bool(session_id)
+    if defer_usage:
+        if any(tokens.values()):
+            codex_usage.add(session_id, span, attrs, usage_origin)
+    else:
+        _record_usage(
+            tokens, attrs, session_id, token_totals, session_tokens, session_pricing_tokens,
+        )
 
     # Conversation events for session browser
     if session_conversation is not None and session_id and event:
@@ -363,7 +427,6 @@ def _process_span(
             session_conversation.setdefault(session_id, []).append(conv_event)
 
     # Per-agent (IDE) stats
-    agent_name = telemetry_agent_name(attrs)
     if agent_name not in agents:
         agents[agent_name] = AgentStats(name=agent_name)
     ag = agents[agent_name]
@@ -386,10 +449,11 @@ def _process_span(
         duration_ms = (int(end_ns) - int(start_ns)) / 1e6
         if duration_ms >= 0:
             ag.tool_durations_ms.setdefault(tool_name, []).append(duration_ms)
-    ag.total_input_tokens += input_tok
-    ag.total_output_tokens += output_tok
-    ag.total_cache_creation_tokens += cache_create_tok
-    ag.total_cache_read_tokens += cache_read_tok
+    if not defer_usage:
+        ag.total_input_tokens += input_tok
+        ag.total_output_tokens += output_tok
+        ag.total_cache_creation_tokens += cache_create_tok
+        ag.total_cache_read_tokens += cache_read_tok
 
 
 def analyze_telemetry(
@@ -463,6 +527,8 @@ def analyze_telemetry(
     session_span_details: dict[str, list] = {}
     token_totals: dict[str, int] = {"input": 0, "output": 0, "cache_creation": 0, "cache_read": 0}
     session_tokens: dict[str, dict] = {}
+    session_pricing_tokens: _PricingTokens = {}
+    codex_usage = _CodexUsageLedger()
     mcp_server_before: Counter[str] = Counter()
     mcp_server_after: Counter[str] = Counter()
     subagent_stops_by_type: Counter[str] = Counter()
@@ -482,7 +548,8 @@ def analyze_telemetry(
         mcp_server_before, mcp_server_after, subagent_stops_by_type,
     )
     proc_kwargs = {"session_conversation": session_conversation, "seen_shell_calls": set(),
-                   "subagent_tracker": SubagentTracker()}
+                   "subagent_tracker": SubagentTracker(), "session_pricing_tokens": session_pricing_tokens,
+                   "codex_usage": codex_usage}
 
     # Source 1: Legacy JSONL span files
     if materialized_local_otlp is None:
@@ -532,7 +599,7 @@ def analyze_telemetry(
                     sid = _extract_session_id(span.get("attributes") or {})
                     if sid:
                         sessions_with_telemetry.add(sid)
-                    _process_span(span, *proc_args, **proc_kwargs)
+                    _process_span(span, *proc_args, **proc_kwargs, usage_origin="logs")
                     codex_events += 1
                 if codex_events:
                     events_by_file[f"{otlp_logs_file.name}:codex"] = codex_events
@@ -581,6 +648,10 @@ def analyze_telemetry(
             if since_ns and ts and int(ts) < since_ns:
                 continue
             if sid and sid in sessions_seen:
+                if agent_name == "codex":
+                    if any(_span_usage_tokens(attrs).values()):
+                        codex_usage.add(sid, span, attrs, "native")
+                    continue
                 # Copilot/Gemini native session stores often carry richer tool lifecycle
                 # data than the OTLP session shell events currently exported. Merge those
                 # activity spans even for sessions already discovered via OTLP so graphs
@@ -606,44 +677,25 @@ def analyze_telemetry(
                 # Session already covered by OTLP/local spans — merge token data only
                 # if OTLP didn't already provide token data for this session.
                 if sid not in otlp_token_sessions:
-                    in_tok = attrs.get("gen_ai.usage.input_tokens")
-                    out_tok = attrs.get("gen_ai.usage.output_tokens")
-                    cc_tok = attrs.get("gen_ai.usage.cache_creation.input_tokens")
-                    cr_tok = attrs.get("gen_ai.usage.cache_read.input_tokens")
-                    if in_tok or out_tok or cc_tok or cr_tok:
-                        def _to_int(v: object) -> int:
-                            try:
-                                return int(v)  # type: ignore[arg-type]
-                            except (ValueError, TypeError):
-                                return 0
-                        it, ot, ct, rt = _to_int(in_tok), _to_int(out_tok), _to_int(cc_tok), _to_int(cr_tok)
-                        entry = session_tokens.setdefault(
-                            sid,
-                            {
-                                "input": 0,
-                                "output": 0,
-                                "cache_creation": 0,
-                                "cache_read": 0,
-                                "source": "local_telemetry",
-                                "note": "",
-                            },
-                        )
-                        entry["input"] += it
-                        entry["output"] += ot
-                        entry["cache_creation"] += ct
-                        entry["cache_read"] += rt
-                        entry.setdefault("source", "local_telemetry")
-                        entry.setdefault("note", "")
-                        token_totals["input"] += it
-                        token_totals["output"] += ot
-                        token_totals["cache_creation"] += ct
-                        token_totals["cache_read"] += rt
+                    _record_usage(
+                        _span_usage_tokens(attrs), attrs, sid, token_totals, session_tokens, session_pricing_tokens,
+                    )
                 continue
             _process_span(span, *proc_args, **proc_kwargs)
             filtered_count += 1
         if filtered_count:
             events_by_file.update(rich_counts)
             total_events += filtered_count
+
+    for sid, attrs in codex_usage.accepted():
+        tokens = _span_usage_tokens(attrs)
+        _record_usage(tokens, attrs, sid, token_totals, session_tokens, session_pricing_tokens)
+        agent = agents.setdefault("codex", AgentStats(name="codex"))
+        agent.sessions_seen.add(sid)
+        agent.total_input_tokens += tokens["input"]
+        agent.total_output_tokens += tokens["output"]
+        agent.total_cache_creation_tokens += tokens["cache_creation"]
+        agent.total_cache_read_tokens += tokens["cache_read"]
 
     _enrich_missing_session_models_from_logs(
         _infer_otlp_logs_file(otlp_traces_file),
@@ -748,36 +800,45 @@ def analyze_telemetry(
         pricing_table = load_pricing_table()
         result.pricing_source = pricing_table.source
         result.pricing_unit = pricing_table.pricing_unit
+        copilot = result.agents.get("copilot")
         for sid in result.sessions_seen:
             token_row = result.session_tokens.get(sid, {})
             model_counter = result.session_models.get(sid, Counter())
             primary_model = model_counter.most_common(1)[0][0] if model_counter else ""
-            breakdown = calculate_cost(token_row, primary_model, pricing_table, aliases=aliases)
+            groups = session_pricing_tokens.get(sid) or {(primary_model, "", False): token_row}
+            costs = []
+            for (observed_model, tier, unknown_cache_write_ttl), usage in groups.items():
+                model = observed_model or primary_model
+                breakdown = calculate_cost(
+                    usage, model, pricing_table, aliases=aliases, service_tier=tier,
+                    unknown_rate_buckets=frozenset({"cache_creation"}) if unknown_cache_write_ttl else frozenset(),
+                )
+                costs.append(breakdown)
+                if model:
+                    result.model_costs[model] += breakdown.total_cost_usd
+                    result.model_costs_usd[model] += breakdown.total_cost_usd
+            resolutions = {cost.resolution for cost in costs}
+            model_keys = {resolution.matched_model_key for resolution in resolutions}
+            sources = {resolution.source for resolution in resolutions}
+            cost_values = {
+                f"{kind}_cost_usd": sum(getattr(cost, f"{kind}_cost_usd") for cost in costs)
+                for kind in ("input", "output", "cache_creation", "cache_read", "total")
+            }
+            pricing_source = next(iter(sources)) if len(sources) == 1 else "mixed"
+            if copilot and sid in copilot.sessions_seen and cost_values["total_cost_usd"] > 0:
+                pricing_source = "partial"
             result.session_costs[sid] = {
                 "model": primary_model,
-                "input_cost_usd": breakdown.input_cost_usd,
-                "output_cost_usd": breakdown.output_cost_usd,
-                "cache_creation_cost_usd": breakdown.cache_creation_cost_usd,
-                "cache_read_cost_usd": breakdown.cache_read_cost_usd,
-                "total_cost_usd": breakdown.total_cost_usd,
-                "pricing_source": breakdown.resolution.source,
-                "pricing_model_key": breakdown.resolution.matched_model_key,
-                "pricing_confidence": breakdown.resolution.confidence,
+                **cost_values,
+                "pricing_source": pricing_source,
+                "pricing_model_key": next(iter(model_keys)) if len(model_keys) == 1 else "",
+                "pricing_confidence": min(resolution.confidence for resolution in resolutions),
                 "pricing_unit": pricing_table.pricing_unit,
             }
-            result.total_cost += breakdown.total_cost_usd
-            result.input_cost += breakdown.input_cost_usd
-            result.output_cost += breakdown.output_cost_usd
-            result.cache_creation_cost += breakdown.cache_creation_cost_usd
-            result.cache_read_cost += breakdown.cache_read_cost_usd
-            result.total_cost_usd += breakdown.total_cost_usd
-            result.input_cost_usd += breakdown.input_cost_usd
-            result.output_cost_usd += breakdown.output_cost_usd
-            result.cache_creation_cost_usd += breakdown.cache_creation_cost_usd
-            result.cache_read_cost_usd += breakdown.cache_read_cost_usd
-            if primary_model:
-                result.model_costs[primary_model] += breakdown.total_cost_usd
-                result.model_costs_usd[primary_model] += breakdown.total_cost_usd
+            for attr, value in cost_values.items():
+                setattr(result, attr, getattr(result, attr) + value)
+                legacy_attr = attr.removesuffix("_usd")
+                setattr(result, legacy_attr, getattr(result, legacy_attr) + value)
 
     for agent in result.agents.values():
         cost_total = 0.0

@@ -9,6 +9,7 @@ from pathlib import Path
 from reflect.config import load_model_aliases
 from reflect.cost_aliases import CostAliasResult, _observed_sql_models, ensure_cost_aliases
 from reflect.pricing import (
+    PRICED_SERVICE_TIERS,
     PricingTable,
     calculate_cost,
     load_pricing_table,
@@ -138,12 +139,20 @@ def _fingerprint(payload: object) -> str:
 def _resolved_model_fingerprint(model: str, table: PricingTable, aliases: dict[str, str]) -> str:
     # Unit counts exercise the same four rate buckets and matching rules as
     # persisted costs, including absent rates and missing-to-priced transitions.
-    cost = calculate_cost(
-        {"input": 1, "output": 1, "cache_creation": 1, "cache_read": 1},
-        model, table, aliases=aliases,
-    )
-    return _fingerprint([
+    tokens = {"input": 1, "output": 1, "cache_creation": 1, "cache_read": 1}
+    cost = calculate_cost(tokens, model, table, aliases=aliases)
+    inputs = [
         table.pricing_unit, cost.resolution.canonical_model, cost.resolution.matched_model_key,
         cost.input_cost_usd, cost.output_cost_usd, cost.cache_creation_cost_usd,
         cost.cache_read_cost_usd, cost.missing_price_buckets,
-    ])
+    ]
+    pricing = table.prices.get(cost.resolution.matched_model_key)
+    if pricing and pricing.service_tiers:
+        for tier in PRICED_SERVICE_TIERS:
+            if tier not in pricing.service_tiers:
+                continue
+            tier_cost = calculate_cost(tokens, model, table, aliases=aliases, service_tier=tier)
+            inputs.append((tier, tier_cost.input_cost_usd, tier_cost.output_cost_usd,
+                           tier_cost.cache_creation_cost_usd, tier_cost.cache_read_cost_usd,
+                           tier_cost.missing_price_buckets))
+    return _fingerprint(inputs)

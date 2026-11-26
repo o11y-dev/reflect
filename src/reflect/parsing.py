@@ -33,7 +33,9 @@ from reflect.utils import (
     _json_dumps,
     _json_loads,
     _load_json_lines,
+    jsonl_source_path,
     logger,
+    open_jsonl_bytes,
 )
 
 REFLECT_HOME = Path(os.environ.get("REFLECT_HOME", Path.home() / ".reflect"))
@@ -443,6 +445,12 @@ def _iter_codex_log_spans(records: Iterable[dict], since_ns: int = 0) -> Iterabl
             input_tokens = _coerce_int(attrs.get("input_token_count"))
             cached_tokens = _coerce_int(attrs.get("cached_token_count"))
             output_tokens = _coerce_int(attrs.get("output_token_count"))
+            for field in ("request", "response"):
+                if value := _first_attr(attrs, f"gen_ai.{field}.id", f"{field}.id", f"{field}_id"):
+                    base_attrs[f"gen_ai.{field}.id"] = value
+            tier = attrs.get("service_tier")
+            if isinstance(tier, str) and tier.strip():
+                base_attrs["gen_ai.response.service_tier"] = tier.strip().lower()
             yield _make_flat_span(
                 "gen_ai.client.hook.Usage",
                 ts_ns,
@@ -751,7 +759,11 @@ def _discover_rich_session_files() -> list[tuple[str, Path]]:
         ("gemini", _configured_agent_home("gemini") / "tmp", "**/chats/session-*.json"),
     )
     for agent, root, pattern in sources:
-        candidates.extend((agent, path) for path in sorted(root.glob(pattern)))
+        paths = list(root.glob(pattern))
+        if agent == "codex":
+            plain = set(paths)
+            paths.extend(path for path in root.glob(pattern + ".zst") if jsonl_source_path(path) not in plain)
+        candidates.extend((agent, path) for path in sorted(paths))
 
     opencode_db = opencode_database_path()
     if opencode_db.is_file():
@@ -763,7 +775,7 @@ def _native_session_path_matches_id(file_path: Path, session_id: str) -> bool:
     target = session_id.strip()
     if not target:
         return False
-    stem = file_path.stem
+    stem = jsonl_source_path(file_path).stem
     return (
         target in file_path.parts
         or stem in {target, f"session-{target}", f"rollout-{target}"}
@@ -772,7 +784,7 @@ def _native_session_path_matches_id(file_path: Path, session_id: str) -> bool:
 
 
 def _codex_session_identity(meta: dict, file_path: Path) -> tuple[str, str, dict]:
-    session_id = str(meta.get("id") or file_path.stem).removeprefix("rollout-")
+    session_id = str(meta.get("id") or jsonl_source_path(file_path).stem).removeprefix("rollout-")
     trace_id = _stable_hex_id("codex", session_id, length=32)
     base_attrs = {
         "gen_ai.client.name": "codex",
@@ -801,7 +813,7 @@ def _codex_session_identity(meta: dict, file_path: Path) -> tuple[str, str, dict
 def read_codex_parent_thread(file_path: Path) -> tuple[str, str] | None:
     """Read explicit parent identity from the native session header only."""
     try:
-        with file_path.open("rb") as stream:
+        with open_jsonl_bytes(file_path) as stream:
             record = _json_loads(stream.readline(1024 * 1024))
     except (OSError, ValueError):
         return None
@@ -856,19 +868,17 @@ def _iter_codex_context_spans(file_path: Path, *, max_records: int = 64) -> Iter
 
 
 def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
-    records = list(_load_json_lines(file_path))
-    if not records:
-        return
-
-    meta = next((r.get("payload") or {} for r in records if r.get("type") == "session_meta"), {})
+    meta = next((r.get("payload") or {} for r in _load_json_lines(file_path)
+                 if r.get("type") == "session_meta"), {})
     _, trace_id, base_attrs = _codex_session_identity(meta, file_path)
 
     first_ts = 0
     last_ts = 0
     active_tools: dict[str, dict] = {}
     cumulative_usage: dict | None = None
+    service_tier = ""
 
-    for index, record in enumerate(records):
+    for index, record in enumerate(_load_json_lines(file_path)):
         ts_ns = _codex_record_timestamp_ns(record)
         if ts_ns:
             first_ts = ts_ns if not first_ts else min(first_ts, ts_ns)
@@ -876,6 +886,15 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
         record_type = record.get("type")
         payload = record.get("payload") or {}
 
+        if record_type == "event_msg" and payload.get("type") == "thread_settings_applied":
+            settings = payload.get("thread_settings")
+            if isinstance(settings, dict) and "service_tier" in settings:
+                tier = settings["service_tier"]
+                if tier is None:
+                    service_tier = "default"
+                else:
+                    service_tier = tier.strip().lower() if isinstance(tier, str) else ""
+            continue
         if record_type == "turn_context":
             if payload.get("turn_id"):
                 base_attrs["gen_ai.client.turn_id"] = str(payload["turn_id"])
@@ -1005,7 +1024,9 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
             if not usage_attrs:
                 continue
             usage_base = dict(base_attrs)
-            if grain != "request":
+            if grain == "request" and service_tier:
+                usage_base["gen_ai.request.service_tier"] = service_tier
+            elif grain != "request":
                 usage_base.pop("gen_ai.client.turn_id", None)
                 usage_base.pop("gen_ai.request.model", None)
                 usage_base.pop("gen_ai.request.model_source", None)
@@ -1019,7 +1040,8 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
                     "reflect.usage.grain": grain,
                     "reflect.usage.input_semantics": "uncached",
                     "reflect.usage.time_provenance": "unknown_interval" if grain == "session" else "observed",
-                    "gen_ai.request.id": f"{trace_id}:{index}:usage",
+                    "gen_ai.request.id": payload.get("request_id") or f"{trace_id}:{index}:usage",
+                    **({"gen_ai.response.id": payload["response_id"]} if payload.get("response_id") else {}),
                     **usage_attrs,
                 },
                 trace_id,
@@ -1059,8 +1081,15 @@ def _iter_copilot_session_spans(file_path: Path) -> Iterable[dict]:
     if not events:
         return
     session_start = next((e for e in events if e.get("type") == "session.start"), None)
-    session_id = session_start.get("data", {}).get("sessionId") if session_start else file_path.parent.name
+    session_id = (session_start.get("data", {}).get("sessionId") if session_start else None) or file_path.parent.name
     trace_id = _stable_hex_id("copilot", session_id, length=32)
+    # Billing breakdowns are cumulative across resumes. Older shutdown records
+    # can hold separate invocations and must still be counted individually.
+    last_billing_snapshot = max((
+        index for index, event in enumerate(events)
+        if event.get("type") == "session.shutdown" and "tokenDetails" in (event.get("data") or {})
+    ), default=-1)
+    seen_shutdown_ids: set[str] = set()
     active_tools: dict[str, dict] = {}
     last_ts = 0
     for index, event in enumerate(events):
@@ -1106,21 +1135,56 @@ def _iter_copilot_session_spans(file_path: Path) -> Iterable[dict]:
                 span_attrs["gen_ai.request.model"] = model
             yield _make_flat_span("gen_ai.client.hook.Stop", ts_ns, ts_ns, span_attrs, trace_id, f"{index}:assistant.message")
         elif event_type == "session.shutdown":
-            # Authoritative session-level token totals across all models
-            metrics = data.get("modelMetrics") or {}
-            total_in = sum(int((m.get("usage") or {}).get("inputTokens") or 0) for m in metrics.values())
-            total_out = sum(int((m.get("usage") or {}).get("outputTokens") or 0) for m in metrics.values())
-            total_cr = sum(int((m.get("usage") or {}).get("cacheReadTokens") or 0) for m in metrics.values())
-            total_cw = sum(int((m.get("usage") or {}).get("cacheWriteTokens") or 0) for m in metrics.values())
-            if total_in or total_out or total_cr or total_cw:
-                yield _make_flat_span("gen_ai.client.hook.SessionEnd", ts_ns, ts_ns, {
+            if index < last_billing_snapshot and "tokenDetails" in data:
+                continue
+            event_id = event.get("id")
+            if event_id:
+                if event_id in seen_shutdown_ids:
+                    continue
+                seen_shutdown_ids.add(event_id)
+            for model, metrics in (data.get("modelMetrics") or {}).items():
+                usage = metrics.get("usage") or {}
+                usage_attrs = {
+                    attr: _coerce_int(usage[key])
+                    for key, attr in (
+                        ("inputTokens", "gen_ai.usage.input_tokens"),
+                        ("outputTokens", "gen_ai.usage.output_tokens"),
+                        ("cacheReadTokens", "gen_ai.usage.cache_read.input_tokens"),
+                        ("cacheWriteTokens", "gen_ai.usage.cache_creation.input_tokens"),
+                        ("reasoningTokens", "gen_ai.usage.reasoning_output_tokens"),
+                    )
+                    if usage.get(key) is not None
+                }
+                if not any(usage_attrs.values()):
+                    continue
+                input_key = "gen_ai.usage.input_tokens"
+                inclusive_input = usage_attrs.pop(input_key, None)
+                cache_read = usage_attrs.get("gen_ai.usage.cache_read.input_tokens")
+                cache_write = usage_attrs.get("gen_ai.usage.cache_creation.input_tokens")
+                if (
+                    inclusive_input is not None and cache_read is not None and cache_write is not None
+                    and cache_read >= 0 and cache_write >= 0 and cache_read + cache_write <= inclusive_input
+                ):
+                    usage_attrs[input_key] = inclusive_input - cache_read - cache_write
+                if inclusive_input is not None:
+                    usage_attrs["reflect.usage.inclusive_input_tokens"] = inclusive_input
+                # These are two provider billing units, with account
+                # allowances applied outside the session telemetry.
+                nano_aiu = metrics.get("totalNanoAiu")
+                premium_requests = (metrics.get("requests") or {}).get("cost")
+                if type(nano_aiu) is int and nano_aiu >= 0:
+                    usage_attrs["reflect.copilot.usage.nano_aiu"] = nano_aiu
+                if type(premium_requests) in (int, float) and 0 <= premium_requests < float("inf"):
+                    usage_attrs["reflect.copilot.usage.premium_requests"] = premium_requests
+                yield _make_flat_span("gen_ai.client.hook.Usage", ts_ns, ts_ns, {
                     **attrs,
-                    "gen_ai.client.hook.event": "SessionEnd",
-                    "gen_ai.usage.input_tokens": total_in,
-                    "gen_ai.usage.output_tokens": total_out,
-                    "gen_ai.usage.cache_read.input_tokens": total_cr,
-                    "gen_ai.usage.cache_creation.input_tokens": total_cw,
-                }, trace_id, f"{index}:session.shutdown")
+                    "gen_ai.client.hook.event": "Usage",
+                    "gen_ai.request.model": model,
+                    "reflect.usage.grain": "session",
+                    "reflect.usage.input_semantics": "uncached" if input_key in usage_attrs else "unavailable",
+                    "reflect.usage.time_provenance": "unknown_interval",
+                    **usage_attrs,
+                }, trace_id, f"{event_id or index}:session.shutdown:{model}")
         elif event_type == "tool.execution_start":
             tool_call_id = str(data.get("toolCallId") or f"{index}")
             active_tools[tool_call_id] = {"start_ns": ts_ns, "tool_name": data.get("toolName", "")}

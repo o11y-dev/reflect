@@ -368,6 +368,7 @@ class TestCodexOtlpLogs:
                 "input_token_count": "1000",
                 "cached_token_count": "250",
                 "output_token_count": "80",
+                "service_tier": "priority",
             }),
         ])
 
@@ -383,6 +384,7 @@ class TestCodexOtlpLogs:
         assert spans[2]["attributes"]["gen_ai.usage.input_tokens"] == 750
         assert spans[2]["attributes"]["gen_ai.usage.cache_read.input_tokens"] == 250
         assert spans[2]["attributes"]["gen_ai.usage.output_tokens"] == 80
+        assert spans[2]["attributes"]["gen_ai.response.service_tier"] == "priority"
 
 
 class TestClaudeOtlpLogs:
@@ -539,6 +541,70 @@ def test_gemini_native_session_spans_preserve_assistant_output(tmp_path):
     )
 
     assert response["attributes"]["gen_ai.client.output"] == "Gemini response"
+
+
+def test_copilot_cumulative_shutdown_usage_preserves_disjoint_model_buckets(tmp_path):
+    session = tmp_path / "events.jsonl"
+    mini = {
+        "usage": {"inputTokens": 119866, "outputTokens": 1131, "cacheReadTokens": 93184, "cacheWriteTokens": 0},
+        "totalNanoAiu": 1_234_567_890,
+        "requests": {"cost": 1.5},
+    }
+    luna = {"usage": {
+        "inputTokens": 8034706, "outputTokens": 64758, "cacheReadTokens": 6966750, "cacheWriteTokens": 1064755,
+    }}
+    events = [
+        {"type": "session.shutdown", "id": "a", "data": {"tokenDetails": {}, "modelMetrics": {"gpt-5.4-mini": mini}}},
+        {"type": "session.resume"},
+        {"type": "session.shutdown", "id": "b", "data": {
+            "tokenDetails": {}, "modelMetrics": {"gpt-5.4-mini": mini, "gpt-5.6-luna": luna},
+        }},
+    ]
+    session.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+
+    usage = [
+        span["attributes"]
+        for span in _iter_copilot_session_spans(session)
+        if "gen_ai.usage.output_tokens" in span["attributes"]
+    ]
+
+    assert [
+        (
+            attrs["gen_ai.request.model"],
+            attrs["gen_ai.usage.input_tokens"],
+            attrs["gen_ai.usage.cache_read.input_tokens"],
+            attrs["gen_ai.usage.cache_creation.input_tokens"],
+        )
+        for attrs in usage
+    ] == [
+        ("gpt-5.4-mini", 26682, 93184, 0),
+        ("gpt-5.6-luna", 3201, 6966750, 1064755),
+    ]
+    assert sum(attrs["gen_ai.usage.input_tokens"] for attrs in usage) == 29883
+    assert usage[0]["reflect.copilot.usage.nano_aiu"] == 1_234_567_890
+    assert usage[0]["reflect.copilot.usage.premium_requests"] == 1.5
+    assert "gen_ai.usage.cost_usd" not in usage[0]
+    assert "reflect.copilot.usage.nano_aiu" not in usage[1]
+
+
+def test_copilot_legacy_shutdown_usage_keeps_distinct_resumes_and_ignores_replays(tmp_path):
+    session = tmp_path / "events.jsonl"
+    events = []
+    for event_id, input_tokens in (("a", 30), ("a", 30), ("b", 20)):
+        events.append({
+            "type": "session.shutdown",
+            "id": event_id,
+            "data": {"modelMetrics": {"gpt-4o": {"usage": {
+                "inputTokens": input_tokens, "outputTokens": 8, "cacheReadTokens": 5, "cacheWriteTokens": 0,
+            }}}},
+        })
+    session.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+
+    assert [
+        span["attributes"]["gen_ai.usage.input_tokens"]
+        for span in _iter_copilot_session_spans(session)
+        if "gen_ai.usage.input_tokens" in span["attributes"]
+    ] == [25, 15]
 
 
 class TestCodexSessionFiles:

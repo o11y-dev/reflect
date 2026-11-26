@@ -150,7 +150,7 @@ def test_codex_response_usage_fills_trace_session_gap_once(tmp_path, trace_has_u
         migrate(conn)
         ingest_otlp_traces_file(conn, file_path=traces)
         normalize_pending_raw_events(conn)
-        assert ingest_otlp_logs_file(conn, file_path=logs)["inserted"] == int(not trace_has_usage)
+        assert ingest_otlp_logs_file(conn, file_path=logs)["inserted"] == 1
         normalize_pending_raw_events(conn)
         # Replay a copy at a new path with a different index in the input batch.
         records.pop(0)
@@ -159,7 +159,7 @@ def test_codex_response_usage_fills_trace_session_gap_once(tmp_path, trace_has_u
         assert ingest_otlp_logs_file(conn, file_path=rotated)["inserted"] == 0
         assert tuple(conn.execute(
             "SELECT input_tokens, output_tokens, cache_read_tokens FROM sessions WHERE id='codex-sess-1'"
-        ).fetchone()) == ((0, 25, 0) if trace_has_usage else (20, 25, 80))
+        ).fetchone()) == (20, 25, 80)
         if not trace_has_usage:
             # Later requests from the log source still count after the first
             # enrichment has produced usage in the trace-owned session.
@@ -689,6 +689,42 @@ def test_ingest_otlp_logs_normalizes_claude_api_request(tmp_path):
         assert attrs["reflect.telemetry.origin"] == "native_otlp_log"
     finally:
         conn.close()
+
+
+def test_codex_rollout_keeps_identity_after_archiving(tmp_path, monkeypatch):
+    try:
+        from compression import zstd
+    except ImportError:
+        from backports import zstd
+
+    from reflect.conversation_adapters import CodexConversationAdapter
+    from reflect.dashboard_sessions import _native_session_path
+    from reflect.parsing import _discover_rich_session_files, _native_session_path_matches_id
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    plain = tmp_path / "sessions/rollout-codex-native-sess-1.jsonl"
+    plain.parent.mkdir()
+    _write_codex_session_file(plain)
+    archive = plain.with_suffix(".jsonl.zst")
+    archive.write_bytes(zstd.compress(plain.read_bytes()))
+    def discover():
+        return [path for agent, path in _discover_rich_session_files() if agent == "codex"]
+
+    assert discover() == [plain]
+    with closing(connect_sqlite(tmp_path / "archive.db")) as conn:
+        migrate(conn)
+        ingest_native_session_file(conn, agent="codex", file_path=plain)
+        normalize_pending_raw_events(conn)
+        initial = conn.execute("SELECT id FROM raw_events ORDER BY id").fetchall()
+        plain.unlink()
+        assert discover() == [archive]
+        assert _native_session_path_matches_id(archive, "codex-native-sess-1")
+        assert _native_session_path({"source_kind": "native_session",
+                                     "source_ref": f"native_session:codex:{plain}"}) == archive
+        assert CodexConversationAdapter().load("", archive).session_id == "codex-native-sess-1"
+        result = ingest_native_session_file(conn, agent="codex", file_path=archive)
+        assert result["inserted"] == 0
+        assert conn.execute("SELECT id FROM raw_events ORDER BY id").fetchall() == initial
 
 
 def test_ingest_native_codex_session_file(tmp_path):

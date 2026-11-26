@@ -93,6 +93,37 @@ def test_repricing_preserves_unknown_cache_write_variant_and_known_components(co
     assert view.sessions["s1"]["cost_status"] == view.coverage["cost_status"]
 
 
+def test_copilot_billing_units_and_list_price_are_distinct(conn, tmp_path):
+    from reflect.preparation_pipeline import reprice_sql_store
+    from reflect.store import ingest
+    from reflect.store.normalize import normalize_pending_raw_events
+
+    path = tmp_path / "events.jsonl"
+    events = [
+        {"type": "session.start", "timestamp": "2026-11-01T10:00:00Z", "data": {"sessionId": "copilot-1"}},
+        {"type": "session.shutdown", "id": "shutdown", "timestamp": "2026-11-01T10:01:00Z", "data": {
+            "modelMetrics": {"fixture": {
+                "usage": {"inputTokens": 900, "outputTokens": 50, "cacheReadTokens": 600, "cacheWriteTokens": 0},
+                "totalNanoAiu": 4_000_000_000,
+                "requests": {"cost": 2.5},
+            }},
+        }},
+    ]
+    path.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+    ingest.ingest_native_session_file(conn, file_path=path, agent="copilot")
+    normalize_pending_raw_events(conn)
+
+    table = PricingTable({"fixture": ModelPricing("fixture", 3e-6, 15e-6, 3.75e-6, 0.3e-6)}, "fixture", 0)
+    reprice_sql_store(conn, pricing_table=table, aliases={})
+    view = build_measurements(conn)
+    assert view.totals["estimated_cost_usd"] == pytest.approx(0.00183)
+    assert view.coverage["cost_status"] == "partial"
+    assert view.sessions["copilot-1"]["cost_status"] == "partial"
+    raw = json.loads(conn.execute("SELECT raw_attrs_json FROM llm_calls WHERE request_model='fixture'").fetchone()[0])
+    assert raw["reflect.copilot.usage.nano_aiu"] == 4_000_000_000
+    assert raw["reflect.copilot.usage.premium_requests"] == 2.5
+
+
 @pytest.mark.parametrize("rate,status", [(0.0, "complete"), (None, "unavailable")])
 def test_card_uses_canonical_price_coverage_for_zero_cost(conn, rate, status):
     from reflect.dashboard_query_common import session_card_from_row
