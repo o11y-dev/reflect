@@ -315,3 +315,14 @@ def test_missing_hot_evidence_is_repaired_without_promoting_deferred_history(sou
         pending = PendingRefreshState(conn).capture()
         assert pending.pending_for("improvements") == {"old"}
         assert not pending.pending_for("improvements", include_deferred=False)
+
+
+def test_refresh_progress_names_the_current_workflow_analysis(sources):
+    db, spans, _, _ = sources
+    events = []
+    prepare_sql_report_db(db, otlp_traces=None, spans_dir=spans, analysis_days=7, progress=events.append)
+    messages = [event.message for event in events if event.stage == "refreshing_improvements"]
+    assert "Preparing execution evidence for 1 session..." in messages
+    assert "Evaluating Repeated tool failure chains" in messages
+    assert "Updating skill references and impact checks..." in messages
+    assert messages[-1] == "Measuring active workflows..."

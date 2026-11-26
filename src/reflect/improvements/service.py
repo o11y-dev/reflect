@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from time import perf_counter
 
@@ -56,8 +56,10 @@ class ImprovementService:
         *,
         rules: Iterable[BaseImprovementRule] | RuleRegistry | None = None,
         initialize_schema: bool = True,
+        progress: Callable[[str], None] = lambda _: None,
     ):
         self.conn = conn
+        self._progress = progress
         if initialize_schema:
             migrate(conn)
         source_registry = DEFAULT_RULE_REGISTRY if rules is None else rules
@@ -112,6 +114,7 @@ class ImprovementService:
         phase_started = perf_counter()
         # Artifact drift and approval/revocation can invalidate historical
         # outcomes even when no telemetry arrived in the analysis window.
+        self._progress("Checking workflow contracts and updating the evidence graph...")
         integrity_result = self.workflows.refresh_integrity()
         contract_inputs = self._contract_inputs_fingerprint()
         previous = self.conn.execute(
@@ -178,8 +181,11 @@ class ImprovementService:
             # All seven session rules share one bounded canonical projection.
             session_rules = [rule for rule in evaluated_rules if isinstance(rule, SessionInsightRule)]
             premium = next((rule.definition.detector_config["premium_model_patterns"] for rule in session_rules if rule.name == "premium_model"), ["opus", "fable"])
+            if session_rules:
+                self._progress("Measuring session usage for workflow rules...")
             insight_inputs = session_inputs(build_measurements(self.conn, session_ids=analysis_scope.session_ids, include_turns=True), premium_patterns=tuple(premium)) if session_rules else {}
             for rule in evaluated_rules:
+                self._progress(f"Evaluating {rule.definition.title}")
                 seen_ids: set[str] = set()
                 drafts = rule.detect_inputs(insight_inputs) if isinstance(rule, SessionInsightRule) else rule.evaluate(self.conn, scope=analysis_scope)
                 for draft in drafts:
@@ -211,6 +217,7 @@ class ImprovementService:
                 resolved += self.repository.resolve_missing(rule.definition, seen_ids, now=now, scope=analysis_scope)
             self.timings["detectors"] = perf_counter() - phase_started
             phase_started = perf_counter()
+            self._progress("Checking workflow adherence...")
             adherence_result = self.adherence.refresh(
                 scope=None if contracts_changed else analysis_scope,
                 execution_unit_ids=None if contracts_changed else self.execution_units.changed_unit_ids,
@@ -220,6 +227,7 @@ class ImprovementService:
             measurement_result = self.measurements.measure_active() if measure else {"created": 0, "regressed": 0}
             self.timings["measurements"] = perf_counter() - phase_started
             phase_started = perf_counter()
+            self._progress("Finding repeated tool sequences...")
             loop_result = self.loops.refresh(commit=False, scope=analysis_scope)
             self.timings["loops"] = perf_counter() - phase_started
             phase_started = perf_counter()
@@ -231,6 +239,7 @@ class ImprovementService:
             if precise_usage:
                 usage_steps = set().union(*(step_scope[sid] for sid in evidence_session_ids))
                 usage_steps.update(self.execution_units.changed_membership_step_ids)
+            self._progress("Updating skill references and impact checks...")
             skill_result = self.skills.refresh(
                 commit=False, scope=analysis_scope,
                 usage_scope=AnalysisScope(session_ids=evidence_session_ids),
@@ -249,6 +258,7 @@ class ImprovementService:
             self.conn.rollback()
             raise
         phase_started = perf_counter()
+        self._progress("Summarizing workflow candidates...")
         candidates = len(self.workflows.list(statuses={"pending"}, limit=500))
         self.timings["candidate_summary"] = perf_counter() - phase_started
         return {
@@ -289,6 +299,7 @@ class ImprovementService:
         )
         self.timings["execution_derivation"] = perf_counter() - phase_started
         phase_started = perf_counter()
+        self._progress("Classifying execution evidence by task...")
         archetypes = self.archetypes.refresh(
             session_ids=self.execution_units.rederived_session_ids,
             execution_unit_ids=self.execution_units.changed_unit_ids - self.execution_units.reassessed_unit_ids,
