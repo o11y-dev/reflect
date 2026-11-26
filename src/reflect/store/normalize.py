@@ -6,6 +6,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
+from reflect.store.codex_accounting import reconcile_codex_usage
 from reflect.store.command_patterns import refresh_command_projection
 from reflect.store.hook_facts import HookFactRepository, backfill_hook_facts
 from reflect.store.mcp import DEFAULT_MCP_CLASSIFIER, MCPCallBackfill
@@ -22,7 +23,7 @@ from reflect.store.workspaces import backfill_session_context
 from reflect.task_runs import TaskRunReconciler
 from reflect.telemetry_facts import TOOL_NAME_KEYS, recorded_tool_call_id, recorded_tool_name
 from reflect.tool_outcomes import with_tool_outcome
-from reflect.usage_facts import usage_facts
+from reflect.usage_facts import token_count, usage_facts
 from reflect.utils import _json_dumps
 
 NON_OPERATION_SPAN_TYPES = frozenset({"runtime_span", "session_span", "generation_span"})
@@ -46,15 +47,6 @@ def _load_json(value: str | None) -> dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return payload if isinstance(payload, dict) else {}
-
-
-def _to_int(value: object) -> int:
-    if value in (None, ""):
-        return 0
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
 
 
 def _valid_source_timestamp(value: str | None) -> bool:
@@ -241,7 +233,7 @@ def _canonical_usage_attrs(attrs: dict[str, Any]) -> dict[str, Any]:
 
 
 def _has_token_usage(attrs: dict[str, Any]) -> bool:
-    return any(_to_int(attrs.get(key)) > 0 for key in _TOKEN_ATTRIBUTE_KEYS)
+    return any(token_count(attrs.get(key)) > 0 for key in _TOKEN_ATTRIBUTE_KEYS)
 
 
 def _has_model_exchange_evidence(attrs: dict[str, Any]) -> bool:
@@ -365,11 +357,11 @@ def _upsert_session(
     attrs: dict[str, Any],
     timestamp: str,
 ) -> None:
-    input_tokens = _to_int(attrs.get("gen_ai.usage.input_tokens"))
-    output_tokens = _to_int(attrs.get("gen_ai.usage.output_tokens"))
-    cache_creation = _to_int(attrs.get("gen_ai.usage.cache_creation.input_tokens"))
-    cache_read = _to_int(attrs.get("gen_ai.usage.cache_read.input_tokens"))
-    reasoning = _to_int(attrs.get("gen_ai.usage.reasoning_output_tokens"))
+    input_tokens = token_count(attrs.get("gen_ai.usage.input_tokens"))
+    output_tokens = token_count(attrs.get("gen_ai.usage.output_tokens"))
+    cache_creation = token_count(attrs.get("gen_ai.usage.cache_creation.input_tokens"))
+    cache_read = token_count(attrs.get("gen_ai.usage.cache_read.input_tokens"))
+    reasoning = token_count(attrs.get("gen_ai.usage.reasoning_output_tokens"))
     token_provenance = "local_telemetry" if _has_token_attributes(attrs) else "unavailable"
     source_timestamps = [
         str(value)
@@ -826,11 +818,11 @@ def _insert_call_record(
                 attrs.get("gen_ai.request.model"),
                 attrs.get("gen_ai.response.model") or attrs.get("gen_ai.request.model"),
                 _event_name(raw_event["event_type"], attrs),
-                _to_int(attrs.get("gen_ai.usage.input_tokens")),
-                _to_int(attrs.get("gen_ai.usage.output_tokens")),
-                _to_int(attrs.get("gen_ai.usage.cache_creation.input_tokens")),
-                _to_int(attrs.get("gen_ai.usage.cache_read.input_tokens")),
-                _to_int(attrs.get("gen_ai.usage.reasoning_output_tokens")),
+                token_count(attrs.get("gen_ai.usage.input_tokens")),
+                token_count(attrs.get("gen_ai.usage.output_tokens")),
+                token_count(attrs.get("gen_ai.usage.cache_creation.input_tokens")),
+                token_count(attrs.get("gen_ai.usage.cache_read.input_tokens")),
+                token_count(attrs.get("gen_ai.usage.reasoning_output_tokens")),
                 duration,
                 _first_hash(
                     attrs,
@@ -1034,6 +1026,11 @@ def refresh_session_usage(conn: sqlite3.Connection, session_ids: set[str]) -> No
             *_TOKEN_ATTRIBUTE_KEYS, "hook.cache_read_tokens", "hook.cache_write_tokens")
     paths = ",".join(f"'$.\"{key}\"'" for key in keys)
     for session_id in session_ids:
+        if conn.execute(
+            "SELECT 1 FROM sessions s JOIN agents a ON a.id=s.agent_id WHERE s.id=? AND a.name='codex'",
+            (session_id,),
+        ).fetchone():
+            reconcile_codex_usage(conn, session_id)
         # Keep retained hook/request row IDs and source provenance intact.
         # Multiple observations of one explicit request own one subtotal, in
         # the same chronological order used by pricing and measurements.
@@ -1259,7 +1256,10 @@ def _normalize_pending_batch(
             try:
                 conn.execute(f"SAVEPOINT {savepoint}")
                 attrs = _canonical_usage_attrs(with_tool_outcome(row["event_type"], _load_json(row["attrs_json"])))
-                if attrs.get("reflect.usage.enrichment_only"):
+                if attrs.get("reflect.usage.enrichment_only") and not (
+                    row["source_type"] == "native_session" and telemetry_agent_name(attrs) == "codex"
+                    and _event_name(row["event_type"], attrs).lower() == "usage"
+                ):
                     attrs = {key: value for key, value in attrs.items() if not key.startswith("gen_ai.usage.")}
                 classification = unassigned_codex_classification(attrs)
                 if not row["session_id"] and classification:

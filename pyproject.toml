@@ -24,6 +24,7 @@ classifiers = [
 ]
 dependencies = [
     "click>=8.0",
+    "backports.zstd>=1.0; python_version < '3.14'",
     "rich>=13.0",
     "orjson>=3.0",
     "fastapi>=0.100",

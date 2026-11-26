@@ -231,6 +231,9 @@ def test_native_decoder_upgrade_still_replays_all_retained_rows(tmp_path):
         assert normalize_pending_raw_events(conn)["failed"] == 0
         previous = conn.execute("SELECT id,input_tokens,output_tokens FROM llm_calls").fetchall()
         count = conn.execute("SELECT COUNT(*) FROM raw_events").fetchone()[0]
+        # The Codex/Copilot accounting update must not replay current Claude sources.
+        conn.execute("UPDATE source_ingestion_state SET decoder_version=5")
+        assert ingest_native_session_file(conn, file_path=path, agent="claude", skip_unchanged=True)["unchanged"] == 1
         conn.execute("UPDATE source_ingestion_state SET decoder_version=2")
         result = ingest_native_session_file(conn, file_path=path, agent="claude", skip_unchanged=True)
         assert result["replaced_native_events"] == count
@@ -300,5 +303,74 @@ def test_native_result_retraction_rebuilds_only_affected_tool_pair(tmp_path, rep
         status, output = conn.execute("SELECT status,output_preview_redacted FROM tool_calls").fetchone()
         assert status != "error"
         assert output == ("new success" if replacement == "success" else None)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("capture", ["native", "overlap", "ambiguous", "legacy_time"])
+def test_codex_native_priority_pricing_follows_thread_settings(tmp_path, capture):
+    from reflect.preparation_pipeline import reprice_sql_store
+    from reflect.pricing import PricingTable, _parse_pricing_map
+    from reflect.store.ingest import _ingest_spans
+
+    path = tmp_path / "codex.jsonl"
+    usage = {"input_tokens": 117469, "cached_input_tokens": 109184, "output_tokens": 71}
+    records = [
+        codex_record("session_meta", {"id": "tier-changes"}, 0),
+        codex_record("turn_context", {"turn_id": "turn", "model": "gpt-6-astra"}, 1),
+    ]
+    for second, tier in ((2, "priority"), (4, None)):
+        records.append(codex_record("event_msg", {
+            "type": "thread_settings_applied", "thread_settings": {"service_tier": tier},
+        }, second))
+        records.append(codex_record("event_msg", {
+            "type": "token_count", "info": {"last_token_usage": usage},
+        }, second + 1))
+    write_records(path, records)
+    prices = _parse_pricing_map({"gpt-6-astra": {
+        "input_cost_per_token": 0.00001,
+        "output_cost_per_token": 0.00005,
+        "cache_read_input_token_cost": 0.000001,
+        "input_cost_per_token_priority": 0.00002,
+        "output_cost_per_token_priority": 0.0001,
+        "cache_read_input_token_cost_priority": 0.000002,
+    }})
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        migrate(conn)
+        if capture != "native":
+            captured = [
+                span for span in _iter_codex_session_spans(path)
+                if span["name"] == "gen_ai.client.hook.Usage"
+            ]
+            for span in captured:
+                del span["attributes"]["gen_ai.request.service_tier"]
+            _ingest_spans(conn, spans=captured, source="codex-otlp", source_type="otlp_logs_json")
+            assert normalize_pending_raw_events(conn)["failed"] == 0
+        if capture == "legacy_time":
+            conn.execute(
+                "UPDATE steps SET ended_at=CASE WHEN seq=0 THEN 'legacy' ELSE '2026-11-01T10:00:05' END"
+            )
+        if capture == "ambiguous":
+            # Two native completions match the same canonical completion.
+            records.insert(4, records[3])
+            write_records(path, records)
+        ingest_native_session_file(conn, file_path=path, agent="codex")
+        assert normalize_pending_raw_events(conn)["failed"] == 0
+        reprice_sql_store(conn, pricing_table=PricingTable(prices, "fixture", 0), aliases={})
+        calls = conn.execute(
+            "SELECT lc.raw_attrs_json,lc.estimated_cost_usd FROM llm_calls lc "
+            "JOIN steps st ON st.id=lc.step_id WHERE lc.input_tokens>0 ORDER BY st.started_at"
+        ).fetchall()
+        tiers = ["priority", "default"]
+        costs = [0.391168, 0.195584]
+        if capture == "ambiguous":
+            # Both native request observations survive. The secondary copy
+            # cannot add a third charge to their shared completion time.
+            tiers.insert(0, "priority")
+            costs.insert(0, 0.391168)
+        assert [json.loads(row[0]).get("reflect.cost.service_tier") for row in calls] == tiers
+        assert [row[1] for row in calls] == pytest.approx(costs)
+        assert conn.execute("SELECT estimated_cost_usd FROM sessions").fetchone()[0] == pytest.approx(sum(costs))
     finally:
         conn.close()

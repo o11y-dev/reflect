@@ -35,14 +35,28 @@ from reflect.store.provenance import (
     telemetry_session_id,
     unassigned_codex_classification,
 )
+from reflect.utils import jsonl_source_path
 
 CHECKPOINT_HASH_WINDOW_BYTES = 64 * 1024
 JSONL_SCAN_CHUNK_BYTES = 64 * 1024
 SOURCE_DECODER_VERSION = 2
-NATIVE_DECODER_VERSION = 5
+NATIVE_DECODER_VERSION = 7
 logger = logging.getLogger(__name__)
 
 IngestionResult = dict[str, int | str]
+
+
+def _source_decoder_version(source_id: str, source_type: str) -> int:
+    if source_type == "otlp_logs_json":
+        return 3
+    if source_type != "native_session":
+        return SOURCE_DECODER_VERSION
+    # Only Codex and Copilot changed in this decoder. Keep existing checkpoints
+    # for the other native adapters, including OpenCode's relational cursor.
+    if source_id.startswith(("native_session:claude:", "native_session:cursor:",
+                             "native_session:gemini:", "native_session:opencode:")):
+        return 5
+    return NATIVE_DECODER_VERSION
 
 
 class AppendOnlyReplayPolicy(StrEnum):
@@ -172,7 +186,7 @@ class SourceIngestionState:
         checkpoint = self.load(source_id, source_type)
         return bool(
             checkpoint
-            and checkpoint.decoder_version == (NATIVE_DECODER_VERSION if source_type == "native_session" else SOURCE_DECODER_VERSION)
+            and checkpoint.decoder_version == _source_decoder_version(source_id, source_type)
             and checkpoint.size_bytes == fingerprint.size_bytes
             and checkpoint.modified_ns == fingerprint.modified_ns
             and (
@@ -228,7 +242,7 @@ class SourceIngestionState:
                 datetime.now(tz=UTC).isoformat(),
                 processed_offset_bytes,
                 checkpoint_tail_sha256,
-                NATIVE_DECODER_VERSION if source_type == "native_session" else SOURCE_DECODER_VERSION,
+                _source_decoder_version(source_id, source_type),
                 record_cursor_time,
                 record_cursor_id,
             ),
@@ -294,10 +308,11 @@ def _append_start_offset(
     file_path: Path,
     fingerprint: SourceFingerprint,
     checkpoint: SourceCheckpoint | None,
+    decoder_version: int,
 ) -> int | None:
     if (
         checkpoint is None
-        or checkpoint.decoder_version != SOURCE_DECODER_VERSION
+        or checkpoint.decoder_version != decoder_version
         or checkpoint.processed_offset_bytes <= 0
         or checkpoint.processed_offset_bytes > fingerprint.size_bytes
         or not checkpoint.checkpoint_tail_sha256
@@ -512,47 +527,17 @@ def _session_owned_by_other_source(
     )
 
 
-def _codex_trace_usage_enrichment(conn: sqlite3.Connection, span: dict) -> dict | None:
-    """Let native response logs supply accounting to a trace-only Codex session."""
+def _codex_log_request(span: dict) -> dict | None:
+    """Keep response accounting across source ownership and segment rotation."""
     attrs = span["attributes"]
-    if (
-        attrs.get("gen_ai.client.name") != "codex"
-        or attrs.get("reflect.native.event_name") != "codex.sse_event"
-        or attrs.get("reflect.usage.grain") != "request"
-        or any(attrs.get(key) is None for key in (
-            "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.cache_read.input_tokens",
-        ))
+    if not (
+        attrs.get("gen_ai.client.name") == "codex"
+        and attrs.get("reflect.native.event_name") == "codex.sse_event"
+        and attrs.get("reflect.usage.grain") == "request"
+        and any(key.startswith("gen_ai.usage.") for key in attrs)
     ):
         return None
     session_id = telemetry_session_id(attrs)
-    session = conn.execute(
-        """SELECT source_kind, max(input_tokens, output_tokens, cache_creation_tokens,
-                  cache_read_tokens, reasoning_tokens) > 0
-           FROM sessions WHERE id = ?""",
-        (session_id,),
-    ).fetchone()
-    source_kind, has_usage = session if session is not None else (None, False)
-    if session is None:
-        raw_owner = conn.execute(
-            "SELECT source_type FROM raw_events WHERE session_id = ? ORDER BY created_at, id LIMIT 1",
-            (session_id,),
-        ).fetchone()
-        source_kind = raw_owner[0] if raw_owner else None
-    if source_kind != "otlp_traces_json":
-        return None
-
-    usage_sources = {row[0] for row in conn.execute(
-        """SELECT DISTINCT source_type FROM raw_events
-           WHERE session_id = ? AND normalized_status NOT IN ('superseded', 'ignored', 'failed')
-             AND (json_extract(attrs_json, '$."gen_ai.usage.input_tokens"') IS NOT NULL
-               OR json_extract(attrs_json, '$."gen_ai.usage.output_tokens"') IS NOT NULL
-               OR json_extract(attrs_json, '$."gen_ai.usage.cache_read.input_tokens"') IS NOT NULL
-               OR json_extract(attrs_json, '$."gen_ai.usage.cache_creation.input_tokens"') IS NOT NULL
-               OR json_extract(attrs_json, '$."gen_ai.usage.cache_write.input_tokens"') IS NOT NULL)""",
-        (session_id,),
-    )}
-    if usage_sources - {"otlp_logs_json"} or (has_usage and not usage_sources):
-        return None
     # The parsed span ID includes its position in the read batch. Use the
     # completion timestamp for a stable ID across replay and segment rotation.
     if not span.get("start_time_ns"):
@@ -580,13 +565,13 @@ def _ingest_spans(
             if not db_conn.in_transaction:
                 db_conn.execute("BEGIN IMMEDIATE")
             for span in batch:
-                if respect_session_ownership and _session_owned_by_other_source(
+                if source_type == "otlp_logs_json" and (request := _codex_log_request(span)):
+                    span = request
+                elif respect_session_ownership and _session_owned_by_other_source(
                     db_conn, span=span, source=source, source_type=source_type,
                 ):
                     if source_type == "native_session":
                         span = {**span, "attributes": {**(span.get("attributes") or {}), "reflect.usage.enrichment_only": True}}
-                    elif source_type == "otlp_logs_json" and (enrichment := _codex_trace_usage_enrichment(db_conn, span)):
-                        span = enrichment
                     else:
                         skipped += 1
                         continue
@@ -664,7 +649,7 @@ def _ingest_file_spans(
     mode = "full"
     checkpoint = state.load(source, source_type)
     if skip_unchanged and append_only_jsonl:
-        append_start = _append_start_offset(file_path, fingerprint, checkpoint)
+        append_start = _append_start_offset(file_path, fingerprint, checkpoint, _source_decoder_version(source, source_type))
         if append_start is not None:
             start_offset = append_start
             mode = "append"
@@ -977,7 +962,7 @@ def ingest_opencode_session_store(
     if (
         skip_unchanged
         and checkpoint is not None
-        and checkpoint.decoder_version == NATIVE_DECODER_VERSION
+        and checkpoint.decoder_version == _source_decoder_version(checkpoint_source, source_type)
     ):
         cursor_time = checkpoint.record_cursor_time or 0
         cursor_id = checkpoint.record_cursor_id
@@ -1081,7 +1066,7 @@ def _retire_native_projection(
         placeholders = ",".join("?" for _ in ids)
         conn.execute(
             "UPDATE raw_events SET normalized_status = 'superseded', normalization_error = ? "
-            f"WHERE id IN ({placeholders})", (f"native_decoder:{NATIVE_DECODER_VERSION}", *ids),
+            f"WHERE id IN ({placeholders})", (f"native_decoder:{_source_decoder_version(source, 'native_session')}", *ids),
         )
     affected_session_ids = {str(row[1]) for row in rows if row[1]}
     refresh_session_usage(conn, affected_session_ids)
@@ -1099,7 +1084,7 @@ def ingest_native_session_file(
     skip_unchanged: bool = False,
     session_ids: tuple[str, ...] = (),
 ) -> IngestionResult:
-    source = source_id or f"native_session:{agent}:{file_path}"
+    source = source_id or f"native_session:{agent}:{jsonl_source_path(file_path)}"
     if agent == "opencode":
         return ingest_opencode_session_store(
             db_conn,
@@ -1146,7 +1131,8 @@ def ingest_native_session_file(
         if usage_owner_is_other.get(telemetry_session_id(span.get("attributes") or {})):
             span["attributes"] = {**span["attributes"], "reflect.usage.enrichment_only": True}
     retained_ids: set[str] = set()
-    if checkpoint is not None and checkpoint.decoder_version == NATIVE_DECODER_VERSION:
+    decoder_version = _source_decoder_version(source, "native_session")
+    if checkpoint is not None and checkpoint.decoder_version == decoder_version:
         projected_ids = {
             _prepare_raw_span(span, source, "native_session").event_id: span for span in projected
         }
@@ -1185,7 +1171,7 @@ def ingest_native_session_file(
     if skip_unchanged:
         result["unchanged"] = 0
     if retired:
-        result.update({"replaced_native_events": retired, "decoder_version": NATIVE_DECODER_VERSION})
+        result.update({"replaced_native_events": retired, "decoder_version": decoder_version})
     return result
 
 
@@ -1200,7 +1186,7 @@ def ingest_codex_context_file(
     return _ingest_file_spans(
         db_conn,
         file_path=file_path,
-        source=f"native_context:codex:{file_path}",
+        source=f"native_context:codex:{jsonl_source_path(file_path)}",
         source_type="native_context",
         spans_factory=lambda _start, _end: _iter_codex_context_spans(file_path),
         skip_unchanged=skip_unchanged,
