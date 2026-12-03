@@ -589,6 +589,10 @@ def test_dashboard_api_displays_codex_title_without_persisting_it(tmp_path, monk
         index.write_text('{"id":"sess-sql","thread_name":"Verify saved title"}\n', encoding="utf-8")
         renamed = next(row for row in client.get("/api/data?range=all").json()["sessions"] if row["id"] == "sess-sql")
         assert renamed["native_title"] == "Verify saved title"
+        identity = client.get("/api/session/sess-sql").json()["session"]
+        assert identity["native_title"] == renamed["native_title"]
+        assert identity["title"] == renamed["title"]
+        assert identity["started_at"] == renamed["started_at"]
         for term in ("verify saved title", "failing sql dashboard tests"):
             result = client.get("/api/data", params={"q": term, "range": "all"})
             assert [row["id"] for row in result.json()["sessions"]] == ["sess-sql"]

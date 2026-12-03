@@ -177,7 +177,9 @@ def _seed_session(conn, session_id: str = "session-current", *, started_at: date
     conn.commit()
 
 
-def test_current_session_usage_uses_runtime_session_id(tmp_path):
+def test_current_session_usage_uses_runtime_session_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "session_index.jsonl").write_text('{"id":"session-current","thread_name":"Named thread"}\n')
     conn = _open_db(tmp_path / "reflect.db")
     try:
         _seed_session(conn)
@@ -192,6 +194,8 @@ def test_current_session_usage_uses_runtime_session_id(tmp_path):
 
     assert report.resolution == "environment:CODEX_THREAD_ID"
     assert report.session is not None and report.session.id == "session-current"
+    assert report.session.native_title == "Named thread"
+    assert report.session.title == "Usage test"
     assert report.token_provenance.exact_sessions == 1
     assert report.token_provenance.estimated_sessions == 0
     assert report.token_provenance.unavailable_sessions == 0
@@ -511,6 +515,40 @@ def test_usage_cli_emits_json(tmp_path, monkeypatch):
     assert payload["scope"] == "session"
     assert payload["session"]["id"] == "session-current"
     assert payload["totals"]["estimated_cost_usd"] == 1.25
+
+
+@pytest.mark.parametrize(("native", "stored", "prompt", "expected"), [
+    ("Review [bold]aliases[/bold]", "Older title", "First prompt", "Review [bold]aliases[/bold]"),
+    (None, "Saved title", "First prompt", "Saved title"),
+    (None, None, "Inspect\nwrapped commands", "Inspect wrapped commands"),
+    (None, None, None, "Untitled session"),
+])
+def test_usage_cli_shows_session_name_above_id(tmp_path, monkeypatch, native, stored, prompt, expected):
+    from backend_helpers import bind_backend
+    from test_dashboard_sql_api import _publish_report
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    if native:
+        (tmp_path / "session_index.jsonl").write_text(json.dumps({"id": "session-current", "thread_name": native}))
+    db_path = tmp_path / "reflect.db"
+    conn = _open_db(db_path)
+    try:
+        _seed_session(conn)
+        conn.execute("UPDATE sessions SET title=?", (stored,))
+        conn.execute("UPDATE steps SET raw_attrs_json=? WHERE id='session-current-step'",
+                     (json.dumps({"gen_ai.client.prompt": prompt}),))
+        conn.commit()
+    finally:
+        conn.close()
+    _publish_report(db_path)
+    bind_backend(monkeypatch, db_path)
+
+    result = CliRunner().invoke(main, ["usage", "--session", "session-current", "--db-path", str(db_path)])
+    assert result.exit_code == 0, result.output
+    heading = result.output.splitlines()[0]
+    assert expected in heading
+    assert "session-current" not in heading
+    assert "session-current" in result.output
 
 
 

@@ -93,12 +93,19 @@ def _codex_titles(home: Path, ids: set[str]) -> dict[str, str]:
                 uri += "&immutable=1"
             try:
                 with closing(sqlite3.connect(uri, uri=True, timeout=0.05)) as conn:
-                    for sid, name, role, nickname in conn.execute(
-                        "SELECT id, name, agent_role, agent_nickname FROM threads "
+                    columns = {row[1] for row in conn.execute("PRAGMA table_info(threads)")}
+                    fields = ("name", "agent_path", "agent_role", "agent_nickname")
+                    projection = ", ".join(field if field in columns else "NULL" for field in fields)
+                    for sid, name, agent_path, role, nickname in conn.execute(
+                        f"SELECT id, {projection} FROM threads "
                         "WHERE id IN (SELECT value FROM json_each(?))",
                         (_json_dumps(sorted(missing)),),
                     ):
-                        label = _title(name) or " · ".join(filter(None, (_title(role), _title(nickname))))
+                        # A nested Codex agent path ends with its assigned task name.
+                        parent, _, task = (agent_path or "").rstrip("/").rpartition("/")
+                        if not parent:
+                            task = ""
+                        label = _title(name) or _title(task) or " · ".join(filter(None, (_title(role), _title(nickname))))
                         if label:
                             titles[sid] = label
             except sqlite3.Error:

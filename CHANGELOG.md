@@ -54,6 +54,8 @@
 
 ### Fixed
 
+- Show the saved session name in Sessions and CLI usage. Codex child sessions use their assigned task names, and unnamed sessions keep their IDs as secondary details.
+
 - Scoped Explore usage reads now look up activity for the selected session without scanning every session’s tool calls.
 - Recover child commands and exit codes from retained tool calls that pass literal shell scripts in JavaScript template strings.
 - Repair earlier version 62 databases that stopped refreshing sessions because their wrapped tool-call table was missing the native call ID column.

@@ -34,7 +34,10 @@ def db(tmp_path):
 def test_ready_session_retains_published_derived_contract(db):
     detail = load_session_detail(db, "sess-sql")
     assert detail["derived_state"] == "ready"
-    assert detail["session"] == {"id": "sess-sql", "agent": "codex"}
+    assert detail["session"] == {
+        "id": "sess-sql", "agent": "codex", "title": "SQL session",
+        "started_at": "2026-05-01T10:00:00+00:00", "native_title": None, "first_prompt": None,
+    }
     assert detail.keys() >= DERIVED_FIELDS
     assert detail["assessments"][0]["outcome"] == "success"
     assert detail["total_cost_usd"] == pytest.approx(0.42)
@@ -55,12 +58,22 @@ def test_preparing_serves_published_capture_and_derived_evidence(db, monkeypatch
     detail = response.json()
     assert detail == before.json()
     assert detail['derived_state'] == 'ready'
-    assert detail['session'] == {'id': 'sess-sql', 'agent': 'codex'}
+    assert detail['session']['title'] == 'SQL session'
     assert detail.keys() >= DERIVED_FIELDS
     assert detail['assessments'][0]['outcome'] == 'success'
     assert detail['conversation'] and detail['tool_inventory'] and detail['telemetry']['spans']
     assert client.get('/api/session/not-captured').status_code == 404
     assert client.get('/api/data').status_code == 200
+
+
+def test_unnamed_session_detail_includes_retained_first_prompt(db, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(db.parent))
+    with closing(connect_sqlite(db)) as conn:
+        conn.execute("UPDATE sessions SET title=NULL WHERE id='sess-sql'")
+        conn.commit()
+    identity = load_session_detail(db, "sess-sql")["session"]
+    assert identity["first_prompt"].startswith("Fix the failing SQL dashboard tests")
+    assert identity["native_title"] is None
 
 
 @pytest.mark.parametrize("status", ["unknown", "ok"])

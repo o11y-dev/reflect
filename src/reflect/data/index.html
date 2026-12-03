@@ -1126,12 +1126,13 @@ body:has(.ledger-dialog[open]){overflow:hidden}
   flex-shrink:0;
 }
 .sb-detail-header-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.sb-detail-title{margin:0;font-size:18px;overflow-wrap:anywhere}
 .sb-detail-sid{
+  margin-bottom:8px;
   font-family:'SF Mono',ui-monospace,monospace;
-  font-size:14px;
-  color:var(--text-2);
-  overflow:hidden;
-  text-overflow:ellipsis;
+  font-size:12px;
+  color:var(--text-3);
+  overflow-wrap:anywhere;
 }
 .sb-detail-agent-badge{
   padding:3px 10px;
@@ -5992,15 +5993,15 @@ document.addEventListener('visibilitychange', () => {
 });
 /* ════════════════════ SESSION BROWSER ════════════════════ */
 function sessionListIdentity(session){
-  const label = String(session.native_title || '').trim()
-    || String(session.title || '').trim()
-    || String(session.first_prompt || '').trim();
+  const label = [session.native_title, session.title, session.first_prompt]
+    .map(value => String(value || '').trim().replace(/\s+/g, ' '))
+    .find(Boolean);
   if (label) return {title:label.slice(0, 80) + (label.length > 80 ? '…' : ''), missingPrompt:false};
-  if (session.runtime_only) return {title:'Codex tool transport · ' + String(session.full_id || session.id).slice(-8), missingPrompt:false};
-  const model = String(session.primary_model || '').trim();
-  const agent = session.agent && session.agent !== 'unknown' ? formatAgentLabel(session.agent) : '';
-  const id = String(session.full_id || session.id || '').slice(-8);
-  return {title:[model || agent || 'Session', id].filter(Boolean).join(' · '), missingPrompt:true};
+  if (session.runtime_only) return {title:'Codex tool transport', missingPrompt:false};
+  const project = String(session.repo || '').trim();
+  const started = session.started_at || session.created_at;
+  const title = [project || 'Untitled session', started && fmtWorkflowDate(started)].filter(Boolean).join(' · ');
+  return {title, missingPrompt:true};
 }
 
 function sessionActivityLabel(session, now = new Date()){
@@ -6876,7 +6877,7 @@ class SessionConversationPlayhead {
         const costLabel = cost.status === 'estimated' ? `${fmtCost(cost.cost)} ${unit}` : cost.label;
         const context = [session.navigation_context ? 'Parent shown for context' : session.parent_session_id ? 'Child session' : '',
           session.primary_model === 'codex-auto-review' ? 'Codex auto-review' : '',
-          title.missingPrompt ? 'Prompt text unavailable' : ''].filter(Boolean).join(' · ');
+          title.missingPrompt ? 'No saved name or captured prompt' : ''].filter(Boolean).join(' · ');
         const branchLabel = `${fmt(childCount)} child session${childCount === 1 ? '' : 's'}`;
         const branch = childCount ? `<button type="button" class="session-branch-toggle" data-session-branch="${escHtml(id)}"
           aria-expanded="${expanded}" aria-label="${expanded ? 'Hide' : 'Show'} ${branchLabel} for ${escHtml(title.title)}">${branchLabel}</button>` : '';
@@ -6946,10 +6947,11 @@ class SessionConversationPlayhead {
 
     let headerHtml = `<div class="sb-detail-header">
       <div class="sb-detail-header-row">
-        <div class="sb-detail-sid" title="${escHtml(session.full_id || session.id)}">${escHtml(session.full_id || session.id)}</div>
+        <h3 class="sb-detail-title">${escHtml(sessionListIdentity(session).title)}</h3>
         <div class="sb-detail-agent-badge" style="background:${agentColor}">${escHtml(agentName)}</div>
         ${session.primary_model ? `<div class="sb-detail-model">${escHtml(session.primary_model)}</div>` : ''}
       </div>
+      <div class="sb-detail-sid" translate="no">${escHtml(session.full_id || session.id)}</div>
       ${session._navigationOnly || (session.usage_state || session.derived_state) === 'preparing' ? '' : `<div class="sb-detail-stats">
         <span>Duration: <strong>${fmtDur(session.duration_ms)}</strong></span>
         <span>Events: <strong>${fmt(session.event_count || 0)}</strong></span>
@@ -8316,7 +8318,9 @@ class SessionConversationPlayhead {
         const telemetry = data.telemetry || null;
         const toolInventory = data.tool_inventory || null;
         if (idx >= 0) {
-          if (data.session?.agent) sessions[idx].agent = data.session.agent;
+          for (const key of ['agent', 'title', 'native_title', 'first_prompt', 'started_at']) {
+            if (data.session?.[key]) sessions[idx][key] = data.session[key];
+          }
           const conv = normalizeLoadedConversation(events, sessions[idx].conversation);
           sessions[idx].conversation = conv;
           if (telemetry) sessions[idx].telemetry = telemetry;
