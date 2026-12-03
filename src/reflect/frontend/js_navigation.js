@@ -80,7 +80,7 @@ function updateDashboardViewScope(tabName){
   if (sectionExploreNav) sectionExploreNav.hidden = tabName !== 'explore';
   const sectionSidebar = document.getElementById('section-sidebar');
   sectionSidebar.dataset.view = tabName;
-  sectionSidebar.hidden = sessionsVisible;
+  sectionSidebar.hidden = sessionsVisible || tabName === 'skills';
   const shell = document.getElementById('report-shell');
   if (shell) {
     shell.dataset.view = tabName;
@@ -102,7 +102,6 @@ function updateDashboardViewScope(tabName){
   filterDisclosure.hidden = !filtersVisible || hasSession;
   if (filterDisclosure.hidden) filterDisclosure.open = false;
   document.getElementById('workflow-scope-controls').hidden = tabName !== 'workflows';
-  document.getElementById('skill-scope-controls').hidden = tabName !== 'skills';
   document.getElementById('hdr-range').hidden = !sessionListVisible;
   document.getElementById('session-sort-field').hidden = !sessionsVisible;
 
@@ -117,7 +116,7 @@ function updateDashboardViewScope(tabName){
     !sessionsVisible && params.has('sort') && 'session sort',
     !filtersVisible && params.has('session') && 'selected session',
     tabName !== 'workflows' && (params.has('workflow_type') || params.has('workflow_status')) && 'workflow filters',
-    tabName !== 'skills' && params.has('skill_q') && 'skill search',
+    tabName !== 'skills' && ['skill_q','skill_view','skill_sort'].some(key => params.has(key)) && 'skill filters',
   ].filter(Boolean);
   inactive.hidden = exploreVisible || !savedScope.length;
   inactive.textContent = savedScope.length ? `Saved scope inactive here · ${savedScope.join(', ')}` : '';

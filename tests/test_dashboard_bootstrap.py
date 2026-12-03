@@ -132,7 +132,7 @@ vm.runInContext(input.loader, context);
     )
 
 
-@pytest.mark.parametrize("case", ["preparing", "reading", "busy_reading", "skills_reading", "hung_fetch", "hung_body"])
+@pytest.mark.parametrize("case", ["preparing", "reading", "busy_reading", "skills_reading", "skills_busy_reading", "hung_fetch", "hung_body"])
 def test_filtered_bootstrap_retries_quick_pending_responses_with_per_request_deadlines(case):
     node = shutil.which("node")
     if node is None:
@@ -143,8 +143,8 @@ def test_filtered_bootstrap_retries_quick_pending_responses_with_per_request_dea
     script = r"""
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
-const reading=['reading','busy_reading','skills_reading'].includes(input.case);
-const tab=input.case==='skills_reading' ? 'skills' : 'sessions';
+const reading=input.case.endsWith('reading');
+const tab=input.case.startsWith('skills_') ? 'skills' : 'sessions';
 const timers=new Map(),signals=[],calls=[],messages=[],errors=[];
 let now=0,nextTimer=0,reads=0,hidden=false;
 const query='/api/data?tab='+tab+'&q=long-lived&range=7d';
@@ -161,7 +161,7 @@ const context={URLSearchParams,AbortController,dashboardDocumentActive:true,
     clearTimeout:id=>timers.delete(id)},
   showReportLoader:message=>messages.push(message),hideReportLoader:()=>{hidden=true;},
   renderDashboardError:(_kind,message)=>errors.push(message),
-  reportUrlWithCurrentFilters:()=>query,formatPreparationElapsed:()=>'',
+  reportUrlWithCurrentFilters:()=>query,formatPreparationElapsed:()=>'',reportSupportsServerFiltering:()=>true,
   fetch:async(url,{signal})=>{
     calls.push(url);advance(50);
     if(url==='/api/status')return response(200,{preparation:{state:reading?'failed':'running',error:'Unrelated analysis failure'}});
@@ -169,7 +169,7 @@ const context={URLSearchParams,AbortController,dashboardDocumentActive:true,
     signals.push(signal);reads++;
     if(input.case==='hung_fetch')return hung(signal);
     if(input.case==='hung_body')return {ok:true,status:200,json:()=>hung(signal)};
-    if(reads<=20)return response(503,{state:input.case==='busy_reading'?'busy':'preparing',reason:reading?'reading':undefined,error:'Selected sessions are loading in the background.'});
+    if(reads<=20)return response(503,{state:input.case.includes('busy')?'busy':'preparing',reason:reading?'reading':undefined,error:'Selected sessions are loading in the background.'});
     return response(200,{sessions:[{id:'long-lived'}]});
   }};
 vm.createContext(context);vm.runInContext(input.loader,context);
@@ -177,6 +177,10 @@ vm.createContext(context);vm.runInContext(input.loader,context);
   if(input.case.startsWith('hung_')){
     await assert.rejects(context.loadDashboardData(),{name:'AbortError'});
     assert.equal(reads,1);assert.equal(errors.length,1);assert.ok(signals[0].aborted);
+  }else if(tab==='skills'){
+    const result=await context.loadDashboardData();
+    assert.equal(result._unpublishedNavigation,true,'Skills can open before the scoped session read completes');
+    assert.deepEqual(calls,[query]);assert.equal(errors.length,0);
   }else{
     const result=await context.loadDashboardData();
     assert.equal(result.sessions[0].id,'long-lived');assert.equal(reads,21);
@@ -411,7 +415,7 @@ const context={URL,URLSearchParams,AbortController,AbortSignal,console,navigator
   Chart:class{static defaults={};static getChart(){return undefined;}constructor(){if(!sample)throw new Error('unpublished aggregates must not create charts');}},
   document:{body:element('body'),head:element('head'),getElementById:element,createElement:()=>new Element(),
     activeElement:element('body'),
-    querySelector:selector=>selector.startsWith('.tab[data-tab=') ? tabs.find(tab=>selector.includes('"'+tab.dataset.tab+'"')) : null,
+    querySelector:selector=>selector==='.tab.active' ? tabs.find(tab=>tab.classList.contains('active')) : selector.startsWith('.tab[data-tab=') ? tabs.find(tab=>selector.includes('"'+tab.dataset.tab+'"')) : null,
     querySelectorAll:selector=>selector==='.tab' ? tabs : selector==='.tab-panel' ? panels : selector==='[data-demo-step]' ? demoSteps : [],
     addEventListener:(name,fn)=>{if(!listeners.has(name))listeners.set(name,[]);listeners.get(name).push(fn);},
     dispatchEvent:event=>{for(const fn of listeners.get(event.type)||[])fn(event);return !event.defaultPrevented;}},
@@ -480,7 +484,10 @@ vm.createContext(context);vm.runInContext(bundle,context);
     for(const [key,value] of Object.entries({session:empty ? null : 'first',range:'all',agents:'codex',q:'needle',model:'model-a',status:'completed',sort:'cost'}))assert.equal(params.get(key),value);
     assert.equal(requests.filter(path=>path==='/api/data').length,1);
     assert.ok(element('button-'+initialTab).classList.contains('active'));
-    assert.ok(requests.includes('/api/skills'));
+    const inventories=requests.filter(path=>['/api/workflows','/api/impact','/api/skills','/api/findings','/api/loops','/api/rules'].includes(path));
+    const expected={workflows:['/api/impact','/api/workflows'],impact:['/api/impact','/api/workflows'],
+      skills:['/api/skills'],inbox:['/api/findings','/api/loops']};
+    assert.deepEqual(inventories.sort(),expected[initialTab]);
     element('button-impact').listeners.click();
     assert.equal(new URLSearchParams(location.search).get('tab'),'impact');
     const event=new context.CustomEvent('reflect-snapshot-published',{cancelable:true,detail:{completion:'2026-11-09T12:00:00Z'}});

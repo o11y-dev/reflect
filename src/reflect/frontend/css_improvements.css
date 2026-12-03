@@ -126,3 +126,74 @@ body:has(.ledger-dialog[open]){overflow:hidden}
   .ledger-dialog{inset:auto 0 0;width:100%;height:min(88dvh,880px);border-width:1px 0 0;border-radius:8px 8px 0 0}
   .ledger-dialog-head,.ledger-dialog-body,.ledger-dialog-actions{padding-inline:14px}
 }
+.skill-heading-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#skill-discovery-toggle[hidden]{display:none}
+.skill-discovery-fields{display:grid;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));gap:12px;margin:14px 0 8px}
+.skill-discovery-fields .workflow-filter-field{min-width:0}
+.skill-discovery-fields input::placeholder{color:var(--text-3)}
+#skill-discovery-run{margin-top:10px}
+#skill-discovery p:empty,#skill-discovery-job:empty{display:none}
+.skill-discovery-job{margin-top:12px}
+.skill-discovery-job p{overflow-wrap:anywhere}
+.skill-discovery-results{list-style:none;padding:0;margin:8px 0 0}
+.skill-discovery-results li{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.skill-discovery-results .ledger-button{min-height:36px}
+.discovery-evidence{margin-bottom:14px}
+.discovery-evidence-actions{display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:700px){.skill-discovery-fields{grid-template-columns:1fr}}
+
+/* Skills library */
+#skill-registry-section { padding:0; overflow:hidden }
+.skill-library-controls { padding:18px 20px 12px }
+.skill-library-views { display:flex; gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--glass-border) }
+.skill-library-views button { display:inline-flex; gap:7px; align-items:center; padding:9px 8px 12px; background:none; color:var(--text-2); border:0; border-bottom:2px solid transparent; font:inherit; font-weight:600; cursor:pointer }
+.skill-library-views button[aria-pressed="true"] { color:var(--text); border-bottom-color:var(--signal,#f28a1a) }
+.skill-library-views button:hover { color:var(--text) }
+.skill-library-views button span { font-size:11px; padding:1px 6px; border-radius:5px; background:var(--surface2); font-variant-numeric:tabular-nums }
+.skill-library-views button[aria-pressed="true"] span { background:rgba(242,138,26,.15); color:#ffc181 }
+.skill-library-views button:focus-visible,.skill-pages button:focus-visible { outline:2px solid var(--signal,#f28a1a); outline-offset:-2px }
+.skill-library-tools { display:flex; justify-content:space-between; gap:14px; align-items:end; margin-top:16px }
+.skill-library-tools .workflow-filter-field:first-child { width:min(100%,26rem) }
+.skill-library-tools label { text-transform:none; letter-spacing:normal; font-size:12px; color:var(--text-2) }
+.skill-library-summary { padding:0 20px 10px; font-size:12px; color:var(--text-2) }
+.skill-library-summary:empty { padding:0 }
+#skill-registry .analysis-table-scroll { border:0; border-radius:0 }
+#skill-registry .analysis-table td,#skill-registry .analysis-table th { padding:12px 16px }
+#skill-registry .analysis-table thead th { background:var(--surface2) }
+#skill-registry .analysis-table tbody th { width:42%; min-width:0; max-width:36rem }
+#skill-registry .skill-name { font-size:14px; overflow-wrap:anywhere }
+.skill-description { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--text-2) }
+.skill-row-meta { display:block; margin-top:5px; font-size:11px; color:var(--muted) }
+.skill-state { display:inline-flex; align-items:center; gap:7px; font-weight:600; white-space:nowrap }
+.skill-state.suggested { color:#ffc181 }
+.skill-state.suggested::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--signal,#f28a1a) }
+#skill-registry .skill-review-action { border:1px solid rgba(242,138,26,.45); color:#ffc181; background:rgba(242,138,26,.08) }
+#skill-registry .skill-review-action:hover { background:rgba(242,138,26,.17) }
+.skill-pages { display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:12px 20px; border-top:1px solid var(--glass-border); font-size:12px }
+.skill-pages[hidden] { display:none }
+@media (max-width:760px) {
+  .skill-library-controls { padding:12px }
+  .skill-library-summary { padding-inline:12px }
+  .skill-library-views { gap:2px }
+  .skill-library-views button { font-size:13px; padding-inline:5px }
+  .skill-library-tools { flex-wrap:wrap; gap:10px }
+  .skill-library-tools .workflow-filter-field { min-width:0; flex:1 1 135px }
+  #skill-registry .analysis-table thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+  #skill-registry .analysis-table,#skill-registry .analysis-table tbody { display:block }
+  #skill-registry .analysis-summary { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; border-top:1px solid var(--glass-border); padding:14px }
+  #skill-registry .analysis-summary th,#skill-registry .analysis-summary td { padding:0; border:0; min-width:0; width:auto; max-width:none }
+  #skill-registry .analysis-summary th { grid-column:1 / -1 }
+  #skill-registry .analysis-summary td:nth-child(2) { grid-column:1; grid-row:2 }
+  #skill-registry .analysis-summary td:last-child { grid-column:2; grid-row:2; text-align:right }
+  #skill-registry .analysis-summary td:nth-child(3)::before,#skill-registry .analysis-summary td:nth-child(4)::before { display:block; color:var(--muted); font-size:11px }
+  #skill-registry .analysis-summary td:nth-child(3)::before { content:"References" }
+  #skill-registry .analysis-summary td:nth-child(4)::before { content:"Impact checks" }
+}
+
+#skill-discovery:has(.discovery-history):has(form[hidden]) .product-section-title#skill-discovery-heading { display:none }
+#skill-discovery:has(form[hidden]) .skill-discovery-job { margin-top:0; border:0; padding-top:0 }
+.discovery-history summary { cursor:pointer; font-weight:600; font-size:13px; color:var(--text) }
+.discovery-history summary span { margin-left:10px; font-size:12px; font-weight:500; color:var(--text-2) }
+.discovery-history summary:focus-visible { outline:2px solid var(--signal,#f28a1a); outline-offset:3px }
+#skill-registry .ledger-button { color:var(--text-2) }
+#skill-registry .skill-review-action { color:#ffc181 }

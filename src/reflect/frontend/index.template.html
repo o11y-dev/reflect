@@ -146,10 +146,6 @@
     <div class="workflow-filter-field"><label for="workflow-status-filter">State</label><select id="workflow-status-filter"><option value="reviewable">Current suggestions &amp; active</option><option value="history">History</option><option value="all">All states</option><option value="pending">Suggestions</option><option value="approved">Approved</option><option value="active">Active</option><option value="rolled_back">Rolled Back</option><option value="stale">Retired suggestions</option><option value="rejected">Dismissed / rejected</option></select></div>
     <div class="workflow-filter-summary" id="workflow-filter-summary" aria-live="polite"></div>
   </div>
-  <div class="workflow-toolbar" id="skill-scope-controls" aria-label="Skill filters" hidden>
-      <div class="workflow-filter-field skill-search-field"><label for="skill-search">Search skills</label><input id="skill-search" type="search" placeholder="Name, purpose, agent, state, or installation…" autocomplete="off" spellcheck="false" aria-controls="skill-registry"/></div>
-      <div class="workflow-filter-summary" id="skill-filter-summary" aria-live="polite"></div>
-    </div>
   <p class="section-scope-note" id="section-scope-note"></p>
   <p class="section-scope-note" id="inactive-scope" hidden></p>
 </aside>
@@ -411,15 +407,44 @@
 <!-- ════════════════════ SKILL REGISTRY ════════════════════ -->
 <div class="tab-panel" id="tab-skills" role="tabpanel" aria-labelledby="tab-button-skills" hidden>
   <div class="product-hero view-intro">
-    <div><h2>Skills Registry</h2><p>Inspect skill versions, installations, and recorded use.</p><p class="view-scope">Reference counts cover all captured history.</p></div>
-    <div class="product-count" id="skill-count">0<small>registry entries</small></div>
-  </div>
-  <section class="panel product-section" id="skill-registry-section">
-    <div class="product-section-head">
-      <div><h3 class="product-section-title">Available Procedures</h3><p class="product-section-copy">See what is installed, where skills were referenced, and which have evidence of better outcomes. A recorded reference alone does not prove a skill was followed.</p></div>
+    <div><h2>Skills</h2><p>Review suggestions and track the skills you use.</p></div>
+    <div class="skill-heading-actions">
+      <button type="button" class="ledger-button primary" id="skill-discovery-toggle" aria-controls="skill-discovery-form" aria-expanded="false" hidden>Discover skills</button>
+      <div class="product-count" id="skill-count">0<small>registry entries</small></div>
     </div>
-
-    <div class="workflow-list" id="skill-registry" aria-live="polite"></div>
+  </div>
+  <section class="panel product-section" id="skill-discovery" aria-labelledby="skill-discovery-heading" hidden>
+    <h3 class="product-section-title" id="skill-discovery-heading">Skill discovery</h3>
+    <form id="skill-discovery-form" hidden>
+      <p class="product-section-copy">Use a local agent CLI to find reusable procedures in this project’s captured sessions. Review drafts before enabling them.</p>
+      <div class="skill-discovery-fields">
+        <div class="workflow-filter-field"><label for="skill-discovery-project">Project folder</label><input id="skill-discovery-project" placeholder="/path/to/project" autocomplete="off" spellcheck="false" required></div>
+        <div class="workflow-filter-field"><label for="skill-discovery-period">Evidence window</label><select id="skill-discovery-period"><option value="day">Past day</option><option value="week" selected>Past week</option><option value="month">Past month</option><option value="all">All time</option></select></div>
+        <div class="workflow-filter-field"><label for="skill-discovery-harness">Agent CLI</label><select id="skill-discovery-harness" aria-describedby="skill-discovery-harness-status" required disabled><option value="">Checking agent CLIs…</option></select></div>
+      </div>
+      <p class="product-section-copy" id="skill-discovery-harness-status" role="status"></p>
+      <button class="ledger-button primary" id="skill-discovery-run" type="submit" disabled>Run discovery</button>
+      <p class="product-section-copy" id="skill-discovery-form-status" role="status"></p>
+    </form>
+    <div id="skill-discovery-job" class="skill-discovery-job" aria-label="Latest discovery run"></div>
+    <p class="product-section-copy" id="skill-discovery-job-status" role="status"></p>
+    <p class="product-section-copy" id="skill-discovery-action-status" role="status"></p>
+  </section>
+  <section class="panel product-section" id="skill-registry-section">
+    <div class="skill-library-controls" id="skill-scope-controls">
+      <div class="skill-library-views" role="group" aria-label="Filter skills">
+        <button type="button" data-skill-view="all" aria-pressed="true">All skills <span>—</span></button>
+        <button type="button" data-skill-view="suggestions" aria-pressed="false">Suggestions <span>—</span></button>
+        <button type="button" data-skill-view="installed" aria-pressed="false">Installed <span>—</span></button>
+      </div>
+      <div class="skill-library-tools">
+        <div class="workflow-filter-field"><label for="skill-search">Search skills</label><input id="skill-search" type="search" placeholder="Name, purpose or agent" autocomplete="off" spellcheck="false" aria-controls="skill-registry"></div>
+        <div class="workflow-filter-field"><label for="skill-order">Sort by</label><select id="skill-order" aria-controls="skill-registry"><option value="priority">Suggestions first</option><option value="updated">Recently updated</option><option value="usage">Most referenced</option><option value="name">Name (A–Z)</option></select></div>
+      </div>
+    </div>
+    <div class="skill-library-summary" id="skill-filter-summary" aria-live="polite"></div>
+    <div class="workflow-list" id="skill-registry"></div>
+    <nav class="skill-pages" id="skill-pages" aria-label="Skill pages" hidden><button type="button" class="ledger-button">Previous</button><span></span><button type="button" class="ledger-button">Next</button></nav>
   </section>
 </div>
 

@@ -4,6 +4,7 @@ import pytest
 
 from reflect.dashboard_sessions import load_session_detail
 from reflect.execution_assessment import assess_execution
+from reflect.skill_extraction import _discovery_session_leads
 from reflect.store.evidence_revision import install_evidence_revision_tracking
 from reflect.store.invocations import refresh_invocations
 from reflect.store.migrate import load_migrations, migrate
@@ -134,6 +135,24 @@ def test_repeated_exact_sibling_keeps_remaining_name_only_match_ambiguous(tmp_pa
     assert set(conn.execute('SELECT id,output_preview_redacted FROM tool_invocations')) == {
         ('call2', '{"exit_code": 0}'), ('call3', None),
     }
+    conn.close()
+
+
+def test_lead_requires_ordered_calls_within_a_wrapper(tmp_path):
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    migrate(conn)
+    add_call(conn, "sample", "call1", "")
+    edit = 'tools.Edit({path:"sample.py"})'
+    check = 'tools.exec_command({cmd:"pytest"})'
+    for source, output, expected in (
+        (f'text(await Promise.all([{edit},{check}]));', '[{"isError":false},{"exit_code":0}]', []),
+        (f'text(await {edit});text(await {check});', '{"isError":false}{"exit_code":0}', ["post_edit_check"]),
+    ):
+        conn.execute("UPDATE tool_calls SET tool_name='exec',input_preview_redacted=?,output_preview_redacted=?",
+                     (source, output))
+        refresh_invocations(conn, {"sample"})
+        leads = _discovery_session_leads(conn, "sample", None, None)
+        assert [lead["kind"] for lead in leads] == expected
     conn.close()
 
 

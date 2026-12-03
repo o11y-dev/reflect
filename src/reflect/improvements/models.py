@@ -399,6 +399,8 @@ class SkillRecord(ReflectModel):
     current_version_id: str | None = None
     current_version: int | None = None
     current_version_status: SkillVersionStatus | None = None
+    pending_workflow_candidate_id: str | None = None
+    pending_workflow_candidate_status: WorkflowStatus | None = None
     source_agent: str | None = None
     version_count: int = Field(default=0, ge=0)
     evidence_count: int = Field(default=0, ge=0)

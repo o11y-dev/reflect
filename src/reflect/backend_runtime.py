@@ -40,7 +40,10 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
     try:
         if job.kind in {'skill_discovery', 'loop_build'}:
             from reflect.backend_operations import execute_agent_job
-            result = execute_agent_job(db_path, job.kind, job.arguments)
+            def agent_progress(stage: str) -> None:
+                registry.update(job_id, owner=owner, progress={'stage': stage})
+
+            result = execute_agent_job(db_path, job.kind, job.arguments, progress=agent_progress)
             if job.kind == 'loop_build' and result.get('skill_ids'):
                 projection = registry.submit('loop_promotion', {'loop_id': job.arguments['loop_id'], 'skill_id': result['skill_ids'][0]})
                 result['projection_job_id'] = projection.job_id
@@ -122,7 +125,8 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
             mutation = conn.execute("SELECT value FROM store_metadata WHERE key='canonical_mutation_revision'").fetchone()
             if mutation is None:
                 raise RuntimeError("Canonical evidence revision tracking is missing")
-            revision = f"canonical-{mutation[0]}"
+            schema_version = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+            revision = f"canonical-{mutation[0]}-schema-{schema_version}"
             conn.execute("INSERT INTO store_metadata(key,value,updated_at) VALUES ('material_evidence_revision',?,?) "
                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (revision, datetime.now(UTC).isoformat()))
             conn.commit()
@@ -161,6 +165,12 @@ class BackendJobRunner:
         self._agent_pool = None
         self._agent_task = None
 
+    def initialize_local_state(self) -> None:
+        from reflect.store.user_state import UserStateStore
+
+        self.jobs.initialize()
+        UserStateStore(self.jobs.path).initialize_authoring_preferences()
+
     async def start(self) -> None:
         from reflect.backend_lifecycle import backend_state_dir
         directory = backend_state_dir(self.db_path)
@@ -171,7 +181,7 @@ class BackendJobRunner:
         except BlockingIOError as exc:
             self._lifetime_lock.close()
             raise RuntimeError('Another backend owns this database') from exc
-        await asyncio.to_thread(self.jobs.initialize)
+        await asyncio.to_thread(self.initialize_local_state)
         from reflect.workflow_journal import WorkflowFileJournal
         self.action_recovery_conflicts = await asyncio.to_thread(WorkflowFileJournal(self.jobs.path).recover)
         await asyncio.to_thread(self._recover_abandoned)

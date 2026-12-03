@@ -44,6 +44,26 @@ class UserStateStore:
     def __init__(self, path: Path):
         self.path = Path(path)
 
+    def initialize_authoring_preferences(self) -> None:
+        """Initialize local preferences independently of the evidence cutover."""
+        with closing(connect_sqlite(self.path, strict_durability=True)) as conn:
+            conn.execute('''CREATE TABLE IF NOT EXISTS authoring_harness_preferences (
+                project_root TEXT PRIMARY KEY, agent TEXT NOT NULL
+            )''')
+            conn.commit()
+
+    def authoring_harness_preference(self, project_root: Path) -> str | None:
+        with closing(connect_sqlite_read_only(self.path, profile=None)) as conn:
+            row = conn.execute('SELECT agent FROM authoring_harness_preferences WHERE project_root=?',
+                               (str(project_root),)).fetchone()
+            return row[0] if row else None
+
+    def set_authoring_harness_preference(self, project_root: Path, agent: str) -> None:
+        with closing(connect_sqlite(self.path, strict_durability=True, timeout_ms=1000)) as conn:
+            conn.execute('''INSERT INTO authoring_harness_preferences (project_root, agent) VALUES (?, ?)
+                ON CONFLICT(project_root) DO UPDATE SET agent=excluded.agent''', (str(project_root), agent))
+            conn.commit()
+
     def initialize(self, *, migrating: bool = False) -> None:
         # Called only by explicit startup/migration, never by read methods.
         with closing(connect_sqlite(self.path, strict_durability=True)) as conn:

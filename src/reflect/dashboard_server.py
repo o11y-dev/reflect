@@ -383,8 +383,8 @@ def build_dashboard_app(
     project_root: Path | None = None,
     read_executor: DashboardReadExecutor | None = None,
 ):
-    from fastapi import FastAPI, Request
-    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.responses import HTMLResponse, JSONResponse
     from fastapi.staticfiles import StaticFiles
     from starlette.concurrency import run_in_threadpool
 
@@ -443,7 +443,8 @@ def build_dashboard_app(
     @app.middleware("http")
     async def await_initial_snapshot(request, call_next):
         request.state.dashboard_read_order = response_cache.start_read()
-        operational = request.url.path in {"/api/status", "/api/refresh", "/api/backend", "/api/database/health", "/api/capture/status"} or request.url.path.startswith("/api/jobs")
+        operational = request.url.path in {"/api/status", "/api/refresh", "/api/backend", "/api/database/health", "/api/capture/status",
+                                           "/api/discovery/harnesses", "/api/discovery/harnesses/preference"} or request.url.path.startswith("/api/jobs")
         submission = request.method == 'POST' and bool(re.fullmatch(
             r'/api/(?:skills/(?:discover|sync)|maintenance(?:/[^/]+)+|database/[^/]+|memories/sync|loops/[^/]+/build)', request.url.path))
         if request.url.path.startswith("/api/") and not operational and not submission and PublishedSnapshotStore(db_path).current() is None:
@@ -698,6 +699,7 @@ def build_dashboard_app(
                     limit=_bounded_query_limit(
                         request.query_params.get("limit"), default=100, maximum=500
                     ),
+                    offset=min(2**63 - 1, max(0, int(request.query_params.get("offset") or 0))),
                 )
             )
         except ValueError as exc:
@@ -885,12 +887,19 @@ def build_dashboard_app(
         except KeyError as exc:
             return JSONResponse({"error": str(exc)}, status_code=404)
 
+    # Use the dashboard from startup for the lifetime of these API routes.
+    html_file = docs_dir / "report.html"
+    if not html_file.is_file():
+        html_file = docs_dir / "index.html"
+    dashboard_html = html_file.read_bytes() if html_file.is_file() else None
+
     @app.get("/")
     def index():
-        html_file = docs_dir / "report.html"
-        if not html_file.exists():
-            html_file = docs_dir / "index.html"
-        return FileResponse(html_file, media_type="text/html")
+        if dashboard_html is None:
+            raise HTTPException(status_code=404, detail="Dashboard HTML is unavailable")
+        return HTMLResponse(dashboard_html)
+
+    app.add_api_route(f"/{html_file.name}", index, methods=["GET", "HEAD"], include_in_schema=False)
 
     if docs_dir.exists():
         app.mount("/", StaticFiles(directory=str(docs_dir)), name="static")

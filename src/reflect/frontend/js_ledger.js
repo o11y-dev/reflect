@@ -251,6 +251,7 @@ async function ledgerRequest(url, {method = 'GET', body} = {}){
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = new Error(payload.error || `Request failed (${response.status})`);
+      error.status = response.status;
       error.candidateId = payload.candidate_id;
       throw error;
     }
@@ -263,31 +264,36 @@ async function ledgerRequest(url, {method = 'GET', body} = {}){
   }
 }
 
-let improvementRequest = null;
-async function refreshImprovementSurfaces(){
-  if (improvementRequest) return improvementRequest;
-  improvementRequest = (async () => {
-    IMPROVEMENT_DATA = await loadImprovementData((partial, name) => {
-      IMPROVEMENT_DATA = partial;
-      buildImprovementSurfaces();
-      refreshOpenLedger(name, partial.resources?.[name]);
-    });
-    buildImprovementSurfaces();
-  })().finally(() => {improvementRequest = null;});
-  return improvementRequest;
+const improvementTabResources = {
+  inbox:['findings','loops'], workflows:['workflows','impact'], skills:['skills'], impact:['impact','workflows'],
+};
+function visibleImprovementResources(tab){
+  if (tab === 'explore' && activeExploreView === 'context') return ['rules'];
+  return improvementTabResources[tab] || [];
 }
 
-const improvementTabs = new Set(['inbox', 'workflows', 'skills', 'impact']);
+function refreshImprovementSurfaces(tab = document.querySelector('.tab.active')?.dataset.tab){
+  const resources = new Set(visibleImprovementResources(tab));
+  const inspection = ledgerDialog.open && ledgerDialog.inspection;
+  if (inspection?.pending) {
+    const resource = {workflow:'workflows', skill:'skills', impact:'impact'}[inspection.kind];
+    if (resource) resources.add(resource);
+  }
+  const names = [...resources].filter(name =>
+    IMPROVEMENT_DATA.resources?.[name]?.state !== 'ready'
+    || (name === 'skills' && IMPROVEMENT_DATA.skill_analysis_state === 'pending'));
+  if (!names.length) return Promise.resolve();
+  return loadImprovementData(names, (partial, name) => {
+    buildImprovementSurfaces();
+    refreshOpenLedger(name, partial.resources[name]);
+  });
+}
+
 document.addEventListener('reflect-status-polled', () => {
   if (!dashboardDocumentActive || document.visibilityState === 'hidden') return;
-  if (currentParams().get('tab') === 'explore') {
-    hydrateExploreView(activeExploreView, {poll:true}).catch(() => {});
-    return;
-  }
-  if (!improvementTabs.has(currentParams().get('tab'))) return;
-  if (IMPROVEMENT_DATA.skill_analysis_state === 'pending' || Object.values(IMPROVEMENT_DATA.resources || {}).some(resource => resource.state !== 'ready')) {
-    refreshImprovementSurfaces().catch(() => {});
-  }
+  const tab = document.querySelector('.tab.active')?.dataset.tab;
+  if (tab === 'explore') hydrateExploreView(activeExploreView, {poll:true}).catch(() => {});
+  refreshImprovementSurfaces(tab).catch(() => {});
 });
 
 const workflowDateFormatter = new Intl.DateTimeFormat(navigator.language || undefined, {
@@ -341,13 +347,15 @@ function skillAvailabilityPresentation(skill, installations = null){
     : (Array.isArray(skill?.installation_targets) ? skill.installation_targets.map(String) : []);
   const uniqueTargets = [...new Set(targets)];
   const lifecycle = String(skill?.lifecycle_state || '');
-  if (lifecycle === 'pending') return {kind:'pending', label:'Pending review', detail:'Not installed'};
   if (uniqueTargets.includes('codex')) return {kind:'codex', label:'Available in Codex', detail:'Codex installation detected'};
   if (uniqueTargets.includes('repository')) return {kind:'repository', label:'Available in workspace', detail:'Repository or shared-agent installation detected'};
   if (uniqueTargets.length) {
     const names = uniqueTargets.map(skillTargetLabel);
     return {kind:'other-agent', label:names.length === 1 ? `Available in ${names[0]}` : 'Available to other agents', detail:names.join(', ')};
   }
+  if (skill?.pending_workflow_candidate_id && skill.pending_workflow_candidate_status === 'pending') return {kind:'pending', label:'Suggestion', detail:'Pending review'};
+  if (lifecycle === 'rejected') return {kind:'archived', label:'Dismissed', detail:'Dismissed suggestion'};
+  if (lifecycle === 'pending') return {kind:'pending', label:'Draft', detail:'No active installation'};
   if (!Number(skill?.version_count || 0) && Number(skill?.usage_count || 0)) return {kind:'telemetry', label:'Telemetry only', detail:'Observed historically; no package is installed'};
   if (lifecycle === 'stale' || lifecycle === 'retired') return {kind:'archived', label:'Archived', detail:'No active installation'};
   return {kind:'unavailable', label:'Not installed', detail:'Registry record only'};
@@ -367,6 +375,7 @@ function skillMatchesSearch(skill, query){
     skill?.current_version_status,
     skill?.source_agent,
     ...(skill?.installation_targets || []).map(skillTargetLabel),
+    skill.pending_workflow_candidate_id && skill.pending_workflow_candidate_status === 'pending' ? 'suggestion pending review' : '',
     availability.label,
     availability.detail,
   ].filter(Boolean).join(' ').toLocaleLowerCase();
@@ -523,6 +532,37 @@ function staleEvidenceNotice(...payloads){
     ? 'Historical analysis is pending; an explicit historical refresh is required.'
     : 'Current analysis is pending. Review again after refresh.';
   return `${recordedNotice}<div class="review-warning" role="status"><strong>Historical evidence.</strong> ${escHtml(timestamps.join('; '))}. ${escHtml(pending)}</div>`;
+}
+
+function renderDiscoveryEvidence(content){
+  if (content.source?.rule_id !== 'discovered_reusable_workflow') return '';
+  const evidence = content.evidence || {};
+  const invocations = evidence.invocations || [];
+  const examples = evidence.examples || [];
+  const sessions = evidence.session_ids || [];
+  if (!sessions.length) return '';
+  const sourceLink = (sessionId, focus, label) => `<a class="ledger-button" href="${escHtml(sessionInspectionUrl({session_id:sessionId,evidence_focus_id:focus}))}">${escHtml(label)}</a>`;
+  const graphLink = sessionId => {
+    const url = new URL(sessionInspectionUrl({session_id:sessionId}), window.location.href);
+    ['q','agents','agent','model','status'].forEach(key => url.searchParams.delete(key));
+    for (const [key, value] of Object.entries({tab:'explore',view:'graph',range:'all'})) url.searchParams.set(key,value);
+    return `<a class="ledger-button" href="${escHtml(url.pathname + url.search)}">Open session graph</a>`;
+  };
+  const checkExamples = examples.map(example => {
+    const checks = (example.checks || []).filter(check => check.invocation_id || check.step_id);
+    return `<li><div><strong>Checks ${escHtml(humanizeLedgerLabel(example.verification || 'unknown'))}</strong><p class="product-section-copy">Task ${escHtml(compactLedgerId(example.execution_unit_id))}</p></div><div class="discovery-evidence-actions">${checks.length ? checks.map((check, index) => sourceLink(example.session_id, check.invocation_id || check.step_id, `Inspect check ${index + 1}`)).join('') : sourceLink(example.session_id, '', 'Open source session')}${graphLink(example.session_id)}</div></li>`;
+  }).join('');
+  const calls = invocations.map(item => `<li><strong>${escHtml(item.tool)} · ${escHtml(humanizeLedgerLabel(item.status))}</strong>${sourceLink(item.session_id || sessions[0], item.id || item.step_id, 'Inspect invocation')}</li>`).join('');
+  const context = !calls && !checkExamples
+    ? sessions.map(id => `<li>${sourceLink(id, '', 'Open source session')}${graphLink(id)}</li>`).join('')
+    : '';
+  return `<section class="review-panel discovery-evidence">
+    <h3 class="review-panel-title">Why this was suggested</h3>
+    <p class="product-section-copy">${escHtml(evidence.match_explanation || (calls ? 'Captured invocations cited by the draft.' : 'Captured sessions cited by the draft.'))}</p>
+    ${evidence.invocation_check_result ? `<p class="product-section-copy">Captured check result · ${escHtml(humanizeLedgerLabel(evidence.invocation_check_result))}</p>` : ''}
+    <ul class="skill-discovery-results">${calls || checkExamples || context}</ul>
+    ${calls ? graphLink(sessions[0]) : ''}
+  </section>`;
 }
 
 function beginLedgerRead(kind, id, title, projectRoot){
@@ -890,6 +930,7 @@ function showWorkflowCreate(context = null){
         slug:submitted.slug.trim(), description:submitted.description.trim(),
         steps:lines('steps'), verification:lines('verification'), abstain_when:lines('abstain_when'),
       }}});
+      invalidateImprovementData();
       IMPROVEMENT_DATA.workflows = [candidate, ...(IMPROVEMENT_DATA.workflows || []).filter(item => item.id !== candidate.id)];
       buildImprovementSurfaces();
       if (ledgerDialog.inspection !== creation || !ledgerDialog.open) return;
@@ -1059,6 +1100,7 @@ async function showWorkflowReview(candidateId, requestedRoot){
           <p class="review-panel-copy">Proposed benefit; this is not a measured outcome.</p>
         </div>
         ${canReview ? `<p class="review-panel-copy" aria-label="Workflow approval summary">${escHtml(projectName)} · ${escHtml(changeLabel)} · ${fmt(Number(ledger.support_execution_unit_count || 0))} comparable tasks. Only the selected project will be changed.</p>` : ''}
+        ${renderDiscoveryEvidence(content)}
         <div class="review-grid workflow-enable-layout">
           <main class="review-stack">
             ${canReview && !isStaticDemo() ? `<section class="review-panel">
@@ -1197,7 +1239,7 @@ async function changeSuggestionDisposition(candidateId, restore, trigger){
   trigger.disabled = true;
   const label = trigger.textContent;
   trigger.textContent = restore ? 'Restoring…' : 'Dismissing…';
-  const status = document.getElementById('workflow-action-status');
+  const status = workflowActionStatus();
   try {
     const result = await ledgerRequest(`/api/workflows/${encodeURIComponent(candidateId)}/${restore ? 'restore' : 'dismiss'}`, {method:'POST'});
     const affected = new Set(result.affected_ids || []);
@@ -1205,8 +1247,7 @@ async function changeSuggestionDisposition(candidateId, restore, trigger){
       if (affected.has(params.get('workflow_row'))) params.delete('workflow_row');
     });
     closeLedgerDialog();
-    // A read started before the mutation must settle before requesting the new inventory.
-    if (improvementRequest) await improvementRequest;
+    invalidateImprovementData();
     await refreshImprovementSurfaces();
     if (status) status.innerHTML = `${restore ? 'Suggestion restored. Its previous review state is preserved.' : 'Suggestion dismissed. It remains in History and can be restored.'} <button type="button" class="ledger-button" data-ledger-action="show-workflow-state" data-state="${restore ? 'reviewable' : 'history'}">${restore ? 'View current workflows' : 'View History'}</button>`;
   } catch (error) {
@@ -1217,6 +1258,11 @@ async function changeSuggestionDisposition(candidateId, restore, trigger){
     trigger.disabled = false;
     trigger.textContent = label;
   }
+}
+
+function workflowActionStatus(){
+  const inSkills = document.querySelector('.tab.active')?.dataset.tab === 'skills';
+  return document.getElementById(inSkills ? 'skill-discovery-action-status' : 'workflow-action-status');
 }
 
 document.addEventListener('click', async event => {
@@ -1244,7 +1290,7 @@ document.addEventListener('click', async event => {
     return showWorkflowReview(candidateId);
   }
   if (action === 'retry-improvements') return refreshImprovementSurfaces();
-  if (action === 'review-workflow') return showWorkflowReview(candidateId);
+  if (action === 'review-workflow') return showWorkflowReview(candidateId, trigger.dataset.projectRoot);
   if (action === 'review-impact-sessions') return showImpactSessions(trigger.dataset.measurementId || '');
   if (action === 'use-unique-name') {
     const input = document.getElementById('workflow-name');
@@ -1293,9 +1339,10 @@ document.addEventListener('click', async event => {
       return;
     }
     closeLedgerDialog();
+    invalidateImprovementData();
     await refreshImprovementSurfaces();
     if (enabledPath) {
-      const status = document.getElementById('workflow-action-status');
+      const status = workflowActionStatus();
       if (status) status.textContent = `Enabled · ${enabledPath}. Future matching sessions can use this skill; impact is not measured yet.`;
     }
   } catch (error) {
@@ -1337,12 +1384,12 @@ document.addEventListener('reflect-snapshot-published', event => {
     event.preventDefault();
     Promise.resolve().then(() => hydrateExploreView(activeExploreView)).catch(() => {});
   }
-  if (improvementTabs.has(currentParams().get('tab'))) {
+  invalidateImprovementData();
+  if (Object.hasOwn(improvementTabResources, document.querySelector('.tab.active')?.dataset.tab)) {
     // Usage can publish while every improvement endpoint is still preparing.
     // Preserve the loaded Inbox instead of reloading into an empty page.
     event.preventDefault();
     if (event.detail?.profile !== 'snapshot') {
-      for (const resource of Object.values(IMPROVEMENT_DATA.resources || {})) resource.state = 'preparing';
       buildImprovementSurfaces();
     }
   }

@@ -22,6 +22,7 @@ from reflect.improvements.models import (
     SkillVersionRecord,
     SkillVersionStatus,
     WorkflowCandidateRecord,
+    WorkflowStatus,
 )
 from reflect.improvements.repository import ImprovementRepository, utc_now
 from reflect.improvements.workflows import WorkflowService
@@ -430,6 +431,8 @@ class SkillRegistryService:
         lifecycle: SkillLifecycleState | None = None,
         include_stale: bool = True,
         limit: int = 100,
+        offset: int = 0,
+        prioritize_pending_review: bool = False,
     ) -> list[SkillRecord]:
         if lifecycle:
             where = "WHERE s.lifecycle_state = ?"
@@ -440,8 +443,22 @@ class SkillRegistryService:
         else:
             where = ""
             params = ()
+        pending_candidate = self._pending_workflow_candidate_sql() if prioritize_pending_review else "NULL"
+        priority = "pending_workflow_candidate_id IS NULL," if prioritize_pending_review else ""
+        page_order = f"""
+            ORDER BY {priority}
+                     CASE s.lifecycle_state WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+                     s.updated_at DESC, s.slug, s.id
+        """
         rows = self.conn.execute(
             f"""
+            WITH skill_page AS MATERIALIZED (
+                SELECT s.*, {pending_candidate} AS pending_workflow_candidate_id
+                FROM skills s
+                {where}
+                {page_order}
+                LIMIT ? OFFSET ?
+            )
             SELECT s.id, s.slug, s.name, s.description, s.origin, s.lifecycle_state,
                    s.current_version_id,
                    (SELECT COUNT(DISTINCT CASE WHEN cv.workflow_json <> '{{}}' THEN cv.workflow_json ELSE cv.content_hash END) FROM skill_versions cv WHERE cv.skill_id = s.id),
@@ -451,15 +468,13 @@ class SkillRegistryService:
                    (SELECT COUNT(*) FROM skill_installations i WHERE i.skill_id = s.id AND i.status = 'active'),
                    (SELECT COUNT(*) FROM skill_usage u WHERE u.skill_id = s.id),
                    (SELECT COUNT(*) FROM skill_measurements m WHERE m.skill_id = s.id),
-                   s.first_seen_at, s.last_seen_at, s.updated_at
-            FROM skills s
+                   s.first_seen_at, s.last_seen_at, s.updated_at,
+                   s.pending_workflow_candidate_id
+            FROM skill_page s
             LEFT JOIN skill_versions sv ON sv.id = s.current_version_id
-            {where}
-            ORDER BY CASE s.lifecycle_state WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
-                     s.updated_at DESC, s.slug
-            LIMIT ?
+            {page_order}
             """,
-            (*params, max(1, min(limit, 500))),
+            (*params, max(1, min(limit, 500)), offset),
         ).fetchall()
         records = [self._skill_record(row) for row in rows]
         if not records:
@@ -502,6 +517,41 @@ class SkillRegistryService:
             for item in records
         ]
 
+    def _pending_workflow_candidate_sql(self) -> str:
+        """Select the latest pending version with a reviewable ledger entry."""
+        joins = "JOIN workflow_candidates generated ON generated.id = v.workflow_candidate_id"
+        status = "generated.status"
+        dismissal = "json_extract(generated.checks_json, '$.dismissal') IS NULL"
+        if self._state_path:
+            # Only saved candidates with review ownership can override generated
+            # rows. A dismissal is contract policy, so restoring it reveals the
+            # generated candidate again without requiring another publication.
+            joins = """
+                LEFT JOIN main.workflow_candidates generated ON generated.id = v.workflow_candidate_id
+                LEFT JOIN user_state.workflow_review_ownership owned ON owned.candidate_id = v.workflow_candidate_id
+                LEFT JOIN user_state.workflow_candidates saved ON saved.id = owned.candidate_id
+                  AND (generated.id IS NULL OR json_extract(saved.checks_json, '$.dismissal') IS NULL)
+                LEFT JOIN user_state.workflow_dismissals policy
+                  ON policy.contract_signature = COALESCE(saved.contract_signature, generated.contract_signature)
+                  AND policy.dismissed = 1
+            """
+            status = "COALESCE(saved.status, generated.status)"
+            dismissal = "policy.contract_signature IS NULL"
+        return f"""(
+            SELECT v.workflow_candidate_id
+            FROM skill_versions v
+            {joins}
+            WHERE v.skill_id = s.id AND v.status = 'pending'
+              AND {status} = 'pending' AND {dismissal}
+              AND NOT EXISTS (
+                  SELECT 1 FROM workflow_versions wv
+                  JOIN interventions i ON i.workflow_version_id = wv.id
+                  WHERE wv.candidate_id = v.workflow_candidate_id AND i.status = 'active'
+              )
+            ORDER BY v.version DESC
+            LIMIT 1
+        )"""
+
     def counts_by_lifecycle(self) -> dict[str, int]:
         return {
             str(state): int(count)
@@ -526,20 +576,27 @@ class SkillRegistryService:
             raise KeyError(f"Skill not found: {skill_id_or_slug}")
         return str(matches[0][0])
 
-    def show(self, skill_id_or_slug: str, *, recorded_only: bool = False) -> SkillDetail:
+    def show(
+        self,
+        skill_id_or_slug: str,
+        *,
+        recorded_only: bool = False,
+        include_pending_review: bool = False,
+    ) -> SkillDetail:
         resolved_id = self.resolve_id(skill_id_or_slug)
+        pending_candidate = self._pending_workflow_candidate_sql() if include_pending_review else "NULL"
         row = self.conn.execute(
-            """
+            f"""
             SELECT s.id, s.slug, s.name, s.description, s.origin, s.lifecycle_state,
                    s.current_version_id,
-                   (SELECT COUNT(DISTINCT CASE WHEN cv.workflow_json <> '{}' THEN cv.workflow_json ELSE cv.content_hash END) FROM skill_versions cv WHERE cv.skill_id = s.id),
+                   (SELECT COUNT(DISTINCT CASE WHEN cv.workflow_json <> '{{}}' THEN cv.workflow_json ELSE cv.content_hash END) FROM skill_versions cv WHERE cv.skill_id = s.id),
                    sv.status, sv.source_agent,
-                   (SELECT COUNT(DISTINCT CASE WHEN v.workflow_json <> '{}' THEN v.workflow_json ELSE v.content_hash END) FROM skill_versions v WHERE v.skill_id = s.id),
+                   (SELECT COUNT(DISTINCT CASE WHEN v.workflow_json <> '{{}}' THEN v.workflow_json ELSE v.content_hash END) FROM skill_versions v WHERE v.skill_id = s.id),
                    (SELECT COUNT(DISTINCT e.entity_type || ':' || e.entity_id || ':' || e.relationship) FROM skill_evidence e JOIN skill_versions ev ON ev.id = e.skill_version_id WHERE ev.skill_id = s.id),
                    (SELECT COUNT(*) FROM skill_installations i WHERE i.skill_id = s.id AND i.status = 'active'),
                    (SELECT COUNT(*) FROM skill_usage u WHERE u.skill_id = s.id),
                    (SELECT COUNT(*) FROM skill_measurements m WHERE m.skill_id = s.id),
-                   s.first_seen_at, s.last_seen_at, s.updated_at
+                   s.first_seen_at, s.last_seen_at, s.updated_at, {pending_candidate}
             FROM skills s
             LEFT JOIN skill_versions sv ON sv.id = s.current_version_id
             WHERE s.id = ?
@@ -1062,6 +1119,8 @@ class SkillRegistryService:
             current_version_status=(
                 SkillVersionStatus(str(row[8])) if row[8] is not None else None
             ),
+            pending_workflow_candidate_id=row[18],
+            pending_workflow_candidate_status=WorkflowStatus.PENDING if row[18] else None,
             source_agent=row[9],
             version_count=int(row[10]),
             evidence_count=int(row[11]),

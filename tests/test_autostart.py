@@ -102,6 +102,20 @@ def test_launchd_enable_is_idempotent_and_disable_removes_definitions(tmp_path):
     assert not any(status.definition_path.exists() for status in first)
 
 
+def test_report_service_can_find_agent_installed_outside_launchd_path(tmp_path, monkeypatch):
+    agent_bin = tmp_path / "bin"
+    agent_bin.mkdir()
+    codex = agent_bin / "codex"
+    codex.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(agent_bin))
+    manager = _manager(tmp_path, FakeLaunchctl())
+    gateway, report = manager.enable()
+    report_env = plistlib.loads(report.definition_path.read_bytes())["EnvironmentVariables"]
+    assert report_env["PATH"].split(":")[0] == str(agent_bin)
+    assert "/usr/bin" in report_env["PATH"].split(":")
+    assert "PATH" not in plistlib.loads(gateway.definition_path.read_bytes())["EnvironmentVariables"]
+
+
 def test_create_autostart_manager_is_explicitly_platform_scoped(tmp_path):
     assert create_autostart_manager(tmp_path, system="Linux") is None
 

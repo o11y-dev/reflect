@@ -351,7 +351,7 @@ async function loadDashboardData(){
             return {sql_backed:true, _unpublishedNavigation:true, snapshot_completed_at:null,
               sessions:[], sqlite:{tabs:{}}};
           }
-          if (pending.reason !== 'reading' && ['inbox','skills','workflows','impact'].includes(params.get('tab')) && reportSupportsServerFiltering()) {
+          if (['inbox','skills','workflows','impact'].includes(params.get('tab')) && reportSupportsServerFiltering()) {
             return {sql_backed:true, _unpublishedNavigation:true, snapshot_completed_at:null,
               sessions:[], sqlite:{tabs:{}}};
           }
@@ -421,10 +421,8 @@ async function loadDashboardData(){
   }
 }
 
-async function loadImprovementData(onResource = null){
-  if (!dashboardDocumentActive || !D || !D.sql_backed || (!isStaticDemo() && !reportSupportsServerFiltering())) return IMPROVEMENT_DATA;
-  const sequence = loadImprovementData.sequence = (loadImprovementData.sequence || 0) + 1;
-  const result = {...IMPROVEMENT_DATA, resources:{...IMPROVEMENT_DATA.resources}};
+async function loadImprovementData(names, onResource){
+  if (!dashboardDocumentActive || !D?.sql_backed || (!isStaticDemo() && !reportSupportsServerFiltering())) return IMPROVEMENT_DATA;
   const requests = [
     ['findings', '/api/findings', payload => ({
       ...payload,
@@ -437,7 +435,7 @@ async function loadImprovementData(onResource = null){
     ['impact', '/api/impact', payload => ({measurements:payload.impact_checks || []})],
     ['rules', '/api/rules', payload => ({rules:payload.rules || [], rule_extension:payload.extension || {}})],
     ['loops', '/api/loops', payload => ({loops:payload.loops || []})],
-    ['skills', '/api/skills?limit=500', payload => ({
+    ['skills', '/api/skills?limit=500&include_stale=true', payload => ({
       skills:payload.skills || [],
       skill_total_count:Number(payload.total_count ?? (payload.skills || []).length),
       skill_archived_count:Number(payload.archived_count || 0),
@@ -446,51 +444,70 @@ async function loadImprovementData(onResource = null){
       skill_evidence_state:payload.evidence_state || null,
     })],
   ];
-  for (const [name] of requests) {
-    result.resources[name] ||= {state:'preparing',loaded:false,loaded_at:null};
-  }
-  const publish = name => {
-    if (sequence === loadImprovementData.sequence && onResource) {
-      onResource({...result, resources:{...result.resources}}, name);
-    }
-  };
-  publish(null);
-  await Promise.all(requests.map(async ([name, url, project]) => {
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 5000);
+  await Promise.all(requests.filter(([name]) => names.includes(name)).map(([name, url, project]) => {
+    if (improvementReads.has(name)) return improvementReads.get(name).promise;
+    const controller = new AbortController();
+    const read = {controller};
+    improvementReads.set(name, read);
+    read.promise = (async () => {
+      let timeout = window.setTimeout(() => controller.abort(), 5000);
       const requestOptions = {headers:{Accept:'application/json'},signal:controller.signal};
       const loaded_at = IMPROVEMENT_DATA.resources?.[name]?.loaded_at ?? null;
       const previous = IMPROVEMENT_DATA.resources?.[name];
       const loaded = Boolean(previous?.loaded || loaded_at || ['ready','stale'].includes(previous?.state));
+      let fields = {};
+      let resource = {...previous, state:'error', loaded_at, loaded};
       try {
         const response = await reportReadResponse(url, requestOptions);
         const payload = await response.json();
-        if (!response.ok) {
-          result.resources[name] = {
-            ...previous,
-            state:response.status === 503 && payload.state === 'preparing' ? 'preparing' : 'error',
-            loaded_at,
-            loaded,
+        if (response.ok) {
+          if (name === 'skills' && payload.has_more) {
+            const rows = new Map(payload.skills.map(item => [item.id,item]));
+            let offset = payload.skills.length;
+            while (offset < payload.total_count) {
+              window.clearTimeout(timeout);
+              timeout = window.setTimeout(() => controller.abort(), 5000);
+              const next = await reportReadResponse(url + '&offset=' + offset, requestOptions);
+              if (!next.ok) throw new Error('Skill registry page unavailable');
+              const page = await next.json();
+              if (page.offset !== offset || !page.skills?.length || page.total_count !== payload.total_count ||
+                  page.publication?.generation !== payload.publication?.generation) throw new Error('Skill registry changed during loading');
+              page.skills.forEach(item => rows.set(item.id,item));
+              offset += page.skills.length;
+            }
+            if (rows.size !== payload.total_count) throw new Error('Incomplete skill registry');
+            payload.skills = [...rows.values()];
+          }
+          fields = project(payload);
+          resource = {
+            state:['stale','recorded'].includes(payload.publication?.state) ? payload.publication.state : 'ready',
+            loaded:true,
+            loaded_at:payload.publication?.snapshot_completed_at || payload.snapshot_completed_at
+              || payload.publication?.loaded_at || (payload.publication?.state === 'stale' ? null : new Date().toISOString()),
+            publication:{...payload.publication,
+              snapshot_completed_at:payload.publication?.snapshot_completed_at || payload.snapshot_completed_at || null},
           };
-          return;
-        }
-        Object.assign(result, project(payload));
-        result.resources[name] = {
-          state:['stale','recorded'].includes(payload.publication?.state) ? payload.publication.state : 'ready',
-          loaded:true,
-          loaded_at:payload.publication?.snapshot_completed_at || payload.snapshot_completed_at
-            || payload.publication?.loaded_at || (payload.publication?.state === 'stale' ? null : new Date().toISOString()),
-          publication:{...payload.publication,
-            snapshot_completed_at:payload.publication?.snapshot_completed_at || payload.snapshot_completed_at || null},
-        };
+        } else if (response.status === 503 && payload.state === 'preparing') resource.state = 'preparing';
       } catch {
-        result.resources[name] = {...previous, state:'error', loaded_at, loaded};
+        // Keep the last successful payload for this resource.
       } finally {
         window.clearTimeout(timeout);
-        publish(name);
       }
-    }));
-  return sequence === loadImprovementData.sequence ? result : IMPROVEMENT_DATA;
+      if (improvementReads.get(name) !== read) return;
+      improvementReads.delete(name);
+      IMPROVEMENT_DATA = {...IMPROVEMENT_DATA, ...fields, resources:{...IMPROVEMENT_DATA.resources,[name]:resource}};
+      onResource?.(IMPROVEMENT_DATA, name);
+    })();
+    return read.promise;
+  }));
+  return IMPROVEMENT_DATA;
+}
+const improvementReads = new Map();
+
+function invalidateImprovementData(){
+  for (const read of improvementReads.values()) read.controller.abort();
+  improvementReads.clear();
+  for (const resource of Object.values(IMPROVEMENT_DATA.resources || {})) resource.state = 'preparing';
 }
 
 function updateUrlParams(mutator, {mode = 'replace', state = null} = {}){
@@ -539,13 +556,6 @@ async function initApp(){
     renderDashboardError('sample-unavailable', error.message);
     return;
   }
-  let improvementSurfacesReady = false;
-  // The core dashboard is usable immediately; each analysis panel publishes
-  // independently as its bounded read completes.
-  loadImprovementData(partial => {
-    IMPROVEMENT_DATA = partial;
-    if (improvementSurfacesReady) buildImprovementSurfaces();
-  }).catch(() => {});
   const demoBadge = document.getElementById('demo-badge');
   const isLocalApiReport = isLocalDashboard() && reportSupportsServerFiltering();
   if (isLocalApiReport) {

@@ -76,7 +76,7 @@ const assert=require('node:assert/strict'), vm=require('node:vm');
 const source=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 let finish, form, button, status, previews=[], links=[], renders=0;
 const context={isStaticDemo:()=>false, escHtml:String, ledgerDialog:{open:false},
-  IMPROVEMENT_DATA:{workflows:[]}, buildImprovementSurfaces:()=>renders++,
+  IMPROVEMENT_DATA:{workflows:[]}, invalidateImprovementData:()=>{}, buildImprovementSurfaces:()=>renders++,
   clearLedgerDialogSelection:()=>context.ledgerDialog.inspection=null,
   openLedgerDialog:()=>{context.ledgerDialog.open=true; form={values:{},elements:[{}],handlers:{},
     addEventListener:(name,cb)=>form.handlers[name]=cb,reportValidity:()=>true,querySelector:()=>({focus(){}})};

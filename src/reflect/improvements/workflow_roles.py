@@ -17,6 +17,7 @@ class WorkflowSignal:
     step_id: str = ""
     path: str = ""
     command: str = ""
+    parallel: bool = False
 
 
 class WorkflowEvidenceRepository:
@@ -40,14 +41,14 @@ class WorkflowEvidenceRepository:
             rows = self.conn.execute(
                 f"""
                 WITH signals AS (
-                  SELECT eus.execution_unit_id,st.seq,tc.created_at,tc.id AS signal_id,
+                  SELECT eus.execution_unit_id,st.seq,tc.created_at,tc.source_call_id AS signal_id,tc.wrapper_index,
                          'tool' AS kind,st.id AS step_id
                   FROM execution_unit_steps eus
                   JOIN steps st ON st.id=eus.step_id
-                  JOIN tool_calls tc ON tc.step_id=st.id
+                  JOIN tool_invocations tc ON tc.step_id=st.id
                   WHERE eus.execution_unit_id IN ({placeholders})
                   UNION ALL
-                  SELECT eus.execution_unit_id,st.seq,cf.created_at,cf.id AS signal_id,
+                  SELECT eus.execution_unit_id,st.seq,cf.created_at,cf.id AS signal_id,NULL AS wrapper_index,
                          'conversation' AS kind,st.id AS step_id
                   FROM execution_unit_steps eus
                   JOIN steps st ON st.id=eus.step_id
@@ -55,28 +56,30 @@ class WorkflowEvidenceRepository:
                   WHERE eus.execution_unit_id IN ({placeholders})
                 ), ranked AS (
                   SELECT *, ROW_NUMBER() OVER (
-                    PARTITION BY execution_unit_id ORDER BY seq,created_at,signal_id
+                    PARTITION BY execution_unit_id ORDER BY seq,created_at,signal_id,wrapper_index
                   ) AS position FROM signals
                 ), selected AS (
                   SELECT * FROM ranked WHERE (? IS NULL OR position <= ?)
                 )
                 SELECT selected.execution_unit_id,selected.kind,
-                       COALESCE(tc.tool_name,cf.role,''),
-                       COALESCE(NULLIF(tc.input_preview_redacted,''),cf.content_preview_redacted,''),
-                       COALESCE(tc.input_hash,cf.content_hash),
-                       CASE WHEN lower(COALESCE(tc.status,'')) IN ('error','failed','failure')
-                         OR NULLIF(tc.error_type,'') IS NOT NULL THEN 1 ELSE 0 END,
-                       CASE WHEN tc.status='ok' OR
-                         json_extract(tc.raw_attrs_json,'$."process.exit.code"')=0 THEN 1 ELSE 0 END,
+                       COALESCE(w.tool_name,tc.tool_name,cf.role,''),
+                       COALESCE(w.input_preview,NULLIF(tc.input_preview_redacted,''),cf.content_preview_redacted,''),
+                       COALESCE(w.input_hash,tc.input_hash,cf.content_hash),
+                       CASE WHEN lower(COALESCE(w.status,tc.status,'')) IN ('error','failed','failure')
+                         OR (w.ordinal IS NULL AND NULLIF(tc.error_type,'') IS NOT NULL) THEN 1 ELSE 0 END,
+                       CASE WHEN COALESCE(w.status,tc.status)='ok' OR
+                         json_extract(COALESCE(w.attrs,tc.raw_attrs_json),'$."process.exit.code"')=0 THEN 1 ELSE 0 END,
                        selected.step_id,
-                       COALESCE(json_extract(tc.raw_attrs_json,'$."gen_ai.client.file_path"'),
+                       COALESCE(json_extract(COALESCE(w.attrs,tc.raw_attrs_json),'$."gen_ai.client.file_path"'),
                          json_extract(st.raw_attrs_json,'$."gen_ai.client.file_path"'),''),
-                       substr(COALESCE(json_extract(tc.raw_attrs_json,'$."gen_ai.client.command"'),
-                         json_extract(tc.raw_attrs_json,'$."ide.command"'),
-                         json_extract(tc.raw_attrs_json,'$."command"'),''),1,32769)
+                       substr(COALESCE(json_extract(COALESCE(w.attrs,tc.raw_attrs_json),'$."gen_ai.client.command"'),
+                         json_extract(COALESCE(w.attrs,tc.raw_attrs_json),'$."ide.command"'),
+                         json_extract(COALESCE(w.attrs,tc.raw_attrs_json),'$."command"'),''),1,32769),
+                       json_extract(w.attrs,'$."reflect.tool.parallel_batch"')
                 FROM selected
                 JOIN steps st ON st.id=selected.step_id
                 LEFT JOIN tool_calls tc ON selected.kind='tool' AND tc.id=selected.signal_id
+                LEFT JOIN wrapped_invocations w ON w.parent_call_id=tc.id AND w.ordinal=selected.wrapper_index
                 LEFT JOIN conversation_facts cf ON selected.kind='conversation' AND cf.id=selected.signal_id
                 ORDER BY selected.execution_unit_id,selected.position
                 """,
@@ -94,6 +97,7 @@ class WorkflowEvidenceRepository:
                         step_id=str(row[7]),
                         path=str(row[8]),
                         command=str(row[9]),
+                        parallel=bool(row[10]),
                     )
                 )
         return result

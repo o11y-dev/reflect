@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from reflect.application import ReflectApplication
+from reflect.authoring_harnesses import AuthoringHarnesses
 from reflect.changes import ChangeAction
 from reflect.context import ReflectContextService
 from reflect.improvements.contracts import WorkflowMilestoneEvidence
@@ -24,6 +25,11 @@ class RequestModel(BaseModel):
 
 class CaptureStatusRequest(RequestModel):
     closed_paths: list[str]
+
+
+class HarnessPreferenceRequest(RequestModel):
+    project_root: str
+    agent: str
 
 
 class ContextRequest(RequestModel):
@@ -82,6 +88,10 @@ class ProductResources:
         with self.application.read() as service:
             yield ReflectContextService(service.conn, initialize_schema=False)
 
+    def skill_candidate(self, skill_id: str) -> str:
+        with self.application.read() as service:
+            return service.skills.workflow_candidate_for(skill_id)
+
     def start_task(self, request: ContextRequest):
         arguments = request.model_dump()
         arguments['path'] = Path(arguments['path']).expanduser().resolve()
@@ -101,6 +111,15 @@ def install_product_resources(app, runner):
 
     application = ReflectApplication(runner.db_path)
     resources = ProductResources(application, runner)
+    harnesses = AuthoringHarnesses(application.user_state)
+
+    @app.get('/api/discovery/harnesses')
+    def discovery_harnesses(project_root: str | None = None, agent: str | None = None):
+        return harnesses.options(project_root, agent=agent)
+
+    @app.put('/api/discovery/harnesses/preference')
+    def discovery_harness_preference(request: HarnessPreferenceRequest):
+        return harnesses.prefer(request.project_root, request.agent)
 
     @app.post('/api/context')
     def context(request: ContextRequest):
@@ -272,7 +291,7 @@ def install_product_resources(app, runner):
             include_native_sessions=not explicit_source).model_dump()
         if body.refresh:
             dependency = ('refresh', source_refresh)
-        elif application.publications.current() is None:
+        elif not application.publications.has_migration(63):
             dependency = ('refresh', source_refresh if explicit_source else runner.refresh_arguments or
                           RefreshArguments(include_native_sessions=False).model_dump())
         job = runner.jobs.submit('skill_discovery', arguments,
@@ -355,19 +374,31 @@ def install_product_resources(app, runner):
                                  'SELECT id,revision_hash FROM workflow_candidates WHERE id=?', (candidate_id,))
             return {'id': candidate_id, 'installed': False}
 
+    from reflect.dashboard_improvements import DashboardImprovementAdapter
+
+    skill_workflows = DashboardImprovementAdapter(runner.db_path)
+
+    @app.get('/api/skills/{skill_id}/preview')
+    def preview_skill(skill_id: str, project_root: str):
+        try:
+            return skill_workflows.workflow_preview(resources.skill_candidate(skill_id), project_root=Path(project_root))
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post('/api/skills/{skill_id}/dismiss')
+    def dismiss_skill(skill_id: str):
+        try:
+            return skill_workflows.dismiss_suggestion(resources.skill_candidate(skill_id))
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.post('/api/skills/{skill_id}/apply')
     def apply_skill(skill_id: str, body: ProjectRequest):
-        from reflect.dashboard_improvements import DashboardImprovementAdapter
-        with application.read() as service:
-            candidate_id = service.skills.workflow_candidate_for(skill_id)
-        return DashboardImprovementAdapter(runner.db_path).apply_workflow(candidate_id, project_root=Path(body.project_root))
+        return skill_workflows.apply_workflow(resources.skill_candidate(skill_id), project_root=Path(body.project_root))
 
     @app.post('/api/skills/{skill_id}/rollback')
     def rollback_skill(skill_id: str):
-        from reflect.dashboard_improvements import DashboardImprovementAdapter
-        with application.read() as service:
-            candidate_id = service.skills.workflow_candidate_for(skill_id)
-        return DashboardImprovementAdapter(runner.db_path).rollback_workflow(candidate_id)
+        return skill_workflows.rollback_workflow(resources.skill_candidate(skill_id))
 
     from reflect.backend_operations import DatabaseArguments
     globals()['DatabaseArguments'] = DatabaseArguments

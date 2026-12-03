@@ -1516,9 +1516,10 @@ def loops_show(loop_id: str, as_json: bool, db_path: Path) -> None:
 @click.option("--wait/--no-wait", default=True, show_default=True, help="Wait for the durable background job.")
 def loops_build(loop_id: str, agent: str | None, as_json: bool, db_path: Path, wait: bool = True) -> None:
     'Ask an agent to draft one pending skill from a selected loop.'
-    selected, _ = _resolve_skills_agent(agent)
+    project_root = str(Path.cwd().resolve())
+    selected = _resolve_skills_agent(db_path, project_root, agent, interactive=not as_json)
     backend_submit(db_path, '/api/loops/' + quote(loop_id, safe='') + '/build',
-                   {'agent': selected, 'project_root': str(Path.cwd().resolve())}, wait=wait, as_json=as_json)
+                   {'agent': selected, 'project_root': project_root}, wait=wait, as_json=as_json)
 
 
 @main.command("feedback")
@@ -1633,30 +1634,7 @@ def _start_background_report_server(
 # Skills command
 # ---------------------------------------------------------------------------
 
-# Agent CLI order and print-mode flags come from the canonical capability registry.
-_SKILL_AGENT_SPECS: list[tuple[str, list[str]]] = [
-    (capability.skill_cli, list(capability.skill_cli_flags))
-    for capability in skill_agent_capabilities()
-    if capability.skill_cli is not None
-]
-_SKILL_AGENT_NAMES = ", ".join(name for name, _ in _SKILL_AGENT_SPECS)
-
-
-
-
-def _skill_agent_ready(agent: str) -> bool:
-    if agent != "cursor-agent":
-        return True
-    try:
-        result = subprocess.run(
-            [agent, "status", "--format", "json"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0
+_DISCOVERY_HARNESSES = '/api/discovery/harnesses'
 
 
 def _interactive_pick(
@@ -1781,49 +1759,47 @@ def _interactive_pick(
     return [i for i, s in enumerate(selected) if s]
 
 
-def _resolve_skills_agent(agent: str | None) -> tuple[str, list[str]]:
-    """Return (binary, extra_flags) for the chosen or auto-detected agent CLI.
-
-    When ``--agent`` is given the named binary is used directly.  Otherwise
-    all supported CLIs are probed and, if more than one is found, the user is
-    prompted to pick one interactively (arrows + Enter).
-    """
-    if agent is not None:
+def _resolve_skills_agent(db_path: Path, project_root: str, agent: str | None, *, interactive: bool) -> str:
+    if agent is not None and agent not in _SKILL_AGENT_CLI_NAMES:
+        supported = ', '.join(_SKILL_AGENT_CLI_NAMES)
         if shutil.which(agent) is None:
-            supported = ", ".join(name for name, _flags in _SKILL_AGENT_SPECS)
             raise click.ClickException(
-                f"Agent CLI '{agent}' was not found on PATH. "
-                f"Install it or choose an installed CLI. Supported names: {supported}."
+                f"Agent CLI '{agent}' was not found on PATH. Supported names: {supported}."
             )
-        for name, flags in _SKILL_AGENT_SPECS:
-            if name == agent:
-                return agent, flags
-        raise click.ClickException(f"Unsupported skill agent CLI: {agent}. Choose one of: {_SKILL_AGENT_NAMES}")
+        raise click.ClickException(f"Unsupported skill agent CLI: {agent}. Choose one of: {supported}")
 
-    # Probe all supported CLIs
-    available = [
-        (name, flags)
-        for name, flags in _SKILL_AGENT_SPECS
-        if shutil.which(name) and _skill_agent_ready(name)
-    ]
+    params = {'project_root': project_root}
+    if agent is not None:
+        params['agent'] = agent
+    options = backend_request(db_path, 'GET', _DISCOVERY_HARNESSES, params=params)
+    harnesses = {item['id']: item for item in options['harnesses']}
+    if agent is not None:
+        selected = harnesses.get(agent)
+        if selected is None:
+            raise click.ClickException(f"Unsupported skill agent CLI: {agent}.")
+        if not selected['available']:
+            raise click.ClickException(selected['reason'])
+        return agent
 
+    available = [key for key, item in harnesses.items() if item['available']]
     if not available:
         raise click.ClickException(
-            f"No supported agent CLI found (tried: {_SKILL_AGENT_NAMES}). "
-            "Install one or pass --agent with an installed executable."
+            "No supported agent CLI found. Run `reflect skills harnesses` to see availability."
         )
-
+    preferred = options['preferred']
+    if preferred in available:
+        return preferred
     if len(available) == 1:
         return available[0]
+    if not interactive or not sys.stdin.isatty():
+        raise click.ClickException(f"Multiple authoring CLIs are available. Pass --agent with one of: {', '.join(available)}.")
 
-    # Multiple agents available — let the user choose
-    from rich.console import Console as _Console
-    _con = _Console(force_terminal=True)
-    _con.print(f"\n[bold]Found {len(available)} agent CLIs.[/bold] Which should extract skills?\n")
-    labels = [name for name, _ in available]
-    indices = _interactive_pick(labels, multi=False)
-    chosen = indices[0] if indices else 0
-    return available[chosen]
+    click.echo('Choose an agent to author skills for this project.')
+    labels = [f"{harnesses[key]['label']} ({key})" for key in available]
+    selected = available[_interactive_pick(labels, multi=False)[0]]
+    backend_request(db_path, 'PUT', _DISCOVERY_HARNESSES + '/preference',
+                    body={'project_root': project_root, 'agent': selected})
+    return selected
 
 
 
@@ -1966,6 +1942,23 @@ def _print_skill_registry(records, *, refresh: dict[str, int] | None = None) -> 
         )
 
 
+@skills.command('harnesses')
+@click.option('--project-root', type=click.Path(path_type=Path), default=Path.cwd)
+@click.option('--db-path', type=click.Path(path_type=Path), default=REFLECT_HOME / 'state' / 'reflect.db')
+@click.option('--json', 'as_json', is_flag=True)
+def skills_harnesses(project_root: Path, db_path: Path, as_json: bool) -> None:
+    """List local authoring CLIs and the preference for this project."""
+    options = backend_request(db_path, 'GET', _DISCOVERY_HARNESSES,
+                              params={'project_root': str(project_root.expanduser().resolve())})
+    if as_json:
+        echo_json(options)
+        return
+    for harness in options['harnesses']:
+        status = 'available' if harness['available'] else harness['reason']
+        preferred = ' · preferred' if options['preferred'] == harness['id'] else ''
+        click.echo(f"{harness['label']} ({harness['id']}) · {status}{preferred}")
+
+
 @skills.command("discover")
 @click.option("--otlp-traces", type=click.Path(path_type=Path), default=None)
 @click.option("--sessions-dir", type=click.Path(path_type=Path), default=None)
@@ -1984,7 +1977,9 @@ def _print_skill_registry(records, *, refresh: dict[str, int] | None = None) -> 
 )
 @click.option("--demo", is_flag=True)
 @click.option("--agent", default=None, shell_complete=_complete_skill_agent_cli)
-@click.option("--yes", "yes", is_flag=True)
+@click.option("--yes", "yes", is_flag=True, help="Run without interactive selection.")
+@click.option("--json", "as_json", is_flag=True, help="Return the durable job as JSON.")
+@click.option("--project-root", type=click.Path(path_type=Path), default=Path.cwd)
 @click.option(
     "--db-path",
     type=click.Path(path_type=Path),
@@ -2000,17 +1995,20 @@ def skills_discover(
     demo: bool,
     agent: str | None,
     yes: bool,
+    as_json: bool,
+    project_root: Path,
     db_path: Path,
     wait: bool = True) -> None:
     'Use a coding agent to discover evidence-backed pending skill drafts.'
-    selected, _ = _resolve_skills_agent(agent)
+    project = str(project_root.expanduser().resolve())
+    selected = _resolve_skills_agent(db_path, project, agent, interactive=not (yes or as_json))
     backend_submit(db_path, '/api/skills/discover', {
-        'agent': selected, 'project_root': str(Path.cwd().resolve()), 'period': period,
+        'agent': selected, 'project_root': project, 'period': period,
         'refresh': bool(refresh),
         'otlp_traces': str(otlp_traces.resolve()) if otlp_traces else None,
         'sessions_dir': str(sessions_dir.resolve()) if sessions_dir else None,
         'spans_dir': str(spans_dir.resolve()) if spans_dir else None, 'demo': demo,
-    }, wait=wait)
+    }, wait=wait, as_json=as_json)
 
 
 @skills.command("show")
@@ -2050,6 +2048,31 @@ def skills_show(skill_id: str, as_json: bool, db_path: Path) -> None:
         click.echo(f"  v{version.version} {version.status.value} · {source} · {version.content_hash[:12]}")
     for installation in detail.installations:
         click.echo(f"  {installation.status} · {installation.target_kind} · {installation.path}")
+
+
+@skills.command('preview')
+@click.argument('skill_id', shell_complete=complete_skill_id)
+@click.option('--project-root', type=click.Path(path_type=Path), default=Path.cwd)
+@click.option('--db-path', type=click.Path(path_type=Path), default=REFLECT_HOME / 'state' / 'reflect.db')
+@click.option('--json', 'as_json', is_flag=True)
+def skills_preview(skill_id: str, project_root: Path, db_path: Path, as_json: bool) -> None:
+    """Show the exact proposed repository-local skill change."""
+    preview = backend_request(db_path, 'GET', '/api/skills/' + quote(skill_id, safe='') + '/preview',
+                              params={'project_root': str(project_root.expanduser().resolve())})
+    if as_json:
+        echo_json(preview)
+        return
+    click.echo(f"{preview['change_kind']} · {preview['target_path']}")
+    if preview['diff']:
+        click.echo(preview['diff'], nl=False)
+
+
+@skills.command('dismiss')
+@click.argument('skill_id', shell_complete=complete_skill_id)
+@click.option('--db-path', type=click.Path(path_type=Path), default=REFLECT_HOME / 'state' / 'reflect.db')
+def skills_dismiss(skill_id: str, db_path: Path) -> None:
+    """Dismiss a pending Reflect skill draft."""
+    echo_json(backend_request(db_path, 'POST', '/api/skills/' + quote(skill_id, safe='') + '/dismiss', body={}))
 
 
 @skills.command("apply")
