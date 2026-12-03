@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from test_dashboard_sql_api import _seed_sql_report_db
 
 from reflect.dashboard_server import build_dashboard_app
-from reflect.dashboard_sessions import load_session_detail
+from reflect.dashboard_sessions import _attach_native_invocations, load_session_detail
 from reflect.store.hook_facts import HookFactRepository
 from reflect.store.sqlite import connect_sqlite, mark_snapshot
 
@@ -94,7 +94,28 @@ def test_nonterminal_tool_and_mcp_outcomes_stay_unknown(db, status):
     result = next(event for event in detail["conversation"] if event["type"] == "tool_result")
     assert result["success"] is None
     assert result["preview"] == "still running"
-    assert next(event for event in detail["conversation"] if event["type"] == "mcp_call")["success"] is None
+    shell = next(event for event in detail["conversation"] if event.get("tool_use_id") == result["tool_use_id"])
+    assert shell["invocation"]["status"] == "unknown"
+    mcp = next(event for event in detail["conversation"] if event["type"] == "mcp_call")
+    assert mcp["success"] is None
+    mcp_invocations = [event["invocation"] for event in detail["conversation"]
+                       if (event.get("invocation") or {}).get("id") == "mcp-sql"]
+    assert len(mcp_invocations) == 1
+    assert mcp_invocations[0]["status"] == "unknown"
+
+
+def test_duplicate_native_tool_ids_cannot_claim_a_single_result():
+    events = [
+        {"type": "tool_call", "tool_use_id": "reused", "tool_name": "exec_command", "content": '{"cmd":"pytest"}'},
+        {"type": "tool_call", "tool_use_id": "reused", "tool_name": "exec_command", "content": '{"cmd":"ruff check ."}'},
+        {"type": "tool_result", "tool_use_id": "reused", "content": '{"exit_code":0}', "success": True},
+    ]
+    _attach_native_invocations(events)
+    calls = [event["invocation"] for event in events if event["type"] == "tool_call"]
+    assert len({row["id"] for row in calls}) == 2
+    assert [(row["status"], row["result"], row["exit_code"]) for row in calls] == [
+        ("unknown", "", None), ("unknown", "", None),
+    ]
 
 
 def test_session_endpoint_still_requires_current_schema(db):
@@ -140,6 +161,13 @@ def test_native_conversation_provenance_is_preserved_while_preparing(db):
         {"type": "response_item", "timestamp": "2026-05-01T10:00:30Z", "payload": {
             "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Native response"}],
         }},
+        {"type": "response_item", "timestamp": "2026-05-01T10:00:40Z", "payload": {
+            "type": "function_call", "name": "exec_command", "call_id": "native-shell",
+            "arguments": '{"cmd":"pytest"}',
+        }},
+        {"type": "response_item", "timestamp": "2026-05-01T10:00:50Z", "payload": {
+            "type": "function_call_output", "call_id": "native-shell", "output": '{"exit_code":3}',
+        }},
     ]) + "\n")
     with closing(connect_sqlite(db)) as conn:
         conn.execute(
@@ -151,3 +179,10 @@ def test_native_conversation_provenance_is_preserved_while_preparing(db):
     assert detail["derived_state"] == "preparing"
     assert detail["conversation_source"] == "native"
     assert any(event.get("content") == "Native response" for event in detail["conversation"])
+    tool = next(event for event in detail["conversation"]
+                if event["type"] == "tool_call" and event.get("tool_use_id") == "native-shell")
+    assert tool["children"] == []
+    assert tool["invocation"] == {
+        "id": "native-shell", "name": "exec_command", "command": "pytest", "input": '{"cmd":"pytest"}',
+        "result": '{"exit_code":3}', "exit_code": 3, "status": "error",
+    }

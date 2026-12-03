@@ -1925,6 +1925,42 @@ def test_dashboard_api_session_scope_wins_with_agent_filter(tmp_path):
     assert tabs["cohort_comparison"]["comparison"] is None
 
 
+def test_selected_usage_builds_only_one_full_session_within_window(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from reflect.views import sessions
+
+    class SnapshotTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 5, 3, tzinfo=UTC)
+
+    monkeypatch.setattr("reflect.dashboard_queries.datetime", SnapshotTime)
+    db_path = tmp_path / "reflect.db"
+    _seed_sql_report_db(db_path)
+    _add_sql_codex_sibling_session(db_path)
+    _publish_report(db_path)
+    original = sessions.select_session_scope
+    projections = []
+
+    def observe_projection(conn, **kwargs):
+        rows = original(conn, **kwargs)
+        projections.append((kwargs.get("ids_only", False), {row["id"] for row in rows}))
+        return rows
+
+    monkeypatch.setattr(sessions, "select_session_scope", observe_projection)
+    client = TestClient(build_dashboard_app(docs_dir=tmp_path, db_path=db_path))
+    response = client.get("/api/data", params={
+        "session": "sess-sql", "agents": "codex", "range": "7d", "tab": "explore", "view": "usage",
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["sqlite"]["tabs"]["usage"]["unique_sessions"] == 1
+    assert payload["session_list_total"] == 2
+    assert [session["id"] for session in payload["sessions"]] == ["sess-codex-2", "sess-sql"]
+    assert projections == [(True, {"sess-codex-2", "sess-sql"}), (False, {"sess-sql"})]
+
+
 def test_dashboard_api_scopes_sql_tab_view_models(tmp_path):
     db_path = tmp_path / "reflect.db"
     _seed_sql_report_db(db_path)

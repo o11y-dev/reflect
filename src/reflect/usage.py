@@ -359,6 +359,8 @@ class UsageService:
                 date_to: str | None = None) -> UsageTotals:
         if date_from and date_to:
             cte = self._scope_cte(where_sql, date_from, date_to, materialize=True)
+            # Drive fact lookups from the bounded step set. Reordering these
+            # joins can scan the full tool or agent table for a single session.
             row = self.conn.execute(cte + """
               SELECT (SELECT COUNT(*) FROM scoped_sessions),
                 (SELECT COUNT(*) FROM (
@@ -369,22 +371,22 @@ class UsageService:
                     lower(COALESCE(json_extract(st.raw_attrs_json, '$."gen_ai.client.hook.event"'), st.summary))='userpromptsubmit'
                     OR EXISTS(SELECT 1 FROM conversation_facts cf WHERE cf.step_id=st.id AND cf.kind='prompt' AND cf.role='user')
                   GROUP BY 1,2)),
-                (SELECT COUNT(*) FROM tool_calls tc JOIN scoped_steps st ON st.id=tc.step_id),
-                (SELECT COUNT(*) FROM tool_calls tc JOIN scoped_steps st ON st.id=tc.step_id WHERE tc.status='error'),
+                (SELECT COUNT(*) FROM scoped_steps st CROSS JOIN tool_calls tc ON st.id=tc.step_id),
+                (SELECT COUNT(*) FROM scoped_steps st CROSS JOIN tool_calls tc ON st.id=tc.step_id WHERE tc.status='error'),
                 (SELECT COUNT(*) FROM (
                   SELECT tc.status, LEAD(tc.status) OVER (
                     PARTITION BY tc.session_id, tc.tool_name, tc.input_hash ORDER BY st.started_at,tc.id) AS next_status
-                  FROM tool_calls tc JOIN scoped_steps st ON st.id=tc.step_id
+                  FROM scoped_steps st CROSS JOIN tool_calls tc ON st.id=tc.step_id
                   WHERE NULLIF(tc.input_hash,'') IS NOT NULL) WHERE status='error' AND next_status='ok'),
                 (SELECT COALESCE(SUM(MAX(0, MIN(julianday(COALESCE(s.ended_at,?)),julianday(?))
                     - MAX(julianday(s.started_at),julianday(?))))*86400000,0)
                  FROM sessions s JOIN scoped_sessions scoped ON scoped.id=s.id),
-                (SELECT COUNT(*) FROM llm_calls lc JOIN scoped_steps st ON st.id=lc.step_id),
-                (SELECT COUNT(*) FROM mcp_calls mc JOIN tool_calls tc ON tc.id=mc.tool_call_id
-                    JOIN scoped_steps st ON st.id=tc.step_id),
+                (SELECT COUNT(*) FROM scoped_steps st CROSS JOIN llm_calls lc ON st.id=lc.step_id),
+                (SELECT COUNT(*) FROM scoped_steps st CROSS JOIN tool_calls tc ON st.id=tc.step_id
+                    CROSS JOIN mcp_calls mc ON tc.id=mc.tool_call_id),
                 (SELECT COUNT(*) FROM (
                   SELECT ae.session_id,COALESCE(NULLIF(ae.agent_id,''),ae.event_id,ae.step_id)
-                  FROM agent_events ae JOIN scoped_steps st ON st.id=ae.step_id
+                  FROM scoped_steps st CROSS JOIN agent_events ae ON st.id=ae.step_id
                   WHERE ae.event_name='SubagentStart' GROUP BY 1,2))
             """, [*params, date_from, date_to, date_to, date_to, date_from]).fetchone()
             return UsageTotals(sessions=int(row[0]), prompts=int(row[1]), tool_calls=int(row[2]),

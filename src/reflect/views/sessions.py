@@ -298,7 +298,7 @@ def _clamp_limit(limit: int) -> int:
 def select_session_scope(
     conn: sqlite3.Connection, *, q: str = "", agents: set[str] | None = None,
     model: str = "all", status: str = "all", date_from: str | None = None,
-    date_to: str | None = None, ids_only: bool = False,
+    date_to: str | None = None, ids_only: bool = False, session_id: str = "",
 ) -> list[dict[str, Any]]:
     """Select the full canonical population before navigation pagination.
 
@@ -307,8 +307,11 @@ def select_session_scope(
     """
     predicates = [_WORK_SESSION_PREDICATE]
     params: list[Any] = []
+    if session_id:
+        predicates.append("s.id = ?")
+        params.append(session_id)
     if agents:
-        predicates.append(f"COALESCE(a.name,sr.agent,'') IN ({','.join('?' for _ in agents)})")
+        predicates.append(f"COALESCE(a.name,sr.agent,'unknown') IN ({','.join('?' for _ in agents)})")
         params.extend(sorted(agents))
     if model != "all":
         predicates.append("EXISTS(SELECT 1 FROM llm_calls lc WHERE lc.session_id=s.id AND COALESCE(NULLIF(lc.response_model,''),lc.request_model)=?)")

@@ -321,52 +321,6 @@ def build_measurements(
                         terminals[key] = row["ended_at"] or at
 
     collect_boundaries(ids)
-    first_terminal = min((event_time(value) for value in terminals.values()), default=None)
-    last_prompt = max((event_time(value) for value in prompts.values()), default=None)
-    if session_ids is not None and first_terminal and last_prompt and first_terminal < last_prompt:
-        # The covering index supplies conservative per-session observed extents
-        # without loading prompts/results. Keep whole overlapping sessions so a
-        # turn spanning the entire gap (including unrelated or child work) is
-        # still paired. Inclusive bounds preserve sub-millisecond overlaps.
-        clause, params = _scope("session_id", ids)
-        context_ids = {row[0] for row in conn.execute(f"""
-            SELECT session_id FROM steps INDEXED BY idx_steps_measurement_times
-            WHERE NOT ({clause}) AND type IN ('conversation_event','lifecycle','llm_call')
-              AND COALESCE(json_extract(raw_attrs_json,'$."reflect.time.provenance"'),'observed')
-                  NOT IN ('synthetic','inferred')
-            GROUP BY session_id
-            HAVING (MIN(julianday(started_at)) <= julianday(?)
-                    AND MAX(julianday(COALESCE(ended_at,started_at))) >= julianday(?))
-                OR SUM(julianday(started_at) IS NULL
-                       OR julianday(COALESCE(ended_at,started_at)) IS NULL) > 0
-        """, [*params, last_prompt.isoformat(), first_terminal.isoformat()])}
-        if context_ids:
-            collect_boundaries(context_ids)
-
-    intervals = [(begin, context_terminals[key]) for key, begin in context_prompts.items()
-                 if key in context_terminals and context_terminals[key] >= begin]
-    # A missing Stop cannot erase observed work in another execution. Read
-    # compact timestamps from the covering index, bounded by possible gaps;
-    # actual tool activity also counts when no prompt/terminal pair exists.
-    if first_terminal and last_prompt and first_terminal < last_prompt:
-        activity = conn.execute("""
-            SELECT started_at, ended_at FROM steps INDEXED BY idx_steps_measurement_times
-            WHERE COALESCE(json_extract(raw_attrs_json,'$.\"reflect.time.provenance\"'),'observed')
-                  NOT IN ('synthetic','inferred')
-              AND julianday(started_at) < julianday(?)
-              AND julianday(COALESCE(ended_at,started_at)) > julianday(?)
-        """, (last_prompt.isoformat(), first_terminal.isoformat()))
-        for began, ended in activity:
-            begin, stop = event_time(began), event_time(ended or began)
-            if begin and stop and stop >= begin:
-                intervals.append((begin, stop))
-    intervals.sort()
-    interval_starts: list[datetime] = []
-    latest_ends: list[datetime] = []
-    for begin, stop in intervals:
-        interval_starts.append(begin)
-        latest_ends.append(max(stop, latest_ends[-1]) if latest_ends else stop)
-
     # Session duration includes observed tool/lifecycle events as well as turn
     # boundaries. Aggregate timestamps in SQL instead of decoding every step.
     clause, params = _scope("session_id", ids)
@@ -417,18 +371,80 @@ def build_measurements(
         turns.append(TurnMeasurement(session_id=key[0], turn_id=key[1], prompt_at=prompt, ended_at=terminal, model=next(iter(models)) if len(models)==1 else None, requested_mode=next(iter(modes)) if len(modes)==1 else None, **kwargs, complete_usage=complete, cost_usd=sum(e[3] for e in entries) if entries and all(e[3] is not None for e in entries) else None, input_cost_usd=sum(float(e[4].get("input_cost_usd",0)) for e in entries) if entries and all(isinstance(e[4],dict) and "input" not in e[4].get("missing_price_buckets", []) for e in entries) else None, cache_write_cost_usd=sum(float(e[4].get("cache_creation_cost_usd",0)) for e in entries) if entries and all(isinstance(e[4],dict) and "cache_creation" not in e[4].get("missing_price_buckets", []) for e in entries) else None, tool_calls=len(tool_ids[key]) if key in tool_ids and key not in ambiguous_tools else None))
     turns.sort(key=lambda t:(t.session_id,event_time(t.prompt_at),t.turn_id))
     previous: dict[str, TurnMeasurement] = {}
+    idle_gaps: list[tuple[datetime, datetime, TurnMeasurement]] = []
     switches = eligible_transitions = 0
     for turn in turns:
         prev = previous.get(turn.session_id)
         if prev:
             a,b = event_time(prev.ended_at),event_time(turn.prompt_at)
-            before = bisect_left(interval_starts, b) - 1
-            overlaps = b > a and before >= 0 and latest_ends[before] > a
-            if b >= a and not overlaps:
-                turn.idle_before_ms = int((b-a).total_seconds()*1000)
+            if a == b:
+                turn.idle_before_ms = 0
+            elif a < b:
+                idle_gaps.append((a, b, turn))
             switches += int(bool(prev.model and turn.model and prev.model != turn.model))
             eligible_transitions += int(bool(prev.model and turn.model))
         previous[turn.session_id] = turn
+    def paired_intervals() -> list[tuple[datetime, datetime]]:
+        return [(begin, context_terminals[key]) for key, begin in context_prompts.items()
+                if key in context_terminals and context_terminals[key] >= begin]
+
+    def remaining_gaps(
+        gaps: list[tuple[datetime, datetime, TurnMeasurement]],
+        intervals: list[tuple[datetime, datetime]],
+    ) -> list[tuple[datetime, datetime, TurnMeasurement]]:
+        starts: list[datetime] = []
+        latest_ends: list[datetime] = []
+        for begin, stop in sorted(intervals):
+            starts.append(begin)
+            latest_ends.append(max(stop, latest_ends[-1]) if latest_ends else stop)
+        remaining = []
+        for begin, stop, turn in gaps:
+            before = bisect_left(starts, stop) - 1
+            if before < 0 or latest_ends[before] <= begin:
+                remaining.append((begin, stop, turn))
+        return remaining
+
+    if idle_gaps:
+        intervals = paired_intervals()
+        bounds = min(a for a, _, _ in idle_gaps), max(b for _, b, _ in idle_gaps)
+        # Observed events, including tools without a matching turn Stop, can
+        # establish activity without loading other sessions' boundary payloads.
+        activity = conn.execute("""
+            SELECT started_at, ended_at FROM steps INDEXED BY idx_steps_measurement_times
+            WHERE COALESCE(json_extract(raw_attrs_json,'$."reflect.time.provenance"'),'observed')
+                  NOT IN ('synthetic','inferred')
+              AND julianday(started_at) <= julianday(?)
+              AND julianday(COALESCE(ended_at,started_at)) >= julianday(?)
+        """, (bounds[1].isoformat(), bounds[0].isoformat()))
+        for began, ended in activity:
+            begin, stop = event_time(began), event_time(ended or began)
+            if begin and stop and stop >= begin:
+                intervals.append((begin, stop))
+        idle_gaps = remaining_gaps(idle_gaps, intervals)
+
+    if session_ids is not None and idle_gaps:
+        # A turn can span an otherwise empty gap with both boundary events
+        # outside it. Keep whole overlapping sessions for that pairing.
+        first_end = min(a for a, _, _ in idle_gaps)
+        last_prompt = max(b for _, b, _ in idle_gaps)
+        clause, params = _scope("session_id", ids)
+        context_ids = {row[0] for row in conn.execute(f"""
+            SELECT session_id FROM steps INDEXED BY idx_steps_measurement_times
+            WHERE NOT ({clause}) AND type IN ('conversation_event','lifecycle','llm_call')
+              AND COALESCE(json_extract(raw_attrs_json,'$."reflect.time.provenance"'),'observed')
+                  NOT IN ('synthetic','inferred')
+            GROUP BY session_id
+            HAVING (MIN(julianday(started_at)) <= julianday(?)
+                    AND MAX(julianday(COALESCE(ended_at,started_at))) >= julianday(?))
+                OR SUM(julianday(started_at) IS NULL
+                       OR julianday(COALESCE(ended_at,started_at)) IS NULL) > 0
+        """, [*params, last_prompt.isoformat(), first_end.isoformat()])}
+        if context_ids:
+            collect_boundaries(context_ids)
+            idle_gaps = remaining_gaps(idle_gaps, paired_intervals())
+
+    for begin, stop, turn in idle_gaps:
+        turn.idle_before_ms = int((stop - begin).total_seconds() * 1000)
     eligible = [t for t in turns if t.complete_usage]
     idle = [t.idle_before_ms for t in turns if t.idle_before_ms is not None]
     tool_counts = [t.tool_calls for t in turns if t.tool_calls is not None]

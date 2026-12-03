@@ -389,6 +389,84 @@ for (const value of [undefined,null]) {
 """, functions="\n".join(functions))
 
 
+def test_execution_discloses_each_invocations_own_evidence():
+    source = Path("src/reflect/frontend/js_sessions.js").read_text()
+    renderer = source[source.index("  function renderConversationActivity("):
+                      source.index("  function renderConversationDivider(")]
+    renderer += source[source.index("  function renderSessionToolsPanel("):
+                       source.index("  function renderObservedMeasurements(")]
+    _run_browser_contract(r"""
+Object.assign(context,{
+  fmt:String,fmtDur:String,fmtRelTime:String,getEventNodeColor:()=>'orange',
+  escHtml:value=>String(value).replaceAll('<','&lt;').replaceAll('>','&gt;'),
+  highlightConversationText:String,
+  deriveToolInventory:()=>({tools:[],skills:[],skill_attempts:[],subagents:[],mcp_tools:[]}),
+});
+vm.runInContext(input.renderer,context);
+const shell = {type:'tool_call',tool_name:'exec_command',
+  invocation:{id:'outer',name:'exec_command',command:'run-all',result:'outer only',status:'ok',exit_code:0},
+  children:[
+    {id:'first',name:'exec_command',command:'first-command',result:'first only',status:'error',exit_code:7},
+    {id:'second',name:'exec_command',command:'second-command',result:'',status:'unknown',exit_code:null},
+  ]};
+const mcp = {type:'mcp_call',tool_name:'mcp__server__lookup',
+  invocation:{id:'direct',name:'mcp__server__lookup',input:{key:'<literal>'},result:{found:2},status:'ok'}};
+const session = {conversation:[shell,mcp,{type:'tool_result',tool_name:'exec_command'}]};
+const panel = context.renderSessionToolsPanel(session);
+assert.match(panel,/2 top-level calls/);
+assert.match(panel,/2 child calls/);
+assert.match(panel,/Wrapper succeeded/);
+assert.match(panel,/Succeeded/);
+assert.doesNotMatch(panel,/outer only|first only|&lt;literal&gt;/);
+context.sessions[0].conversation = session.conversation;
+const reveal = (index, child, wrapper) => {
+  let html = '';
+  const row = {open:true,dataset:{invocationEvent:index,invocationChild:child,invocationWrapper:wrapper},children:[{}],
+    insertAdjacentHTML:(position,text)=>{ html = text; }};
+  context.onInvocationToggle({target:row});
+  return html;
+};
+const topLevel = reveal(0);
+assert.match(topLevel,/first-command[\s\S]*second-command[\s\S]*Wrapper input and result/);
+assert.doesNotMatch(topLevel,/first only|outer only/);
+assert.match(reveal(0,undefined,''),/run-all[\s\S]*outer only/);
+assert.match(reveal(0,0),/first only[\s\S]*Exit code 7/);
+assert.match(reveal(0,1),/Result not captured[\s\S]*Exit code unknown/);
+assert.match(topLevel,/Outcome unknown/);
+assert.match(topLevel,/Failed/);
+assert.match(reveal(1),/Arguments[\s\S]*&lt;literal&gt;[\s\S]*"found": 2/);
+assert.doesNotMatch(context.renderSessionToolsPanel({conversation:[]}),/0 top-level calls/);
+""", renderer=renderer)
+
+
+def test_conversation_counts_mcp_companions_as_events_only():
+    source = Path("src/reflect/frontend/js_sessions.js").read_text()
+    renderer = source[source.index("  function isConversationCall("):
+                      source.index("  function renderConversationThread(")]
+    renderer += source[source.index("  function renderConversationCasefile("):
+                       source.index("  function sessionTimelineEventLabel(")]
+    renderer += source[source.index("  function normalizeLoadedConversation("):
+                       source.index("  function telemetryMatchBeat(")]
+    _run_browser_contract(r"""
+Object.assign(context,{fmt:String,escHtml:String,parseEventTs:()=>1,stringifyEventContent:()=> '',
+  renderConversationActivity:(_session,event)=>event.tool_name,renderConversationReaderToolbar:()=>''});
+vm.runInContext(input.renderer,context);
+const events = context.normalizeLoadedConversation([
+  {type:'tool_call',tool_name:'lookup',invocation:{id:'owned',result:'captured'},children:[{id:'child'}]},
+  {type:'mcp_call',tool_name:'companion',invocation:null},
+  {type:'mcp_call',tool_name:'historical'},
+],[]);
+assert.equal(events[0].invocation.result,'captured');
+assert.equal(events[0].children[0].id,'child');
+assert.equal(events[1].invocation,null);
+assert.equal(Object.hasOwn(events[2],'invocation'),false);
+const group = context.renderActivityGroup({},events,0,0);
+assert.match(group,/2 calls · 3 events · lookup, historical/);
+assert.match(group,/companion/);
+assert.match(context.renderConversationCasefile({},events,'',''),/>2<\/span> tool calls/);
+""", renderer=renderer)
+
+
 def test_inbox_distinguishes_pending_retained_and_successful_empty_data():
     source = Path("src/reflect/frontend/js_impact.js").read_text()
     renderer = source[source.index("function buildImprovementSurfaces()"):

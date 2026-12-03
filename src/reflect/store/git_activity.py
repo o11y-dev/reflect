@@ -499,25 +499,46 @@ def backfill_commit_keys(conn: sqlite3.Connection) -> None:
             break
 
 
-def refresh_git_activity(conn: sqlite3.Connection, *, session_ids: set[str] | None = None) -> dict[str, int]:
+def _git_invocations(conn: sqlite3.Connection, session_ids: set[str] | None, *, legacy_tool_inputs: bool):
+    if legacy_tool_inputs:
+        columns = 'source.*'
+        source_join = ''
+        order = ''
+    else:
+        columns = 'tc.*, source.logical_call_id, source.is_shell_call'
+        source_join = 'CROSS JOIN tool_invocations tc ON tc.source_call_id=source.id'
+        order = ',tc.wrapper_index'
+    where = f"WHERE st.session_id IN ({','.join('?' for _ in session_ids)})" if session_ids is not None else ''
+    rows = conn.execute(f"""
+        SELECT {columns}, st.seq, st.started_at AS observed_at, s.repo_id, r.full_name AS repository
+        FROM steps st CROSS JOIN tool_calls source INDEXED BY idx_tool_calls_step
+          ON source.step_id=st.id AND source.session_id=st.session_id
+        {source_join}
+        JOIN sessions s ON s.id=st.session_id LEFT JOIN repos r ON r.id=s.repo_id
+        {where} ORDER BY st.session_id,st.seq{order}
+    """, sorted(session_ids) if session_ids is not None else [])
+    fields = [field[0] for field in rows.description]
+    for raw in rows:
+        row = dict(zip(fields, raw, strict=True))
+        if legacy_tool_inputs:
+            yield from tool_invocations(row)
+        else:
+            # Receipts continue to reference their captured outer call and ordinal.
+            row['id'] = row['source_call_id']
+            yield row
+
+
+def refresh_git_activity(conn: sqlite3.Connection, *, session_ids: set[str] | None = None,
+                         legacy_tool_inputs: bool = False) -> dict[str, int]:
     """Reconcile only this projection's rows; caller owns the transaction."""
     if session_ids == set():
         return {"operations": 0}
-    where = f"WHERE st.session_id IN ({','.join('?' for _ in session_ids)})" if session_ids is not None else ""
-    rows = conn.execute(f"""
-        SELECT tc.*, st.seq, st.started_at AS observed_at, s.repo_id, r.full_name AS repository
-        FROM steps st CROSS JOIN tool_calls tc INDEXED BY idx_tool_calls_step
-          ON tc.step_id=st.id AND tc.session_id=st.session_id
-        JOIN sessions s ON s.id=st.session_id LEFT JOIN repos r ON r.id=s.repo_id
-        {where} ORDER BY st.session_id,st.seq
-    """, sorted(session_ids) if session_ids is not None else [])
-    columns = [c[0] for c in rows.description]
     now = datetime.now(UTC).isoformat()
     seen: set[str] = set()
-    projected = (call for raw in rows for call in tool_invocations(dict(zip(columns, raw, strict=True))))
+    projected = _git_invocations(conn, session_ids, legacy_tool_inputs=legacy_tool_inputs)
     for row, index, op in _operations_with_receipts(projected):
         identity = f"{row['session_id']}:{row.get('logical_call_id') or row['id']}"
-        if "wrapper_index" in row:
+        if row.get("wrapper_index") is not None:
             identity += f":invocation:{row['wrapper_index']}"
         if index is not None:
             identity += f":command:{index}"

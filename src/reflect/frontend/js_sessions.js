@@ -912,6 +912,8 @@ class SessionConversationPlayhead {
     }
   }
 
+  document.getElementById('sb-detail')?.addEventListener('toggle', onInvocationToggle, true);
+
   function renderSessionDetail(session){
     const detailEl = document.getElementById('sb-detail');
     activeConversationPlayhead?.destroy();
@@ -944,10 +946,9 @@ class SessionConversationPlayhead {
         : 'Token counts are estimated from the available Cursor transcript preview because exact per-session usage is not present in local telemetry. Load the full transcript to refine this estimate.')
       : (session.token_note || '');
     const linkedEvidenceId = currentParams().get('evidence') || '';
-    if (linkedEvidenceId && !session._linkedEvidenceInitialized) {
-      session._linkedEvidenceInitialized = true;
+    if (linkedEvidenceId && linkedEvidenceId !== session._linkedEvidenceId) {
+      session._linkedEvidenceId = linkedEvidenceId;
       session._detailTab = 'evidence';
-      session._telemetryFocusId = linkedEvidenceId;
     }
     const activeDetailTab = session._detailTab || 'summary';
 
@@ -1005,7 +1006,7 @@ class SessionConversationPlayhead {
     </div>`;
     const sessionTimelineHtml = renderSessionTimelinePanel(session, conversation);
     const bodyHtml = activeDetailTab === 'evidence'
-      ? renderTelemetryCockpit(session)
+      ? renderFocusedSessionEvidence(session) + renderTelemetryCockpit(session)
       : activeDetailTab === 'summary'
         ? renderQualityPanel(session)
         : activeDetailTab === 'execution'
@@ -1279,7 +1280,63 @@ class SessionConversationPlayhead {
       icon = '⬡'; name = (ev.tool_name || 'MCP') + ' ↩';
       meta2 = ev.server || '';
     }
-    return `<div class="chat-activity${matches ? ' is-search-match' : ''}" data-kind="${escHtml(eventKind)}" data-conversation-event-index="${ev._conversationIndex}" style="--node-color:${nodeColor}"><div class="ev-rail"><span class="ev-ts">${relTime}</span><span class="ev-dot" aria-hidden="true"></span></div><div class="chat-activity-chip"><em class="chip-icon">${icon}</em><span class="chip-name">${highlightConversationText(name, query)}</span>${meta2 ? `<span class="chip-meta">${highlightConversationText(meta2, query)}</span>` : ''}${dur}${statusHtml}</div></div>`;
+    const evidence = ['tool_call', 'mcp_call'].includes(ev.type) ? renderInvocationRow(ev, 'Invocation details') : '';
+    return `<div class="chat-activity${matches ? ' is-search-match' : ''}" data-kind="${escHtml(eventKind)}" data-conversation-event-index="${ev._conversationIndex}" style="--node-color:${nodeColor}"><div class="ev-rail"><span class="ev-ts">${relTime}</span><span class="ev-dot" aria-hidden="true"></span></div><div class="chat-activity-chip"><em class="chip-icon">${icon}</em><span class="chip-name">${highlightConversationText(name, query)}</span>${meta2 ? `<span class="chip-meta">${highlightConversationText(meta2, query)}</span>` : ''}${dur}${statusHtml}${evidence}</div></div>`;
+  }
+
+  function invocationStatus(invocation){
+    const status = invocation.status;
+    if (!status || status === 'unknown') return 'Outcome unknown';
+    if (status === 'ok' || status === 'success') return 'Succeeded';
+    if (status === 'error' || status === 'failed') return 'Failed';
+    return status[0].toUpperCase() + status.slice(1).replaceAll('_', ' ');
+  }
+
+  function renderInvocationEvidence(invocation){
+    const field = (label, value) => value == null || value === ''
+      ? `<div><dt>${label}</dt><dd>${label} not captured</dd></div>`
+      : `<div><dt>${label}</dt><dd><pre>${escHtml(typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)) || 'Empty'}</pre></dd></div>`;
+    const command = invocation.command;
+    const exitCode = Number.isInteger(invocation.exit_code) ? `Exit code ${invocation.exit_code}` : command ? 'Exit code unknown' : '';
+    return `<dl class="invocation-evidence">${command ? field('Command', command) : ''}
+      ${!command || invocation.input != null && invocation.input !== command ? field('Arguments', invocation.input) : ''}
+      ${field('Result', invocation.result)}
+      ${exitCode ? `<div><dt>Exit status</dt><dd>${exitCode}</dd></div>` : ''}</dl>`;
+  }
+
+  function renderInvocationRow(event, label){
+    const {invocation, children = []} = event;
+    if (!invocation && !children.length) return '';
+    const name = invocation?.name || event.tool_name || 'Tool';
+    const childCount = children.length ? ` · ${fmt(children.length)} child ${children.length === 1 ? 'call' : 'calls'}` : '';
+    const outcome = invocationStatus(invocation || {});
+    return `<details class="invocation-row" data-invocation-event="${event._conversationIndex}"><summary>${escHtml(label || name)} · ${escHtml(children.length ? `Wrapper ${outcome.toLowerCase()}` : outcome)}${childCount}${children.length ? '' : invocationCommandHint(invocation)}</summary></details>`;
+  }
+
+  function invocationCommandHint(invocation){
+    const line = invocation?.command?.split('\n', 1)[0];
+    return line ? ` <code>${escHtml(line.slice(0, 120))}${line.length > 120 ? '…' : ''}</code>` : '';
+  }
+
+  function renderInvocationContents(event, index){
+    const {invocation, children = []} = event;
+    if (!children.length) return invocation ? renderInvocationEvidence(invocation) : '';
+    return `<ol class="invocation-children">${children.map((child, childIndex) => `<li>
+      <details class="invocation-row" data-invocation-event="${index}" data-invocation-child="${childIndex}"><summary>${escHtml(child.name || 'Tool')} · ${escHtml(invocationStatus(child))}${invocationCommandHint(child)}</summary></details></li>`).join('')}</ol>
+      ${invocation ? '<details class="invocation-row" data-invocation-event="' + index + '" data-invocation-wrapper><summary>Wrapper input and result</summary></details>' : ''}`;
+  }
+
+  function onInvocationToggle(toggle){
+    const row = toggle.target;
+    if (!row.open || row.dataset?.invocationEvent == null || row.children.length > 1) return;
+    const index = Number(row.dataset.invocationEvent);
+    const event = sessions[selectedIdx]?.conversation?.[index];
+    if (!event) return;
+    const child = event.children?.[row.dataset.invocationChild];
+    const contents = row.dataset.invocationWrapper != null
+      ? renderInvocationEvidence(event.invocation)
+      : child ? renderInvocationEvidence(child) : renderInvocationContents(event, index);
+    row.insertAdjacentHTML('beforeend', contents);
   }
 
   function renderConversationDivider(ev, sessionStartTs){
@@ -1294,15 +1351,18 @@ class SessionConversationPlayhead {
     return `<div class="chat-divider" data-kind="${escHtml(eventKind)}" data-conversation-event-index="${ev._conversationIndex}" style="--node-color:${nodeColor}"><div class="ev-rail"><span class="ev-ts" style="font-size:10px">${relTime}</span></div><div class="chat-divider-inner"><div class="chat-divider-line"></div><span class="chat-divider-label">${escHtml(label)}</span><div class="chat-divider-line"></div></div></div>`;
   }
 
+  function isConversationCall(event){
+    return event.invocation !== null && (event.type === 'tool_call' || event.type === 'mcp_call');
+  }
+
   function renderActivityGroup(session, events, sessionStartTs, turnIndex, hiddenResponses = 0){
     if (!events.length && !hiddenResponses) return '';
     if (!events.length) {
       return `<div class="chat-activity-summary-note" style="margin-left:62px">${fmt(hiddenResponses)} intermediate ${hiddenResponses === 1 ? 'response' : 'responses'} hidden · use Full activity to inspect</div>`;
     }
     const failures = events.filter(ev => ev.type === 'tool_result' && ev.success === false).length;
-    const tools = events.filter(ev => ev.type === 'tool_call' || ev.type === 'mcp_call').length;
-    const toolNames = [...new Set(events
-      .filter(ev => ev.type === 'tool_call' || ev.type === 'mcp_call')
+    const calls = events.filter(isConversationCall);
+    const toolNames = [...new Set(calls
       .map(ev => ev.type === 'mcp_call'
         ? `${ev.server ? `${ev.server}/` : ''}${ev.tool_name || 'MCP'}`
         : (ev.tool_name || 'Tool')))
@@ -1325,7 +1385,7 @@ class SessionConversationPlayhead {
     return `<details class="chat-activity-group"${openAttr}>
       <summary class="chat-activity-summary">
         <span>Turn activity</span>
-        <span class="chip-meta">${fmt(tools)} calls · ${fmt(events.length)} events${toolSummary ? ` · ${escHtml(toolSummary)}` : ''}</span>
+        <span class="chip-meta">${fmt(calls.length)} calls · ${fmt(events.length)} events${toolSummary ? ` · ${escHtml(toolSummary)}` : ''}</span>
         ${hiddenResponses ? `<span class="chat-activity-summary-note">${fmt(hiddenResponses)} intermediate ${hiddenResponses === 1 ? 'response' : 'responses'} hidden</span>` : ''}
         ${failedLabel}
         ${failureSummary}
@@ -1478,6 +1538,10 @@ class SessionConversationPlayhead {
     const skillTotal = inventory.skills.reduce((sum,row) => sum + Number(row.count || 0), 0);
     const mcpTotal = inventory.mcp_tools.reduce((sum,row) => sum + Number(row.count || 0), 0);
     const subagentTotal = inventory.subagents.reduce((sum,row) => sum + Number(row.count || 0), 0);
+    const invocations = (session.conversation || []).flatMap((event, index) =>
+      ['tool_call', 'mcp_call'].includes(event.type) && (event.invocation || event.children?.length)
+        ? [{...event, _conversationIndex:index}] : []);
+    const childTotal = invocations.reduce((total, event) => total + (event.children?.length || 0), 0);
     const renderRows = rows => rows.length ? rows.map(row => `
       <tr>
         <td>
@@ -1501,6 +1565,11 @@ class SessionConversationPlayhead {
         <div class="tool-inventory-card"><div class="tool-inventory-num">${fmt(subagentTotal)}</div><div class="tool-inventory-label">Subagents</div></div>
         <div class="tool-inventory-card"><div class="tool-inventory-num">${fmt(mcpTotal)}</div><div class="tool-inventory-label">MCP calls</div></div>
       </div>
+      ${invocations.length ? `<section class="tool-inventory-section">
+        <h4>Invocations</h4>
+        <p class="inbox-copy">${fmt(invocations.length)} top-level ${invocations.length === 1 ? 'call' : 'calls'} · ${fmt(childTotal)} child ${childTotal === 1 ? 'call' : 'calls'}</p>
+        ${invocations.map(event => renderInvocationRow(event)).join('')}
+      </section>` : ''}
       <section class="tool-inventory-section">
         <h4>Tools</h4>
         <table class="tool-inventory-table"><thead><tr><th>Tool</th><th style="text-align:right">Calls</th><th style="text-align:right">Failed</th><th style="text-align:right">Avg</th></tr></thead><tbody>${renderRows(inventory.tools)}</tbody></table>
@@ -1571,7 +1640,7 @@ class SessionConversationPlayhead {
   function renderConversationCasefile(session, conversation, loadBtnHtml, timelineHtml){
     const promptCount = conversation.filter(ev => ev.type === 'prompt').length;
     const responseCount = conversation.filter(ev => ev.type === 'response').length;
-    const toolCallCount = conversation.filter(ev => ev.type === 'tool_call' || ev.type === 'mcp_call').length;
+    const toolCallCount = conversation.filter(isConversationCall).length;
     const failureCount = conversation.filter(ev => ev.type === 'tool_result' && ev.success === false).length;
     const totalPromptCount = Number(session.prompt_count || promptCount || 0);
     const totalToolCallCount = Number(session.tool_calls || session.tool_call_count || toolCallCount || 0);
@@ -1765,6 +1834,8 @@ class SessionConversationPlayhead {
           ev.content !== undefined ? ev.content : (ev.preview !== undefined ? ev.preview : ev.input)
         ) || '',
         tool_name: ev.tool_name || '',
+        ...(Object.hasOwn(ev, 'invocation') ? {invocation:ev.invocation} : {}),
+        children: Array.isArray(ev.children) ? ev.children : [],
         model: ev.model || '',
         input_tokens: ev.input_tokens || 0,
         output_tokens: ev.output_tokens || 0,
@@ -1998,6 +2069,19 @@ class SessionConversationPlayhead {
     </div>`;
   }
 
+  function renderFocusedSessionEvidence(session){
+    const id = session._linkedEvidenceId;
+    if (!id) return '';
+    const focus = session.focused_evidence;
+    const title = focus?.kind === 'invocation' ? 'Linked tool invocation' : 'Linked evidence';
+    const details = focus?.id === id
+      ? `<p><strong>${escHtml(focus.label)}</strong>${focus.status ? ` · ${escHtml(focus.status)}` : ''}</p>
+        ${focus.input ? `<h4 class="review-panel-title">Captured input</h4><pre class="ledger-diff">${escHtml(focus.input)}</pre>` : ''}
+        ${focus.result ? `<h4 class="review-panel-title">Captured result</h4><pre class="ledger-diff">${escHtml(focus.result)}</pre>` : ''}`
+      : `<p class="product-section-copy">${session._activityLoaded ? 'This reference is unavailable in captured session detail.' : 'Loading linked evidence…'}</p>`;
+    return `<section class="review-panel discovery-evidence"><h3 class="review-panel-title">${title}</h3>${details}</section>`;
+  }
+
   function renderTelemetryCockpit(session){
     const telemetry = session.telemetry;
     const summary = telemetry?.summary || {};
@@ -2213,11 +2297,13 @@ class SessionConversationPlayhead {
     }
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 30000);
-    const initialDetail = idx >= 0 ? sessions[idx]._initialDetail : null;
+    const evidenceId = currentParams().get('session') === sessionId ? currentParams().get('evidence') : '';
+    const initialDetail = idx >= 0 && !evidenceId ? sessions[idx]._initialDetail : null;
     if (idx >= 0) delete sessions[idx]._initialDetail;
     const request = initialDetail
       ? Promise.resolve({ok:true, status:200, json:async () => initialDetail})
-      : reportReadResponse('/api/session/' + encodeURIComponent(sessionId), {signal: controller.signal, cache:'no-store'});
+      : reportReadResponse('/api/session/' + encodeURIComponent(sessionId)
+        + (evidenceId ? '?evidence=' + encodeURIComponent(evidenceId) : ''), {signal: controller.signal, cache:'no-store'});
     return request
       .then(async r => {
         if (r.status === 503 && (await r.json()).state === 'preparing') {
@@ -2242,6 +2328,7 @@ class SessionConversationPlayhead {
           const conv = normalizeLoadedConversation(events, sessions[idx].conversation);
           sessions[idx].conversation = conv;
           if (telemetry) sessions[idx].telemetry = telemetry;
+          if (evidenceId) sessions[idx].focused_evidence = data.focused_evidence || null;
           if (toolInventory) sessions[idx].tool_inventory = toolInventory;
           sessions[idx].derived_state = data.derived_state || 'ready';
           sessions[idx].usage_state = data.usage_state || sessions[idx].derived_state;
