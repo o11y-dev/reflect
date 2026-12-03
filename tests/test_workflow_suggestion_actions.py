@@ -49,7 +49,7 @@ def test_disposition_invalidation_prevents_late_reads_and_disk_cache_resurrectio
     assert DashboardResponseCache(path, cache_key='test', default_range='7d').stale(key, reason='preparing') is None
 
 
-def test_browser_disposition_waits_for_old_reads_and_reports_failure():
+def test_browser_disposition_invalidates_old_reads_and_reports_failure():
     import json
     import shutil
     import subprocess
@@ -65,17 +65,16 @@ def test_browser_disposition_waits_for_old_reads_and_reports_failure():
     script = r'''
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const status={},trigger={disabled:false,textContent:'Dismiss'},params=new URLSearchParams('workflow_row=one');
-let finishOld,refreshes=0;
-const context={document:{getElementById:()=>status},ledgerDialog:{open:false},closeLedgerDialog:()=>{},
+let invalidated=false,refreshes=0;
+const context={document:{getElementById:()=>status,querySelector:()=>null},ledgerDialog:{open:false},closeLedgerDialog:()=>{},
   ledgerRequest:async()=>({affected_ids:['one']}),updateUrlParams:fn=>fn(params),
-  improvementRequest:new Promise(resolve=>finishOld=resolve),
-  refreshImprovementSurfaces:async()=>{refreshes++},window:{alert:()=>assert.fail('unexpected alert')}};
+  invalidateImprovementData:()=>{invalidated=true;},
+  refreshImprovementSurfaces:async()=>{assert.ok(invalidated);refreshes++},window:{alert:()=>assert.fail('unexpected alert')}};
 vm.createContext(context);vm.runInContext(JSON.parse(require('node:fs').readFileSync(0,'utf8')),context);
 (async()=>{
  const request=context.changeSuggestionDisposition('one',false,trigger);
  assert.equal(trigger.disabled,true);
- await Promise.resolve();assert.equal(refreshes,0);
- finishOld();await request;
+ await request;
  assert.equal(refreshes,1);assert.equal(trigger.disabled,false);assert.equal(params.has('workflow_row'),false);
  assert.match(status.innerHTML,/View History/);
  context.ledgerRequest=async()=>{throw new Error('Database busy. Retry shortly.')};
@@ -118,20 +117,21 @@ def test_enable_action_requires_previewed_project_and_content_and_confirms_succe
     if not node:
         pytest.skip('Node is required for browser contracts')
     source=Path('src/reflect/frontend/js_ledger.js').read_text()
-    source=source[source.index("document.addEventListener('click', async event => {\n  const trigger = event.target.closest('[data-ledger-action]');"):source.index('function sqlTab(')]
+    source=source[source.index('function workflowActionStatus('):source.index('function sqlTab(')]
     script=r'''
 const assert=require('node:assert/strict'),vm=require('node:vm');
-let handler,requests=0,refreshes=0;
+let handler,requests=0,refreshes=0,invalidated=false;
 const content={slug:'review',steps:['inspect']};
 const fields={'workflow-project-root':{value:'/other'},'workflow-name':{value:'review'},
 'workflow-content-editor':{value:JSON.stringify(content)},'workflow-action-status':{textContent:''}};
 const check={classList:{add:()=>{}},textContent:''};
 const trigger={dataset:{ledgerAction:'apply',candidateId:'one',idleLabel:'Enable workflow'},textContent:'Enable workflow'};
-const context={document:{addEventListener:(_,fn)=>handler=fn,getElementById:id=>fields[id],querySelector:()=>check},
+const context={document:{addEventListener:(_,fn)=>handler=fn,getElementById:id=>fields[id],
+querySelector:selector=>selector==='.tab.active'?{dataset:{tab:'workflows'}}:check},
 ledgerDialog:{dataset:{projectRoot:'/project',workflowSlug:'review',previewContent:JSON.stringify(content),targetPath:'/project/SKILL.md'}},
 isStaticDemo:()=>false,window:{alert:()=>assert.fail('unexpected alert')},
 ledgerRequest:async()=>{requests++;return {status:'active',target_path:'/project/SKILL.md'}},
-closeLedgerDialog:()=>{},refreshImprovementSurfaces:async()=>{refreshes++}};
+closeLedgerDialog:()=>{},invalidateImprovementData:()=>{invalidated=true;},refreshImprovementSurfaces:async()=>{assert.ok(invalidated);refreshes++}};
 vm.createContext(context);vm.runInContext(JSON.parse(require('node:fs').readFileSync(0,'utf8')),context);
 const event={target:{closest:()=>trigger},preventDefault:()=>{}};
 (async()=>{

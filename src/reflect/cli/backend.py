@@ -21,7 +21,9 @@ def request(db_path: Path, method: str, resource: str, *, params=None, body=None
             idempotency_key=uuid4().hex if method != 'GET' else None)
     try:
         return asyncio.run(send())
-    except (BackendError, httpx.HTTPError, RuntimeError) as exc:
+    except httpx.TimeoutException as exc:
+        raise click.ClickException(f"Local backend request timed out ({method} {resource}).") from exc
+    except (BackendError, httpx.HTTPError, RuntimeError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
 
 

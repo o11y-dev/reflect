@@ -534,34 +534,6 @@ for (const name of ['workflows','impact']) {
 """, renderer=renderer)
 
 
-def test_improvement_retry_recovers_same_publication_without_duplicate_requests():
-    source = Path("src/reflect/frontend/js_ledger.js").read_text()
-    retry = source[source.index("let improvementRequest ="):source.index("const workflowDateFormatter =")]
-    _run_browser_contract(r"""
-let tick, resolveLoad, calls=0, rendered=0;
-const retryParams=new URLSearchParams('tab=inbox');
-context.currentParams=()=>retryParams;
-context.document.visibilityState='visible';
-context.document.addEventListener=(name,fn)=>{assert.equal(name,'reflect-status-polled');tick=fn;};
-context.IMPROVEMENT_DATA={resources:{findings:{state:'error',loaded_at:null}}};
-context.loadImprovementData=()=>{calls+=1;return new Promise(resolve=>{resolveLoad=resolve;});};
-context.buildImprovementSurfaces=()=>{rendered+=1;};
-vm.runInContext(input.retry,context);
-tick();tick();
-assert.equal(calls,1,'timer ticks share one in-flight request');
-resolveLoad({resources:{findings:{state:'ready',loaded_at:'now'}},observations:[{id:'recovered'}]});
-await context.refreshImprovementSurfaces();
-assert.equal(rendered,1);assert.equal(context.IMPROVEMENT_DATA.observations[0].id,'recovered');
-tick();assert.equal(calls,1,'ready data does not keep polling');
-context.IMPROVEMENT_DATA.resources.findings.state='error';
-retryParams.set('tab','sessions');tick();assert.equal(calls,1);
-retryParams.set('tab','inbox');context.document.visibilityState='hidden';tick();assert.equal(calls,1);
-context.document.visibilityState='visible';tick();assert.equal(calls,2);
-resolveLoad({resources:{findings:{state:'ready',loaded_at:'later'}}});
-await context.refreshImprovementSurfaces();
-""", retry=retry)
-
-
 def test_cached_workflow_evidence_never_enables_a_new_review():
     source = Path("src/reflect/frontend/js_ledger.js").read_text()
     review = source[source.index("function staleEvidenceNotice("):

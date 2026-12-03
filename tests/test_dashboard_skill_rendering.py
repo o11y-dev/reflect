@@ -18,7 +18,7 @@ const assert = require('node:assert/strict'), vm = require('node:vm');
 const source = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 const params = new URLSearchParams('tab=skills');
 const context = {ledgerDialog:{dataset:{}},escHtml:String, fmt:String, humanizeLedgerLabel:String,dashboardDocumentActive:true,
-  currentParams:()=>params, updateUrlParams:fn=>fn(params),
+  currentParams:()=>params, updateUrlParams:fn=>fn(params), skillTargetLabel:String,
   skillAvailabilityPresentation:()=>({kind:'installed',label:'Recorded installation',detail:'One recorded package'}),
   document:{addEventListener:(event,fn)=>{if(event==='reflect-status-polled')context.tick=fn;}},
   window:{},
@@ -39,7 +39,7 @@ vm.createContext(context);vm.runInContext(source,context);
 
 def test_skill_registry_preserves_packages_search_and_unknown_analysis():
     source = Path("src/reflect/frontend/js_impact.js").read_text()
-    renderer = source[source.index("function buildImprovementSurfaces()"):
+    renderer = source[source.index("function renderSkillsTable("):
                       source.index("\nbuildImprovementSurfaces();")]
     renderer += source[source.index("function analysisTable("):source.index("function analysisToggle(")]
     _run_contract(renderer, r"""
@@ -56,7 +56,7 @@ context.IMPROVEMENT_DATA={skills:[],resources:{skills:{state:'preparing',loaded_
 context.buildImprovementSurfaces();
 assert.equal(count.firstChild.textContent,'—');
 assert.match(registry.innerHTML,/Skills are updating/);
-assert.ok(!registry.innerHTML.includes('No skill records'));
+assert.ok(!registry.innerHTML.includes('No skills in the registry yet'));
 assert.ok(!classes.has('evidence-unavailable'));
 
 context.IMPROVEMENT_DATA={skills:[{id:'one',name:'Verify changes',current_version:2,
@@ -89,7 +89,7 @@ context.IMPROVEMENT_DATA.skills.push({id:'two',name:'Verify new work',analysis_s
 context.IMPROVEMENT_DATA.skill_analysis_state='stale';
 context.IMPROVEMENT_DATA.resources.skills={state:'stale',loaded:true,loaded_at:null};
 context.buildImprovementSurfaces();
-assert.match(registry.innerHTML,/<td>3<span class="analysis-subline">/);
+assert.match(registry.innerHTML,/<span class="skill-row-meta">v3</);
 assert.match(registry.innerHTML,/\<td>7<span class="analysis-subline">/);
 assert.match(registry.innerHTML,/\<td>—<span class="analysis-subline">/);
 assert.match(children[0].innerHTML,/timestamp unavailable/);
@@ -108,11 +108,11 @@ assert.match(registry.innerHTML,/\<td>7<span class="analysis-subline">/);
 assert.match(registry.innerHTML,/Recorded · validation pending/);
 assert.match(children[0].innerHTML,/Newly recorded references are marked separately/);
 context.IMPROVEMENT_DATA.skills=[];params.delete('skill_q');context.buildImprovementSurfaces();
-assert.match(registry.innerHTML,/last loaded registry/);
-assert.ok(!registry.innerHTML.includes('No skill records are registered'));
+assert.match(registry.innerHTML,/registry is updating/);
+assert.ok(!registry.innerHTML.includes('No skills in the registry yet'));
 context.IMPROVEMENT_DATA.resources.skills.state='ready';context.IMPROVEMENT_DATA.skill_analysis_state='ready';
 context.buildImprovementSurfaces();
-assert.match(registry.innerHTML,/No skill records are registered/);
+assert.match(registry.innerHTML,/No skills in the registry yet/);
 """)
 
 
@@ -206,13 +206,13 @@ assert.equal(dialogs.at(-1).title,'Verify changes');
 
 def test_pending_skill_analysis_retries_only_on_visible_improvement_tabs():
     source = Path("src/reflect/frontend/js_ledger.js").read_text()
-    retry = source[source.index("let improvementRequest ="):
+    retry = source[source.index("const improvementTabResources ="):
                    source.index("const workflowDateFormatter =")]
     _run_contract(retry, r"""
 const tick=context.tick;let calls=0;
-context.document={visibilityState:'visible'};
+context.document={visibilityState:'visible',querySelector:()=>({dataset:{tab:params.get('tab')}})};
 context.IMPROVEMENT_DATA={resources:{skills:{state:'ready'}},skill_analysis_state:'pending'};
-context.loadImprovementData=async()=>{calls++;return {resources:{skills:{state:'ready'}},skill_analysis_state:'ready'};};
+context.loadImprovementData=async()=>{calls++;context.IMPROVEMENT_DATA={resources:{skills:{state:'ready'}},skill_analysis_state:'ready'};};
 context.buildImprovementSurfaces=()=>{};
 context.document.visibilityState='hidden';tick();assert.equal(calls,0);
 context.document.visibilityState='visible';params.set('tab','sessions');tick();assert.equal(calls,0);
@@ -220,4 +220,39 @@ params.set('tab','skills');tick();await context.refreshImprovementSurfaces();ass
 tick();assert.equal(calls,1,'published Skills analysis stops polling');
 context.IMPROVEMENT_DATA={resources:{skills:{state:'stale'}},skill_analysis_state:'stale'};
 tick();await context.refreshImprovementSurfaces();assert.equal(calls,2,'retained analysis retries');
+""")
+
+
+def test_suggestions_and_installed_updates_use_the_workflow_review_state():
+    source = Path("src/reflect/frontend/js_impact.js").read_text()
+    renderer = source[source.index("function renderSkillsTable("):source.index("function buildImprovementSurfaces()")]
+    renderer += source[source.index("function analysisTable("):source.index("function analysisToggle(")]
+    _run_contract(renderer, r"""
+const search={},order={},registry={},summary={};
+const views=['all','suggestions','installed'].map(key=>{
+  const count={};
+  return {dataset:{skillView:key},count,querySelector:()=>count,setAttribute(k,v){this[k]=v;}};
+});
+context.document={getElementById:id=>({'skill-search':search,'skill-order':order,'skill-filter-summary':summary})[id],
+  querySelectorAll:()=>views};
+context.skillMatchesSearch=(s,q)=>s.name.toLowerCase().includes(q.toLowerCase());
+const suggestion={pending_workflow_candidate_status:'pending',pending_workflow_candidate_id:'draft-1'};
+const rows=[
+  {name:'Alpha',id:'a',usage_count:21,installation_count:1},
+  {name:'Zulu',id:'z',...suggestion,usage_count:null},
+  {name:'Middle',id:'m',...suggestion,pending_workflow_candidate_id:'update-2',installation_count:1,usage_count:4},
+  {name:'Old proposal',id:'o',lifecycle_state:'pending',pending_workflow_candidate_id:null,usage_count:0}
+];
+context.renderSkillsTable(registry,rows,{ready:true,loaded:true,total:4});
+assert.equal(views[1].count.textContent,'2');
+assert.equal(views[2].count.textContent,'2');
+assert.ok(registry.innerHTML.indexOf('>Zulu<') < registry.innerHTML.indexOf('>Alpha<'));
+views[1].onclick();assert.equal(params.get('skill_view'),'suggestions');
+assert.match(registry.innerHTML,/Update suggested/);
+assert.ok(!registry.innerHTML.includes('Old proposal'));
+assert.match(registry.innerHTML,/data-candidate-id="update-2">Review suggestion/);
+views[2].onclick();assert.ok(registry.innerHTML.includes('>Middle<'));assert.ok(!registry.innerHTML.includes('>Zulu<'));
+order.value='usage';order.onchange();assert.equal(params.get('skill_sort'),'usage');
+assert.ok(registry.innerHTML.indexOf('>Alpha<') < registry.innerHTML.indexOf('>Middle<'));
+search.value='absent';search.oninput();assert.match(registry.innerHTML,/No skills match/);
 """)

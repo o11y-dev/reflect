@@ -169,7 +169,7 @@ class ProcedureEvidenceRepository:
                 WHERE eu.id IN ({','.join('?' for _ in batch)})""", batch)
             for unit_id, raw, root in rows:
                 unit_signals = signals.get(str(unit_id), [])
-                if not unit_signals or len(unit_signals) > SIGNAL_LIMIT:
+                if not unit_signals or len(unit_signals) > SIGNAL_LIMIT or any(s.parallel for s in unit_signals):
                     continue
                 assessment = attrs_dict(attrs_dict(raw).get('assessment'))
                 result[str(unit_id)] = procedure_signature(unit_signals, assessment, workspace_root=root)
@@ -218,6 +218,11 @@ class ProcedureEvidenceRepository:
             intent = intents.intent_for_execution(str(unit_id))
             root = independent_session(self.conn, str(session_id))
             unit_signals = signals.get(str(unit_id), [])
+            # A Promise result array preserves argument positions, not the order
+            # of operations. Such a unit cannot establish an ordered procedure.
+            if any(signal.parallel for signal in unit_signals):
+                selection['excluded_execution_count'] += 1
+                continue
             truncated = len(unit_signals) > SIGNAL_LIMIT
             unit_signals = unit_signals[:SIGNAL_LIMIT]
             assessment = attrs_dict(attrs_dict(row[6]).get('assessment'))

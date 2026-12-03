@@ -1029,7 +1029,7 @@ def test_refresh_backfills_behavior_metadata_on_legacy_non_pending_candidates(tm
         conn.close()
 
 
-def test_workflow_lookup_and_grouping_include_candidates_beyond_first_page(tmp_path):
+def test_workflow_lookup_and_grouping_include_candidates_beyond_first_page(tmp_path, monkeypatch):
     service, conn = _service(tmp_path)
     try:
         service.refresh()
@@ -1091,6 +1091,10 @@ def test_workflow_lookup_and_grouping_include_candidates_beyond_first_page(tmp_p
         }
         assert service.repository.get_candidate(target.id).id == target.id
         assert service.workflows.show(target.id).content["slug"] == "overflow-target"
+        def unexpected_group_read(*args, **kwargs):
+            raise AssertionError("Workflow listing already loaded all contract members")
+
+        monkeypatch.setattr(service.workflows.repository, "list_candidates_by_contract", unexpected_group_read)
         assert "overflow-target" in {
             item.content["slug"] for item in service.workflows.list()
         }

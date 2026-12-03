@@ -72,7 +72,8 @@ const context = {
   D:{sql_backed:true,focused_session_id:'',sessions:navSessions,
      sqlite:{tabs:{usage:{scope:'global'}}}},
   dashboardSelectedSessionId:'A', activeExploreView:'usage',
-  improvementTabs:new Set(['inbox','workflows','skills','impact']),
+  improvementTabResources:{inbox:[],workflows:[],skills:[],impact:[]},
+  invalidateImprovementData:()=>{for(const item of Object.values(context.IMPROVEMENT_DATA?.resources || {}))item.state='preparing';},
   IMPROVEMENT_DATA:{resources:{}}, buildImprovementSurfaces:()=>{},
   sqlTab:name=>context.D.sqlite?.tabs?.[name] || {},
   currentParams:()=>params, reportSupportsServerFiltering:()=>true,
@@ -86,7 +87,7 @@ const context = {
       reload:()=>{reloads += 1;}},
     setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;},
     clearTimeout:id=>cleared.push(id)},
-  document:{addEventListener:(name, listener)=>listeners.set(name,listener),createElement:tag=>element(tag),getElementById:id=>{
+  document:{querySelector:()=>({dataset:{tab:params.get('tab')}}),addEventListener:(name, listener)=>listeners.set(name,listener),createElement:tag=>element(tag),getElementById:id=>{
     for (const name of Object.keys(panels)) {
       if (id === panels[name].id) return panels[name];
       if (id === statuses[name].id) return statuses[name];

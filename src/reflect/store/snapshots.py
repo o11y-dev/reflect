@@ -63,6 +63,16 @@ class PublishedSnapshotStore:
         return PublishedSnapshot(generation, self.directory / f'{generation}.db',
                                  str(data['completed_at']), str(data['source_revision']))
 
+    def has_migration(self, version: int) -> bool:
+        if self.current() is None:
+            return False
+        with self.acquire() as publication, closing(
+            sqlite3.connect(publication.path.as_uri() + '?mode=ro&immutable=1', uri=True)
+        ) as reader:
+            return reader.execute(
+                "SELECT 1 FROM schema_migrations WHERE version=?", (version,)
+            ).fetchone() is not None
+
     @contextmanager
     def acquire(self, snapshot: PublishedSnapshot | None = None) -> Iterator[PublishedSnapshot]:
         # Resolve and lease under the same lock used by garbage collection.

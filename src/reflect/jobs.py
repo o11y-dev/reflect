@@ -149,10 +149,11 @@ class JobRegistry:
             row = self._select(conn, 'WHERE job_id=?', (job_id,)).fetchone()
             return self._decode(row) if row else None
 
-    def list(self, *, limit: int = 100) -> list[Job]:
+    def list(self, *, limit: int = 100, kind: str | None = None) -> list[Job]:
+        clause, params = ('WHERE kind=? ', (kind,)) if kind is not None else ('', ())
         with closing(connect_sqlite(self.path)) as conn:
             return [self._decode(row) for row in self._select(
-                conn, 'ORDER BY created_at DESC, job_id DESC LIMIT ?', (max(1, min(limit, 500)),))]
+                conn, clause + 'ORDER BY created_at DESC, job_id DESC LIMIT ?', (*params, max(1, min(limit, 500))))]
 
     def queued(self, *, agent: bool = False) -> Job | None:
         with closing(connect_sqlite(self.path)) as conn:

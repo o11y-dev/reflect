@@ -15,6 +15,9 @@
 ### Added
 
 - Expand session tool calls in Execution to inspect each child command, its captured result, and its exit code.
+
+- Discover skills from the Skills tab or CLI with project-scoped evidence, a shared authoring harness picker, reviewable drafts, and citations to captured actions.
+- Limit each discovery prompt to 16,000 bytes, show native Codex authoring token counts, and skip authoring when all eligible evidence is already covered.
 - Recognize individually attributable results from wrapped sequential and parallel tool calls in session inspection and procedure evidence.
 
 - Explore’s Git & delivery pie chart shows captured command counts and shares across the selected scope, including commands with unknown outcomes.
@@ -43,6 +46,10 @@
 
 ### Changed
 
+- The Skills table puts pending suggestions first, opens their review directly, and supports filtering by suggestion or installation, searching, and sorting.
+
+- Dashboard tabs load their workflow, impact, skill, and finding data on demand. Switching tabs reuses data from the current publication.
+
 - Keep the Reflect icon in dashboard navigation and use the wordmark in the header.
 - Show saved Claude Code, Codex, Copilot CLI, Cursor, historical Gemini CLI, and OpenCode chat labels in the local dashboard when their session IDs match.
 
@@ -58,8 +65,6 @@
 
 - Scoped Explore usage reads now look up activity for the selected session without scanning every session’s tool calls.
 - Recover child commands and exit codes from retained tool calls that pass literal shell scripts in JavaScript template strings.
-- Repair earlier version 62 databases that stopped refreshing sessions because their wrapped tool-call table was missing the native call ID column.
-- Skip unrelated session boundary reads when captured activity already accounts for the time between turns.
 
 - Codex reads retained Zstandard rollouts after archiving, keeping the same session, tool and usage identities.
 - Reconcile Codex usage per request across native rollouts, response logs and hooks, including retained sessions with partial telemetry coverage.
@@ -67,6 +72,15 @@
 - Codex cost estimates use observed service tiers, and Copilot usage keeps per-model uncached input, cache reads and cache writes separate.
 
 - Workflow analysis collects repeated tool failures in two cohort queries, eliminating repeated history reads for each matching tool and repository. Refresh progress now names the operation or rule being evaluated.
+
+- Repair earlier version 62 databases that stopped refreshing sessions because their wrapped tool-call table was missing the native call ID column.
+- Keep the local dashboard page paired with its running backend. Skill discovery lists agents when the form opens and keeps the selected agent when a project folder is entered.
+- Include installed agent CLI directories when configuring the macOS report service so skill discovery can find the same agents as the terminal.
+- Reuse the existing backend lock and token for CLI reads with read-only state access, and identify timed-out requests in terminal errors.
+- Include the provider's saved session name in single-session usage JSON when available.
+- Skip unrelated session boundary reads when captured activity already accounts for the time between turns.
+- Open Skills and other improvement tabs while the main session report is loading.
+- The Workflows page now reuses the candidate groups it already loaded. Large registries could time out and leave All states empty.
 
 - Count successful Git commit receipts with abbreviated SHAs when the captured local checkout resolves the abbreviation to one commit. Existing receipts are checked on upgrade.
 - Recover PR and MR creation receipts when a captured broker call returns the artifact identity through its owning execution cell.

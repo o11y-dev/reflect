@@ -79,6 +79,21 @@ def _draft(**evidence):
             'session_ids': ['s0', 's1', 's2', 's3'], 'why_it_improves': 'Bound changes and inspect checks.', **evidence}}
 
 
+def test_concurrent_children_cannot_establish_an_ordered_procedure(evidence_service):
+    from reflect.store.invocations import refresh_invocations
+
+    _, conn, _ = evidence_service
+    conn.execute("""UPDATE tool_calls SET tool_name='exec',raw_attrs_json='{}',
+        input_preview_redacted=?,output_preview_redacted=? WHERE id='tool-u0-0'""",
+        ('text(await Promise.all([tools.Read({path:"a"}),tools.Read({path:"b"})]));',
+         '[{"isError":false},{"isError":false}]'))
+    refresh_invocations(conn, {'s0'})
+    bundle = ProcedureEvidenceRepository(conn).bundle()
+    assert bundle['procedures']
+    assert not any(group['candidate_ready'] for group in bundle['procedures'])
+    assert not any('s0' in group['session_ids'] for group in bundle['procedures'])
+
+
 def test_empty_extraction_does_not_mutate(evidence_service):
     service, conn, bundle = evidence_service
     before = conn.total_changes
@@ -126,6 +141,15 @@ def test_out_of_scope_or_ambiguous_procedure_is_rejected(evidence_service):
     with pytest.raises(ValueError, match='ambiguous'):
         service.stage_extracted_skills([_draft()], session_ids=[f's{i}' for i in range(5)], evidence_bundle=bundle)
     assert conn.execute('SELECT COUNT(*) FROM workflow_candidates').fetchone()[0] == 0
+
+
+def test_procedure_draft_rechecks_independent_session_roots(evidence_service):
+    service, conn, bundle = evidence_service
+    conn.execute("UPDATE sessions SET parent_session_id='s0' WHERE id='s1'")
+    before = conn.total_changes
+    with pytest.raises(ValueError, match='three independent sessions'):
+        service.stage_extracted_skills([_draft()], session_ids=[f's{i}' for i in range(5)], evidence_bundle=bundle)
+    assert conn.total_changes == before
 
 
 def test_manual_and_session_only_drafts_are_explicitly_unverified(evidence_service):
@@ -176,7 +200,275 @@ def test_discover_empty_array_succeeds_without_opening_write_service(tmp_path):
             'agent': 'claude', 'period': 'all', 'project_root': str(tmp_path),
         })
     assert result['candidate_ids'] == []
+    assert result['authoring_usage'] == {'status': 'not_invoked'}
     opened.assert_not_called()
+
+
+def _publish_discovery_fixture(conn, tmp_path):
+    from pathlib import Path
+
+    from reflect.store.graph_normalize import rebuild_graph
+    from tests.backend_helpers import publish_actions
+
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    conn.execute("UPDATE workspaces SET root_path=? WHERE id='w'", (str(repo),))
+    conn.execute("UPDATE steps SET raw_attrs_json=replace(raw_attrs_json, '/repo/', ?) ", (f'{repo}/',))
+    conn.execute("UPDATE tool_calls SET raw_attrs_json=replace(raw_attrs_json, '/repo/', ?), "
+                 "input_preview_redacted=replace(input_preview_redacted, '/repo/', ?)", (f'{repo}/', f'{repo}/'))
+    rebuild_graph(conn)
+    conn.commit()
+    db = Path(conn.execute('PRAGMA database_list').fetchone()[2])
+    publish_actions(db)
+    return db, repo
+
+
+def test_project_discovery_skips_unknown_scope_without_running_agent(evidence_service, tmp_path):
+    from reflect.backend_operations import execute_agent_job
+
+    _, conn, _ = evidence_service
+    db, _ = _publish_discovery_fixture(conn, tmp_path)
+    with patch('subprocess.run') as agent:
+        result = execute_agent_job(db, 'skill_discovery', {
+            'agent': 'claude', 'period': 'all', 'project_root': str(tmp_path),
+        })
+    agent.assert_not_called()
+    assert result['candidate_ids'] == result['skill_ids'] == result['already_known'] == []
+    assert result['evidence_session_count'] == result['prompt_bytes'] == 0
+
+
+def test_project_discovery_validates_prompt_packet_and_reports_exact_known_workflow(evidence_service, tmp_path):
+    from reflect.application import ReflectApplication
+    from reflect.backend_operations import execute_agent_job
+
+    _, conn, _ = evidence_service
+    db, repo = _publish_discovery_fixture(conn, tmp_path)
+    arguments = {'agent': 'claude', 'period': 'all', 'project_root': str(repo)}
+
+    def draft_from_prompt(cmd, **_kwargs):
+        prompt = cmd[-1]
+        packet = json.loads(prompt.split('Evidence JSON (authoritative):\n', 1)[1])
+        assert len(prompt.encode()) < 16_384
+        procedure = packet['procedure_evidence']['procedures'][0]
+        assert procedure['candidate_ready']
+        assert {entry['session_id'] for entry in procedure['supporting_examples']} == {'s0', 's1', 's2'}
+        assert 'conversation' not in packet['sessions'][0]
+        return SimpleNamespace(returncode=0, stdout=json.dumps([_draft()]), stderr='')
+
+    with patch('subprocess.run', side_effect=draft_from_prompt) as agent:
+        first = execute_agent_job(db, 'skill_discovery', arguments)
+        second = execute_agent_job(db, 'skill_discovery', arguments)
+    assert agent.call_count == 1
+    assert first['drafts'][0]['candidate_id'] == first['candidate_ids'][0]
+    assert first['prompt_bytes'] > 0
+    assert first['evidence_session_count'] == 5
+    assert second['candidate_ids'] == []
+    assert second['already_known'][0]['candidate_id'] == first['candidate_ids'][0]
+    assert second['prompt_bytes'] == 0
+    with ReflectApplication(db).read() as read:
+        candidate = read.workflows.show(first['candidate_ids'][0])
+    assert candidate.content['evidence']['checked_execution_count'] == 3
+
+
+def test_discovery_job_persists_native_codex_usage_from_completed_authoring(evidence_service, tmp_path):
+    from reflect.backend_runtime import BackendJobRunner
+    from tests.backend_helpers import execute_job
+
+    _, conn, _ = evidence_service
+    db, repo = _publish_discovery_fixture(conn, tmp_path)
+    runner = BackendJobRunner(db)
+    runner.jobs.initialize()
+    job = runner.jobs.submit('skill_discovery', {'agent': 'codex', 'period': 'all', 'project_root': str(repo)})
+    events = [
+        {'type': 'turn.started'},
+        {'type': 'item.completed', 'item': {'type': 'command_execution', 'aggregated_output': '[{"fake": true}]'}},
+        {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '```json\n[]\n```'}},
+        {'type': 'turn.completed', 'usage': {'input_tokens': 120, 'cached_input_tokens': 20, 'output_tokens': 3}},
+    ]
+    stdout = '\n'.join(json.dumps(event) for event in events)
+    with patch('subprocess.run', return_value=SimpleNamespace(returncode=0, stdout=stdout, stderr='')) as agent:
+        result = execute_job(runner, job.job_id)
+    assert agent.call_args.args[0][:3] == ['codex', 'exec', '--json']
+    assert result['candidate_ids'] == []
+    assert result['authoring_usage'] == {
+        'status': 'reported', 'provenance': 'codex_jsonl', 'input_tokens': 120,
+        'cached_input_tokens': 20, 'output_tokens': 3,
+    }
+    assert runner.jobs.get(job.job_id).result['authoring_usage'] == result['authoring_usage']
+
+
+@pytest.mark.parametrize(('stdout', 'message'), [
+    ('{"type":"item.completed","item":{"type":"agent_message","text":"[]"}}', 'missing a completed turn'),
+    ('{"type":"item.completed","item":{"type":"agent_message","text":"[]"', 'truncated native event'),
+    ('{"type":"turn.failed"}', 'turn failed'),
+    ('{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"[]"}}\n'
+     '{"type":"turn.completed","usage":{"input_tokens":20}}', 'final agent message'),
+])
+def test_codex_authoring_rejects_incomplete_native_output(stdout, message):
+    from reflect.skill_extraction import _decode_skill_authoring_output
+
+    with pytest.raises(ValueError, match=message):
+        _decode_skill_authoring_output(stdout, output_format='codex_jsonl')
+
+
+def test_authoring_plain_output_leaves_usage_unavailable():
+    from reflect.skill_extraction import _decode_skill_authoring_output
+
+    text = '```json\n[]\n```'
+    assert _decode_skill_authoring_output(text, output_format='codex_jsonl') == ([], {'status': 'not_reported'})
+    assert _decode_skill_authoring_output(text, output_format='plain') == ([], {'status': 'unsupported'})
+
+
+def test_project_discovery_finds_single_session_lead_ahead_of_newer_unrelated_sessions(evidence_service, tmp_path):
+    from reflect.application import ReflectApplication
+    from reflect.backend_operations import execute_agent_job
+
+    _, conn, _ = evidence_service
+    conn.execute("DELETE FROM sessions WHERE id!='s0'")
+    conn.executemany("""INSERT INTO sessions(id,agent_id,started_at,status,created_at,updated_at)
+        VALUES (?,'a',?,'completed',?,?)""", (
+        (f'foreign-{index}', '2026-11-10T10:00:00+00:00', NOW, NOW) for index in range(510)))
+    db, repo = _publish_discovery_fixture(conn, tmp_path)
+
+    def draft_from_prompt(cmd, **_kwargs):
+        packet = json.loads(cmd[-1].split('Evidence JSON (authoritative):\n', 1)[1])
+        assert packet['sessions'] == [{'id': 's0'}]
+        assert packet['procedure_evidence']['procedures'] == []
+        lead, = packet['actionable_leads']
+        assert lead['kind'] == 'post_edit_check'
+        assert lead['verification'] == 'passed'
+        assert lead['pattern_ids']
+        assert set(lead['pattern_ids']) <= {item['id'] for item in packet['graph_evidence']['links']}
+        draft = {'name': 'check-edits', 'description': 'Check scoped changes.',
+                 'content': 'Run the relevant test after editing and inspect its result.', 'behavior_type': 'verification',
+                 'evidence': {'lead_id': lead['id'], 'session_ids': ['s0'], 'pattern_ids': lead['pattern_ids'],
+                              'invocation_ids': [item['id'] for item in lead['invocations']]}}
+        return SimpleNamespace(returncode=0, stdout=json.dumps([draft]), stderr='')
+
+    with patch('subprocess.run', side_effect=draft_from_prompt):
+        result = execute_agent_job(db, 'skill_discovery', {'agent': 'claude', 'period': 'all', 'project_root': str(repo)})
+    assert result['evidence_session_count'] == 1
+    with ReflectApplication(db).read() as read:
+        candidate = read.workflows.show(result['candidate_ids'][0])
+    assert candidate.support_execution_unit_count == 0
+    evidence = candidate.content['evidence']
+    assert evidence['status'] == 'unverified_draft'
+    assert evidence['invocation_check_result'] == 'passed'
+    assert [item['id'] for item in evidence['invocations']] == ['tool-u0-1', 'tool-u0-2']
+    assert evidence['pattern_ids']
+
+
+def test_graph_linked_edit_and_check_outranks_newer_failed_repetitions(evidence_service, tmp_path):
+    from reflect.skill_extraction import (
+        _project_skill_discovery_evidence,
+        _render_project_skill_discovery,
+    )
+
+    _, conn, _ = evidence_service
+    conn.execute("DELETE FROM sessions WHERE id!='s0'")
+    newer = '2026-11-10T10:00:00+00:00'
+    for index in range(12):
+        sid = f'noisy-{index}'
+        conn.execute("""INSERT INTO sessions(id,agent_id,repo_id,workspace_id,started_at,status,created_at,updated_at)
+            VALUES (?,'a','r','w',?,'completed',?,?)""", (sid, newer, newer, newer))
+        for seq in range(2):
+            step_id = f'{sid}-{seq}'
+            conn.execute("""INSERT INTO steps(id,session_id,seq,type,status,started_at,created_at,updated_at)
+                VALUES (?,?,?,'tool_call','error',?,?,?)""", (step_id, sid, seq, newer, newer, newer))
+            conn.execute("""INSERT INTO tool_calls(id,step_id,session_id,tool_name,status,input_hash,
+                input_preview_redacted,created_at,updated_at) VALUES (?,?,?,'Read','error',?,?,?,?)""",
+                (f'tool-{step_id}', step_id, sid, sid, f'{{"path":"missing-{index}"}}', newer, newer))
+    _, repo = _publish_discovery_fixture(conn, tmp_path)
+    packet = _project_skill_discovery_evidence(conn, repo, 'all')
+    assert packet['actionable_leads'][0]['kind'] == 'repeated_failed_input'
+    _, rendered = _render_project_skill_discovery(conn, 'Draft practical skills.', packet)
+    lead = rendered['actionable_leads'][0]
+    assert lead['session_id'] == 's0'
+    assert lead['verification'] == 'passed'
+    assert any(link['id'] in lead['pattern_ids'] and link['edge_kind'] == 'touched_path'
+               for link in rendered['graph_evidence']['links'])
+
+
+def _seed_discovery_operations(conn, operations):
+    conn.execute('DELETE FROM tool_calls WHERE session_id=\'s0\'')
+    for index, (name, status, arguments, exit_code) in enumerate(operations):
+        step_id = f'analysis-{index}'
+        conn.execute("""INSERT INTO steps(id,session_id,seq,type,status,started_at,created_at,updated_at)
+            VALUES (?,'s0',?,'tool_call',?,?,?,?)""", (step_id, index + 10, status, NOW, NOW, NOW))
+        preview = json.dumps(arguments) if isinstance(arguments, dict) else arguments
+        attrs = {'process.exit.code': exit_code} if exit_code is not None else {}
+        conn.execute("""INSERT INTO tool_calls(id,step_id,session_id,tool_name,status,input_hash,
+            input_preview_redacted,raw_attrs_json,created_at,updated_at) VALUES (?,?,'s0',?,?,?,?,?,?,?)""",
+            (f'tool-{step_id}', step_id, name, status, preview, preview, json.dumps(attrs), NOW, NOW))
+
+
+@pytest.mark.parametrize(('name', 'first', 'second', 'expected'), [
+    ('functions.exec', 'await opaqueCode()', 'await anotherCall()', None),
+    ('functions.wait', {'id': 'cell-one'}, {'id': 'cell-two'}, None),
+    ('exec_command', {'cmd': 'git show HEAD'}, {'cmd': 'git status --short'}, None),
+    ('exec_command', {'cmd': 'pytest tests/a.py'}, {'cmd': 'cat tests/a.py'}, None),
+    ('exec_command', {'cmd': 'cat missing-a.txt'}, {'cmd': 'cat unrelated-b.txt'}, None),
+    ('exec_command', {'cmd': 'pytest tests/a.py', 'workdir': '/repo/a'},
+     {'cmd': 'pytest -x tests/a.py', 'workdir': '/repo/b'}, None),
+    ('exec_command', {'cmd': 'pytest tests/a.py'}, {'cmd': 'pytest -x tests/a.py'}, 'changed_input_recovery'),
+])
+def test_discovery_recovery_requires_an_attributable_operation(evidence_service, name, first, second, expected):
+    from reflect.skill_extraction import _discovery_session_leads
+
+    _, conn, _ = evidence_service
+    _seed_discovery_operations(conn, [(name, 'error', first, 1), (name, 'ok', second, 0)])
+    leads = _discovery_session_leads(conn, 's0', 'r', 'w')
+    assert [item['kind'] for item in leads] == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize(('operations', 'eligible'), [
+    ([('mcp__tracker__get_issue', 'ok', {'issue_id': 'X-1'}, None),
+      ('mcp__tracker__list_issue_comments', 'ok', {'issue_id': 'X-1'}, None)], True),
+    ([('mcp__tracker__get_issue', 'ok', {'issue_id': 'X-1'}, None),
+      ('mcp__tracker__list_issue_comments', 'ok', {'issue_id': 'X-2'}, None)], False),
+    ([('exec_command', 'ok', {'cmd': 'rg warning src/a.py'}, 0),
+      ('exec_command', 'ok', {'cmd': 'sed -n 1,30p src/a.py'}, 0)], True),
+    ([('exec_command', 'ok', {'cmd': 'rg warning src/a.py'}, 0),
+      ('exec_command', 'ok', {'cmd': 'sed -n 1,30p src/b.py'}, 0)], False),
+    ([('mcp__repository__get_file', 'ok', {'repo': 'org/a', 'path': 'src/file.py'}, None),
+      ('mcp__repository__get_file_history', 'ok', {'repo': 'org/b', 'path': 'src/file.py'}, None)], False),
+])
+def test_project_discovery_read_only_leads_require_a_shared_exact_target(evidence_service, operations, eligible, tmp_path):
+    from reflect.skill_extraction import _project_skill_discovery_evidence
+
+    _, conn, _ = evidence_service
+    conn.execute("DELETE FROM sessions WHERE id!='s0'")
+    _seed_discovery_operations(conn, operations)
+    _, repo = _publish_discovery_fixture(conn, tmp_path)
+    packet = _project_skill_discovery_evidence(conn, repo, 'all')
+    leads = packet['actionable_leads']
+    if eligible:
+        assert [(item['kind'], item['verification']) for item in leads] == [('resource_inspection', 'unverified')]
+        assert [item['id'] for item in leads[0]['invocations']] == ['tool-analysis-0', 'tool-analysis-1']
+    else:
+        assert leads == []
+
+
+def test_project_discovery_rejects_an_invocation_outside_the_exact_packet(evidence_service, tmp_path):
+    from reflect.application import ReflectApplication
+    from reflect.backend_operations import execute_agent_job
+
+    _, conn, _ = evidence_service
+    conn.execute("DELETE FROM sessions WHERE id!='s0'")
+    db, repo = _publish_discovery_fixture(conn, tmp_path)
+
+    def draft_from_prompt(cmd, **_kwargs):
+        packet = json.loads(cmd[-1].split('Evidence JSON (authoritative):\n', 1)[1])
+        lead, = packet['actionable_leads']
+        draft = {'name': 'check-edits', 'description': 'Check scoped changes.', 'content': 'Run the check.',
+                 'evidence': {'lead_id': lead['id'], 'session_ids': ['s0'],
+                              'invocation_ids': ['tool-u0-0', 'tool-u0-2']}}
+        return SimpleNamespace(returncode=0, stdout=json.dumps([draft]), stderr='')
+
+    with patch('subprocess.run', side_effect=draft_from_prompt), pytest.raises(ValueError, match='exact actionable lead'):
+        execute_agent_job(db, 'skill_discovery', {'agent': 'claude', 'period': 'all', 'project_root': str(repo)})
+    with ReflectApplication(db).read() as read:
+        assert read.repository.list_candidates() == []
 
 
 def test_sql_packet_uses_shared_procedure_repository_and_keeps_empty_scope(evidence_service):
