@@ -54,8 +54,11 @@ def test_installed_sessions(dashboard):
         trace = transports.locator('[data-session-id="transport-12345678"]')
         expect(trace).to_be_hidden()
         transports.locator("summary").click()
-        expect(trace).to_have_text("Codex tool transport · 12345678")
+        expect(trace).to_have_text("Codex tool transport")
         expect(trace).to_be_visible()
+        parent.get_by_role("button", name="Original investigation", exact=True).click()
+        expect(page.locator("#sb-detail .sb-detail-title")).to_have_text("Original investigation")
+        expect(page.locator("#sb-detail .sb-detail-sid")).to_have_text("parent")
         browser.close()
 
 

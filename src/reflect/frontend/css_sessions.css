@@ -226,12 +226,13 @@
   flex-shrink:0;
 }
 .sb-detail-header-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.sb-detail-title{margin:0;font-size:18px;overflow-wrap:anywhere}
 .sb-detail-sid{
+  margin-bottom:8px;
   font-family:'SF Mono',ui-monospace,monospace;
-  font-size:14px;
-  color:var(--text-2);
-  overflow:hidden;
-  text-overflow:ellipsis;
+  font-size:12px;
+  color:var(--text-3);
+  overflow-wrap:anywhere;
 }
 .sb-detail-agent-badge{
   padding:3px 10px;

@@ -87,6 +87,7 @@ def session_card_from_row(
         "parent_session_id": row.get("parent_session_id"),
         "status": status,
         "title": row.get("title"),
+        "repo": row.get("repo"),
         "first_prompt": first_prompt or row.get("first_prompt") or row.get("title") or "",
         "started_at": row.get("started_at"),
         "ended_at": row.get("ended_at"),

@@ -64,6 +64,21 @@ def test_native_titles_match_agent_and_full_session_id(tmp_path, monkeypatch):
     assert "private" not in json.dumps(rows)
 
 
+def test_codex_task_names_use_nested_paths_and_respect_saved_names(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    with closing(sqlite3.connect(tmp_path / "state_5.sqlite")) as conn, conn:
+        conn.execute("CREATE TABLE threads(id TEXT, name TEXT, agent_path TEXT, first_user_message TEXT)")
+        conn.executemany("INSERT INTO threads VALUES (?,?,?,?)", [
+            ("root", None, "/root", "Private user prompt"),
+            ("child", None, "/root/review/check-tests", "Private task instructions"),
+            ("renamed", "Verify rollout", "/root/review/check-tests", None),
+        ])
+    rows = with_native_session_titles({"sessions": [
+        {"id": sid, "agent": "codex"} for sid in ("root", "child", "renamed")
+    ]})["sessions"]
+    assert [row.get("native_title") for row in rows] == [None, "check-tests", "Verify rollout"]
+
+
 def test_remaining_native_adapters_read_saved_labels(tmp_path, monkeypatch):
     for agent in ("copilot", "gemini", "opencode"):
         monkeypatch.setenv(f"{agent.upper()}_HOME", str(tmp_path / agent))
