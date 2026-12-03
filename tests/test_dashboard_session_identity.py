@@ -34,12 +34,13 @@ assert.equal(identity({title:'Saved title',first_prompt:'Check build',agent:'win
 assert.equal(identity({first_prompt:'  Check build  ',primary_model:'model'}).title,'Check build');
 assert.equal(identity({first_prompt:'  Check build  '}).missingPrompt,false);
 assert.equal(identity({first_prompt:' ',primary_model:'recorded-model',agent:'cursor',full_id:'one-12345678'}).title,
-  'recorded-model · 12345678');
-assert.equal(identity({agent:'claude',id:'two-87654321'}).title,'claude · 87654321');
-assert.equal(identity({}).title,'Session');
+  'Untitled session');
+assert.equal(identity({agent:'claude',id:'two-87654321'}).title,'Untitled session');
+assert.equal(identity({}).title,'Untitled session');
 assert.equal(identity({primary_model:'recorded-model'}).missingPrompt,true);
-assert.notEqual(identity({id:'prefix-one'}).title,identity({id:'prefix-two'}).title);
-assert.equal(identity({runtime_only:true,id:'transport-12345678'}).title,'Codex tool transport · 12345678');
+context.fmtWorkflowDate=t=>t;
+assert.equal(identity({repo:'reflect',started_at:'2026-12-03'}).title,'reflect · 2026-12-03');
+assert.equal(identity({runtime_only:true,id:'transport-12345678'}).title,'Codex tool transport');
 const resumed={created_at:'2026-09-24T08:00:00',last_active_at:'2026-11-22T12:49:00'};
 assert.match(context.sessionActivityLabel(resumed,new Date('2026-11-22T13:00:00')),/^Today, /);
 context.fmtWorkflowDate=t=>t;

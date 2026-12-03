@@ -49,6 +49,7 @@ import click
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
 from reflect.cli.backend import request as backend_request
 from reflect.cli.backend import submit as backend_submit
@@ -799,8 +800,10 @@ def _render_usage_report(console: Console, report) -> None:
     coverage = report.measurements.coverage
     metrics = report.measurements.metrics
     if report.session is not None:
-        title = f"Usage · {report.session.agent} · {report.session.id}"
-        context = report.session.workspace or report.session.repository or report.session.title or "Local session"
+        session = report.session
+        label = (session.native_title or "").strip() or (session.title or "").strip() or session.first_prompt
+        title = Text(f"Usage · {' '.join((label or 'Untitled session').split())}")
+        context = Text(" · ".join(filter(None, (session.agent, session.id, session.workspace or session.repository))))
     else:
         title = f"Global usage · {report.period}"
         context = "All matching local sessions"

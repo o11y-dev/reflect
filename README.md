@@ -80,6 +80,12 @@ reflect doctor sessions --agent codex
 reflect doctor sessions --agent cursor --date 2026-11-18 --json
 ```
 
+Sessions and `reflect usage --session ID` prefer the saved agent name, including
+the assigned task name for a Codex subagent. When a session has no saved name,
+Reflect uses its stored title or first captured user prompt. A metadata-only
+trace may have only a timestamp and ID. The Sessions page then shows an
+untitled entry with its start time and keeps the full ID in the details.
+
 The date uses native creation, latest update, and available transcript timestamps.
 A day between creation and the latest update may have incomplete evidence.
 The command inspects the current publication without starting a refresh. A

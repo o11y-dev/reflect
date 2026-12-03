@@ -19,6 +19,7 @@ from reflect.dashboard_query_common import (
 )
 from reflect.execution_assessment import command_from_tool, explicit_exit
 from reflect.graph import _compute_weekly_trends
+from reflect.native_session_titles import read_native_session_titles
 from reflect.store.hook_facts import HookFactRepository
 from reflect.store.sqlite import consistent_snapshot
 from reflect.telemetry_facts import (
@@ -806,6 +807,7 @@ def load_session_detail(
 ) -> dict[str, object] | None:
     from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
     from reflect.store.sqlite import connect_sqlite_read_only, snapshot_incomplete
+    from reflect.views.sessions import session_first_prompts
 
     # Every SQL read below shares one pinned transaction. Captured events remain
     # readable while refresh rebuilds derived evidence in separate transactions.
@@ -814,7 +816,7 @@ def load_session_detail(
         coverage = analysis_coverage(conn, {session_id})
         derived_state = derived_analysis_state(coverage, snapshot_ready=not snapshot_incomplete(conn))
         usage_state = "preparing" if snapshot_incomplete(conn, "usage") else "ready"
-        session = conn.execute(
+        cursor = conn.execute(
             """
             SELECT s.*, COALESCE(a.name, '') AS agent
             FROM sessions s
@@ -822,22 +824,16 @@ def load_session_detail(
             WHERE s.id = ?
             """,
             (session_id,),
-        ).fetchone()
+        )
+        session = cursor.fetchone()
         if session is None:
             return None
-        columns = [
-            column[0]
-            for column in conn.execute(
-                """
-            SELECT s.*, COALESCE(a.name, '') AS agent
-            FROM sessions s
-            LEFT JOIN agents a ON a.id = s.agent_id
-            WHERE s.id = ?
-            """,
-                (session_id,),
-            ).description
-        ]
-        session_row = dict(zip(columns, session, strict=True))
+        session_row = dict(zip((column[0] for column in cursor.description), session, strict=True))
+        agent = session_row["agent"] or "unknown"
+        native_title = read_native_session_titles({agent: {session_id}}).get(agent, {}).get(session_id)
+        first_prompt = None
+        if not native_title and not (session_row["title"] or "").strip():
+            first_prompt = session_first_prompts(conn, {session_id}).get(session_id)
         steps = dict_rows(
             conn.execute(
                 """
@@ -1400,7 +1396,10 @@ def load_session_detail(
     )
     return {
         "session_id": session_id,
-        "session": {"id": session_id, "agent": session_row["agent"] or "unknown"},
+        "session": {
+            "id": session_id, "agent": session_row["agent"] or "unknown", "title": session_row["title"],
+            "started_at": session_row["started_at"], "native_title": native_title, "first_prompt": first_prompt,
+        },
         "derived_state": derived_state,
         "usage_state": usage_state,
         "analysis_coverage": coverage,

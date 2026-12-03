@@ -6,10 +6,12 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from reflect.native_session_titles import read_native_session_titles
 from reflect.schema.base import ReflectModel
 from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
 from reflect.store.sqlite import snapshot_incomplete
 from reflect.views.measurements import MeasurementView, build_measurements
+from reflect.views.sessions import session_first_prompts
 
 
 class UsageTotals(ReflectModel):
@@ -44,6 +46,8 @@ class UsageSession(ReflectModel):
     workspace: str | None = None
     repository: str | None = None
     title: str | None = None
+    native_title: str | None = None
+    first_prompt: str | None = None
     status: str
     started_at: str
     ended_at: str | None = None
@@ -576,12 +580,20 @@ class UsageService:
         ).fetchone()
         if row is None:
             raise LookupError(f"Session not found: {session_id}")
+        agent = str(row[1])
+        native_title = read_native_session_titles({agent: {session_id}}).get(agent, {}).get(session_id)
+        stored_title = str(row[4]) if row[4] else None
+        first_prompt = None
+        if not native_title and not (stored_title or "").strip():
+            first_prompt = session_first_prompts(self.conn, {session_id}).get(session_id)
         return UsageSession(
             id=str(row[0]),
-            agent=str(row[1]),
+            agent=agent,
             workspace=str(row[2]) if row[2] else None,
             repository=str(row[3]) if row[3] else None,
-            title=str(row[4]) if row[4] else None,
+            title=stored_title,
+            native_title=native_title,
+            first_prompt=first_prompt,
             status=str(row[5]),
             started_at=str(row[6]),
             ended_at=str(row[7]) if row[7] else None,
