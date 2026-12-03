@@ -115,6 +115,8 @@ def test_migration_preserves_usage_ids_and_unattributed_evidence(tmp_path):
             patch("reflect.store.normalize.PendingRefreshState.mark_steps"),
             patch("reflect.store.normalize.PendingRefreshState.capture") as pending_capture,
             patch("reflect.store.normalize.PendingRefreshState.acknowledge"),
+            patch("reflect.store.invocations.refresh_invocations"),
+            patch("reflect.store.git_activity.refresh_git_activity"),  # Introduced after schema 037.
         ):
             pending_capture.return_value.pending_for.return_value = set()
             _ingest(conn, tmp_path / "real.jsonl",

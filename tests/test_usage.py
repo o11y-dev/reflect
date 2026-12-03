@@ -697,7 +697,7 @@ def test_usage_requires_explicit_refresh_for_pending_rollup_rebuild(
         conn.close()
     conn = connect_sqlite(db_path)
     try:
-        assert migrate(conn) == [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 64]
+        assert migrate(conn) == [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65]
     finally:
         conn.close()
     monkeypatch.setattr("reflect.core.default_otlp_traces", lambda: None)
@@ -931,7 +931,16 @@ def test_window_activity_covering_migration_preserves_deduplicated_facts(tmp_pat
                 FROM steps WHERE id='recent-subagent'""")
         window = {"date_from": (NOW - timedelta(days=1)).isoformat(), "date_to": NOW.isoformat()}
         service = UsageService(conn, now=NOW)
-        before = service.activity_totals(session_ids={"recent"}, **window)
+        statements = []
+        conn.set_trace_callback(statements.append)
+        try:
+            before = service.activity_totals(session_ids={"recent"}, **window)
+        finally:
+            conn.set_trace_callback(None)
+        plan = [row[-1] for row in conn.execute("EXPLAIN QUERY PLAN " + statements[-1])]
+        for alias in ("tc", "lc", "ae"):
+            assert any(row.startswith(f"SEARCH {alias} ") and "(step_id=?)" in row for row in plan)
+            assert not any(row.startswith(f"SCAN {alias}") for row in plan)
         assert [getattr(before, key) for key in (
             "sessions", "prompts", "tool_calls", "failures", "recovered_failures",
             "duration_ms", "llm_calls", "mcp_calls", "subagent_launches",
@@ -949,7 +958,7 @@ def test_window_activity_covering_migration_preserves_deduplicated_facts(tmp_pat
             return [row for row in bytecode if row[1] == "Column" and row[2] in table_cursors]
 
         assert table_reads(), "The old index must reproduce the wide step-table reads"
-        assert migrate(conn) == [42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 64]
+        assert migrate(conn) == [42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65]
         plan = conn.execute("EXPLAIN QUERY PLAN " + scope_sql, scope_params).fetchall()
         assert any("COVERING INDEX idx_steps_measurement_times" in row[-1] for row in plan)
         assert table_reads() == []

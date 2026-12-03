@@ -14,6 +14,9 @@
 
 ### Added
 
+- Expand session tool calls in Execution to inspect each child command, its captured result, and its exit code.
+- Recognize individually attributable results from wrapped sequential and parallel tool calls in session inspection and procedure evidence.
+
 - Explore’s Git & delivery pie chart shows captured command counts and shares across the selected scope, including commands with unknown outcomes.
 
 - Compare local Codex and Cursor session records with the published Sessions page using `reflect doctor sessions`.
@@ -50,6 +53,11 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Scoped Explore usage reads now look up activity for the selected session without scanning every session’s tool calls.
+- Recover child commands and exit codes from retained tool calls that pass literal shell scripts in JavaScript template strings.
+- Repair earlier version 62 databases that stopped refreshing sessions because their wrapped tool-call table was missing the native call ID column.
+- Skip unrelated session boundary reads when captured activity already accounts for the time between turns.
 
 - Codex reads retained Zstandard rollouts after archiving, keeping the same session, tool and usage identities.
 - Reconcile Codex usage per request across native rollouts, response logs and hooks, including retained sessions with partial telemetry coverage.

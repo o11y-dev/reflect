@@ -117,6 +117,7 @@ def edit_paths(tool: dict[str, Any]) -> set[str] | None:
 
 @dataclass(frozen=True, slots=True)
 class CheckObservation:
+    invocation_id: str | None
     identity: tuple[object, ...]
     step_id: str
     at: str
@@ -157,8 +158,9 @@ def assess_execution(
         cwd = payload.get("workdir", payload.get("cwd", attrs.get("gen_ai.client.cwd")))
         cwd = posixpath.normpath(cwd) if isinstance(cwd, str) and cwd.startswith("/") else None
         # Unknown working directories/scopes cannot establish rerun equivalence.
-        identity = (command, cwd, scope, None if cwd and scope_known else str(tool["step_id"]))
+        identity = (command, cwd, scope, None if cwd and scope_known else str(tool["step_id"]), tool.get("wrapper_index"))
         observation = CheckObservation(
+            invocation_id=str(tool["id"]) if tool.get("wrapper_index") is not None else None,
             identity=identity,
             step_id=str(tool["step_id"]),
             at=str(tool.get("ended_at") or tool.get("started_at") or ""),
@@ -205,7 +207,8 @@ def assess_execution(
         "exposure": "unknown",
         "reasons": ["task_acceptance_not_observed"],
         "checks": [
-            {"step_id": check.step_id, "at": check.at, "started_at": check.started_at, "exit_code": check.exit_code,
+            {**({"invocation_id": check.invocation_id} if check.invocation_id else {}),
+             "step_id": check.step_id, "at": check.at, "started_at": check.started_at, "exit_code": check.exit_code,
              "scope": list(check.scope), "invalidated": check.step_id in invalidated,
              "invalidated_by": sorted(set(invalidated.get(check.step_id, [])))}
             for check in checks.values()

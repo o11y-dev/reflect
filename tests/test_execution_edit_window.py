@@ -7,6 +7,7 @@ import pytest
 from test_execution_units import NOW, _additional_session, _base, _step
 
 from reflect.execution_units import ExecutionUnitService
+from reflect.store.invocations import refresh_invocations
 from reflect.store.migrate import migrate
 from reflect.store.sqlite import connect_sqlite
 
@@ -26,7 +27,7 @@ def _check(conn, session, prefix, start, end):
     )
 
 
-def _edit(conn, name, seq, at, *, hook=False, end=None):
+def _edit(conn, name, seq, at, *, hook=False, end=None, wrapped=False):
     _step(conn, name, seq, at, "Edit", session_id="external")
     attrs = {"gen_ai.client.file_path": "src/app.py", "fixture": name}
     if hook:
@@ -38,10 +39,16 @@ def _edit(conn, name, seq, at, *, hook=False, end=None):
             """INSERT INTO tool_calls(id,step_id,session_id,tool_name,raw_attrs_json,created_at,updated_at)
                VALUES (?,?,'external','Edit',?,?,?)""", (name, name, json.dumps(attrs), NOW, NOW),
         )
+        if wrapped:
+            conn.execute("""
+                UPDATE tool_calls SET tool_name='exec',input_preview_redacted=?,output_preview_redacted=? WHERE id=?
+            """, ('text(await tools.Edit({path:"src/app.py"}));', '{"isError":false}', name))
+            refresh_invocations(conn, {"external"})
 
 
 @pytest.mark.parametrize("workspace", ["workspace", None])
-def test_sql_bounds_exclude_old_payloads_but_keep_earlier_selected_work_and_overlapping_hooks(tmp_path, monkeypatch, workspace):
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_sql_bounds_exclude_old_payloads_but_keep_earlier_selected_work_and_overlapping_hooks(tmp_path, monkeypatch, workspace, wrapped):
     with closing(connect_sqlite(tmp_path / "reflect.db")) as conn:
         migrate(conn)
         _base(conn)
@@ -55,7 +62,7 @@ def test_sql_bounds_exclude_old_payloads_but_keep_earlier_selected_work_and_over
         _check(conn, "earlier-work", "earlier", "2026-08-02T09:01:00+00:00", "2026-08-02T09:05:00+00:00")
         _edit(conn, "old-tool", 1, "2026-07-01T10:00:00+00:00")
         _edit(conn, "old-hook", 2, "2026-07-01T10:00:00+00:00", hook=True)
-        _edit(conn, "earlier-edit", 3, "2026-08-02T09:03:00+00:00")
+        _edit(conn, "earlier-edit", 3, "2026-08-02T09:03:00+00:00", wrapped=wrapped)
         _edit(conn, "overlapping-hook", 4, "2026-07-01T10:00:00+00:00", hook=True,
               end="2026-08-02T10:03:00+00:00")
         selected = {"session", "earlier-work"}
@@ -79,7 +86,7 @@ def test_sql_bounds_exclude_old_payloads_but_keep_earlier_selected_work_and_over
         from reflect.execution_units import edit_paths
 
         def track_edit(tool):
-            parsed.append(json.loads(tool["raw_attrs_json"])["fixture"])
+            parsed.append(json.loads(tool["raw_attrs_json"]).get("fixture", "earlier-edit"))
             return edit_paths(tool)
 
         monkeypatch.setattr("reflect.execution_units.attrs_dict", track_attrs)
@@ -98,8 +105,8 @@ def test_sql_bounds_exclude_old_payloads_but_keep_earlier_selected_work_and_over
         for query in edit_queries:
             plan = " ".join(str(row[3]) for row in conn.execute("EXPLAIN QUERY PLAN " + query))
             assert "idx_steps_measurement_times" in plan
-            if "tool_calls" in query:
-                assert "idx_tool_calls_step" in plan
+            if query.lstrip().startswith("SELECT tc.tool_name"):
+                assert "idx_tool_calls_step (step_id=?)" in plan
 
 
 @pytest.mark.parametrize("start", ["", "unknown"])

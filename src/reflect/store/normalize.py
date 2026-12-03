@@ -1208,7 +1208,9 @@ def _refresh_normalized_sessions(conn: sqlite3.Connection, session_ids: set[str]
         # refreshes. Its rows and the acknowledgement must commit together so
         # an interrupted refresh can retry even after raw batches were drained.
         from reflect.store.git_activity import refresh_git_activity
+        from reflect.store.invocations import refresh_invocations
 
+        refresh_invocations(conn, session_ids)
         refresh_git_activity(conn, session_ids=session_ids)
         # Context/identity repair can record additional revisions in this same
         # transaction. They are also maintained; no other writer can intervene.

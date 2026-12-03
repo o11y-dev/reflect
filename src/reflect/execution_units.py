@@ -807,7 +807,7 @@ class ExecutionUnitService:
 
     def _assess(self, boundary, session):
         rows = self.conn.execute(
-            """SELECT tc.*, st.started_at, st.ended_at FROM tool_calls tc
+            """SELECT tc.*, st.started_at, st.ended_at FROM tool_invocations tc
                JOIN steps st ON st.id = tc.step_id
                JOIN execution_unit_steps eus ON eus.step_id = tc.step_id
                WHERE eus.execution_unit_id = ? ORDER BY st.started_at, st.seq, tc.id""", (boundary.id,)
@@ -828,8 +828,9 @@ class ExecutionUnitService:
                     f"""SELECT tc.tool_name, tc.input_preview_redacted, tc.raw_attrs_json, st.started_at, st.id, st.ended_at
                        FROM sessions s CROSS JOIN steps st INDEXED BY idx_steps_measurement_times
                          ON st.session_id = s.id
-                       CROSS JOIN tool_calls tc INDEXED BY idx_tool_calls_step
-                         ON tc.step_id = st.id AND tc.session_id = s.id
+                       CROSS JOIN tool_calls source INDEXED BY idx_tool_calls_step
+                         ON source.step_id = st.id AND source.session_id = s.id
+                       CROSS JOIN tool_invocations tc ON tc.source_call_id = source.id
                        WHERE s.{scope[0]} = ?
                          AND (COALESCE(NULLIF(st.ended_at, ''), st.started_at) >= ? OR NULLIF(st.ended_at, '') IS NULL)
                          AND (lower(tc.tool_name) LIKE '%edit%' OR lower(tc.tool_name) LIKE '%patch%'

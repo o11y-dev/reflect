@@ -483,10 +483,14 @@ def _top_tool_counts(
     if scoped_ids is None:
         rows = _dict_rows(conn.execute(
             """
-            SELECT tool_name, COALESCE(SUM(call_count), 0) AS call_count
-            FROM tool_rollups
-            GROUP BY tool_name
-            ORDER BY call_count DESC, tool_name ASC
+            WITH counts(name, n) AS (
+              SELECT tool_name, call_count FROM tool_rollups
+              UNION ALL SELECT tool_name, COUNT(*) FROM wrapped_invocations GROUP BY tool_name
+              UNION ALL SELECT t.tool_name, -COUNT(*) FROM tool_calls t JOIN
+                (SELECT parent_call_id FROM wrapped_invocations UNION SELECT parent_call_id FROM broker_invocation_parents) w ON t.id=w.parent_call_id GROUP BY t.tool_name
+            )
+            SELECT name AS tool_name,SUM(n) AS call_count FROM counts
+            GROUP BY name HAVING SUM(n)>0 ORDER BY call_count DESC,name
             LIMIT 25
             """
         ))
@@ -495,7 +499,7 @@ def _top_tool_counts(
         rows = _dict_rows(conn.execute(
             f"""
             SELECT tc.tool_name, COUNT(*) AS call_count
-            FROM tool_calls tc
+            FROM tool_invocations tc
             {scope}
             GROUP BY tool_name
             ORDER BY call_count DESC, tool_name ASC

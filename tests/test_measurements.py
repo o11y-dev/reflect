@@ -288,6 +288,26 @@ def test_scoped_boundary_reads_skip_irrelevant_history_and_preserve_empty_full_s
     assert len(boundary_reads) == 164
 
 
+def test_observed_activity_skips_context_boundary_reads(conn, monkeypatch):
+    from reflect.views import measurements
+
+    main_turns(conn)
+    session(conn, "context")
+    step(conn, "context", "context-prompt", "2026-11-01T09:00:00Z", "UserPromptSubmit")
+    step(conn, "context", "context-stop", "2026-11-01T11:00:00Z", "Stop")
+    step(conn, "context", "context-activity", "2026-11-01T10:05:00Z", "OtherEvent")
+    original = measurements._rows
+
+    def reject_context_boundaries(db, sql, params=None):
+        if "reflect.turn.terminal" in sql:
+            assert "context" not in params
+        return original(db, sql, params)
+
+    monkeypatch.setattr(measurements, "_rows", reject_context_boundaries)
+    view = build_measurements(conn, session_ids={"s1"}, include_turns=True)
+    assert view.turns[1].idle_before_ms is None
+
+
 def test_context_extents_keep_submillisecond_and_python_iso_timestamps(conn):
     main_turns(conn)
     conn.execute("UPDATE steps SET started_at=?,ended_at=? WHERE id='stop1'",

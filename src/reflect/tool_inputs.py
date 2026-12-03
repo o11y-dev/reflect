@@ -1,6 +1,6 @@
 """Read literal tool invocations from captured inputs; never execute captured code.
 
-Only straight-line ``text(await tools.name(literal));`` wrappers are supported.
+Only complete, literal sequential calls and ordered Promise batches are supported.
 Computed arguments, branches, loops and incomplete captures remain opaque. Child
 results are paired only when the complete output contains one result per call.
 Derived observations still reference the owning canonical tool call.
@@ -19,6 +19,8 @@ _START = re.compile(r'\s*text\(\s*await\s+tools\.([A-Za-z_]\w*)\s*\(')
 _END = re.compile(r'\s*\)\s*\)\s*;?')
 _KEY = re.compile(r'[A-Za-z_]\w*')
 _DECODER = json.JSONDecoder()
+_TEMPLATE = re.compile(r'`((?:[^`\\$]|\$(?!\{)|\\[`\\$nrt])*)`')
+_TEMPLATE_ESCAPES = {'n': '\n', 'r': '\r', 't': '\t', '`': '`', '\\': '\\', '$': '$'}
 
 
 def _object(value: object) -> dict:
@@ -33,6 +35,13 @@ def _object(value: object) -> dict:
 
 def _literal(code: str, position: int) -> tuple[Any, int]:
     position += len(code[position:]) - len(code[position:].lstrip())
+    if code[position:position + 1] == '`':
+        match = _TEMPLATE.match(code, position)
+        if not match:
+            raise ValueError('unsupported template expression or escape')
+        template = match[1].replace('\r\n', '\n').replace('\r', '\n')
+        value = re.sub(r'\\(.)', lambda escape: _TEMPLATE_ESCAPES[escape[1]], template)
+        return value, match.end()
     if code[position:position + 1] != '{':
         return _DECODER.raw_decode(code, position)
     position += 1
@@ -85,6 +94,41 @@ def _results(value: object) -> list[dict]:
     return values
 
 
+_BATCH = re.compile(r'\s*text\(\s*await\s+Promise\.(allSettled|all)\(\s*\[')
+_BATCH_CALL = re.compile(r'\s*tools\.([A-Za-z_]\w*)\s*\(')
+_BATCH_END = re.compile(r'\s*\]\s*\)\s*\)\s*;?\s*\Z')
+_ASSIGNED = re.compile(r'\s*const\s+([A-Za-z_]\w*)\s*=\s*await\s+tools\.([A-Za-z_]\w*)\s*\(')
+
+
+def _batch_results(output, settled):
+    # The harness wraps stdout in content blocks. Promise results are positional.
+    if isinstance(output, str):
+        with suppress(ValueError):
+            output = json.loads(output)
+    if isinstance(output, list) and output and all(isinstance(x, dict) and 'text' in x and 'type' in x for x in output):
+        output = '\n'.join(str(x['text']) for x in output)
+    if isinstance(output, str):
+        if output.startswith('Script completed') and '\nOutput:\n' in output:
+            output = output.split('\nOutput:\n', 1)[1]
+        try:
+            output = json.loads(output)
+        except ValueError:
+            return []
+    if not isinstance(output, list) or not all(isinstance(x, dict) for x in output):
+        return []
+    if not settled:
+        return output
+    results = []
+    for item in output:
+        if item.get('status') == 'rejected':
+            results.append({'isError': True})
+        elif item.get('status') == 'fulfilled' and isinstance(item.get('value'), dict):
+            results.append(item['value'])
+        else:
+            return []
+    return results
+
+
 def tool_invocations(row: dict[str, Any]) -> list[dict[str, Any]]:
     """Return direct input or explicit wrapper children with isolated results."""
     attrs = _object(row.get('raw_attrs_json'))
@@ -92,22 +136,48 @@ def tool_invocations(row: dict[str, Any]) -> list[dict[str, Any]]:
     if str(row.get('tool_name') or '').rsplit('__', 1)[-1].rsplit('.', 1)[-1] != 'exec' or not isinstance(code, str) or len(code) > _LIMIT:
         return [row]
     calls, position = [], 0
+    output = attrs.get('gen_ai.client.tool.output') or row.get('output_preview_redacted')
+    batch = _BATCH.match(code)
     try:
-        while code[position:].strip():
-            match = _START.match(code, position)
-            if not match:
-                return [row]
-            arguments, end = _literal(code, match.end())
-            suffix = _END.match(code, end)
-            if not suffix:
-                return [row]
-            calls.append((match.group(1), arguments))
-            position = suffix.end()
+        if batch:
+            position = batch.end()
+            while True:
+                match = _BATCH_CALL.match(code, position)
+                if not match:
+                    return [row]
+                arguments, end = _literal(code, match.end())
+                close = re.compile(r'\s*\)\s*').match(code, end)
+                if not close:
+                    return [row]
+                calls.append((match[1], arguments))
+                position = close.end()
+                if _BATCH_END.match(code, position):
+                    break
+                if code[position:position+1] != ',':
+                    return [row]
+                position += 1
+                if _BATCH_END.match(code, position):
+                    break
+            results = _batch_results(output, batch[1] == 'allSettled')
+        else:
+            while code[position:].strip():
+                match = _START.match(code, position)
+                assign = None if match else _ASSIGNED.match(code, position)
+                if not match and not assign:
+                    return [row]
+                arguments, end = _literal(code, (match or assign).end())
+                suffix = (_END if match else re.compile(
+                    r'\s*\)\s*;\s*text\(\s*' + re.escape(assign[1]) + r'\s*\)\s*;?'
+                )).match(code, end)
+                if not suffix:
+                    return [row]
+                calls.append((match[1] if match else assign[2], arguments))
+                position = suffix.end()
+            results = _results(output)
     except (ValueError, RecursionError):
         return [row]
     if not calls:
         return [row]
-    results = _results(attrs.get('gen_ai.client.tool.output') or row.get('output_preview_redacted'))
     if len(results) != len(calls):
         return [row]
     projected = []
@@ -118,12 +188,15 @@ def tool_invocations(row: dict[str, Any]) -> list[dict[str, Any]]:
         child_attrs = {key: value for key, value in attrs.items() if not any(part in key for part in ('tool.', 'command', 'exit', 'error'))}
         child_attrs['gen_ai.client.tool.input'] = arguments
         child_attrs['reflect.tool.wrapper_index'] = index
+        if batch and len(calls) > 1:
+            child_attrs['reflect.tool.parallel_batch'] = True
         if code is not None:
             child_attrs['process.exit.code'] = code
         projected.append({**row, 'tool_name': name, 'raw_attrs_json': child_attrs,
                           'input_preview_redacted': json.dumps(arguments),
                           'output_preview_redacted': json.dumps(result) if result else None,
-                          'status': 'ok' if code == 0 else 'error' if code is not None else 'unknown',
+                          'status': 'error' if result.get('isError') is True or code not in (None, 0) else
+                                    'ok' if code == 0 or result.get('isError') is False else 'unknown',
                           'wrapper_index': index})
     return projected
 
