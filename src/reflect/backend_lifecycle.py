@@ -45,8 +45,13 @@ class BackendLocator:
 
     @contextmanager
     def _startup_lock(self):
-        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with (self.directory / 'backend-start.lock').open('a+b') as handle:
+        path = self.directory / 'backend-start.lock'
+        try:
+            handle = path.open('rb')
+        except FileNotFoundError:
+            self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            handle = path.open('a+b')
+        with handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             yield
 
@@ -54,7 +59,6 @@ class BackendLocator:
         from reflect.report_server import ReportServerConfig, ReportServerDaemon
 
         with self._startup_lock():
-            token = instance_token(self.db_path)
             default_dir = Path(os.environ.get('REFLECT_HOME', Path.home() / '.reflect')).expanduser() / 'state'
             port = 8765
             if self.directory != default_dir:
@@ -69,7 +73,9 @@ class BackendLocator:
                 if status.db_path.resolve() != self.db_path:
                     raise RuntimeError('Running backend belongs to another database')
                 url = status.url.split('/?', 1)[0]
+                token = (self.directory / 'backend.token').read_text().strip()
             else:
+                token = instance_token(self.db_path)
                 daemon.start()
                 url = f'http://127.0.0.1:{port}'
             endpoint = BackendEndpoint(url, token, str(self.db_path))

@@ -69,8 +69,8 @@ def install_backend(app, runner: BackendJobRunner, *, token: str, port: int) -> 
         return response
 
     @app.get('/api/jobs')
-    async def list_jobs(limit: int = 100):
-        return {'jobs': [job.response() for job in await asyncio.to_thread(runner.jobs.list, limit=limit)]}
+    async def list_jobs(limit: int = 100, kind: str | None = None):
+        return {'jobs': [job.response() for job in await asyncio.to_thread(runner.jobs.list, limit=limit, kind=kind)]}
 
     @app.get('/api/jobs/{job_id}')
     async def get_job(job_id: str):

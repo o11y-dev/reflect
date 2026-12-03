@@ -157,8 +157,10 @@ class DashboardImprovementAdapter:
         status: str | None,
         include_stale: bool,
         limit: int,
+        offset: int = 0,
     ) -> dict[str, object]:
         lifecycle = SkillLifecycleState(status) if status else None
+        limit = max(1, min(limit, 500))
         with self._service() as service:
             # The read-only connection pins readiness and registry rows in one
             # transaction. Package history remains browsable during derivation.
@@ -168,21 +170,23 @@ class DashboardImprovementAdapter:
                 lifecycle=lifecycle,
                 include_stale=include_stale,
                 limit=limit,
+                offset=offset,
+                prioritize_pending_review=True,
             )
         if lifecycle:
             total_count = counts_by_lifecycle.get(lifecycle.value, 0)
-        elif include_stale:
-            total_count = sum(counts_by_lifecycle.values())
         else:
-            total_count = sum(
-                counts_by_lifecycle.get(item.value, 0)
-                for item in (SkillLifecycleState.ACTIVE, SkillLifecycleState.PENDING)
-            )
+            total_count = sum(counts_by_lifecycle.values())
+            if not include_stale:
+                total_count -= counts_by_lifecycle.get(SkillLifecycleState.STALE.value, 0)
         skills = [record.model_dump(mode="json") for record in records]
         payload = {
             "analysis_state": "pending" if pending else "ready",
             "skills": skills,
             "total_count": total_count,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(skills) < total_count,
             "archived_count": counts_by_lifecycle.get(SkillLifecycleState.STALE.value, 0),
             "counts_by_lifecycle": counts_by_lifecycle,
         }
@@ -191,7 +195,7 @@ class DashboardImprovementAdapter:
     def skill(self, skill_id: str) -> dict[str, object]:
         with self._service() as service:
             pending = snapshot_incomplete(service.conn)
-            record = service.skills.show(skill_id, recorded_only=pending)
+            record = service.skills.show(skill_id, recorded_only=pending, include_pending_review=True)
         detail = record.model_dump(mode="json")
         detail["analysis_state"] = "pending" if pending else "ready"
         if pending:

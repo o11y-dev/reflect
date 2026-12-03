@@ -717,6 +717,77 @@ body:has(.ledger-dialog[open]){overflow:hidden}
   .ledger-dialog{inset:auto 0 0;width:100%;height:min(88dvh,880px);border-width:1px 0 0;border-radius:8px 8px 0 0}
   .ledger-dialog-head,.ledger-dialog-body,.ledger-dialog-actions{padding-inline:14px}
 }
+.skill-heading-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#skill-discovery-toggle[hidden]{display:none}
+.skill-discovery-fields{display:grid;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));gap:12px;margin:14px 0 8px}
+.skill-discovery-fields .workflow-filter-field{min-width:0}
+.skill-discovery-fields input::placeholder{color:var(--text-3)}
+#skill-discovery-run{margin-top:10px}
+#skill-discovery p:empty,#skill-discovery-job:empty{display:none}
+.skill-discovery-job{margin-top:12px}
+.skill-discovery-job p{overflow-wrap:anywhere}
+.skill-discovery-results{list-style:none;padding:0;margin:8px 0 0}
+.skill-discovery-results li{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.skill-discovery-results .ledger-button{min-height:36px}
+.discovery-evidence{margin-bottom:14px}
+.discovery-evidence-actions{display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:700px){.skill-discovery-fields{grid-template-columns:1fr}}
+
+/* Skills library */
+#skill-registry-section { padding:0; overflow:hidden }
+.skill-library-controls { padding:18px 20px 12px }
+.skill-library-views { display:flex; gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--glass-border) }
+.skill-library-views button { display:inline-flex; gap:7px; align-items:center; padding:9px 8px 12px; background:none; color:var(--text-2); border:0; border-bottom:2px solid transparent; font:inherit; font-weight:600; cursor:pointer }
+.skill-library-views button[aria-pressed="true"] { color:var(--text); border-bottom-color:var(--signal,#f28a1a) }
+.skill-library-views button:hover { color:var(--text) }
+.skill-library-views button span { font-size:11px; padding:1px 6px; border-radius:5px; background:var(--surface2); font-variant-numeric:tabular-nums }
+.skill-library-views button[aria-pressed="true"] span { background:rgba(242,138,26,.15); color:#ffc181 }
+.skill-library-views button:focus-visible,.skill-pages button:focus-visible { outline:2px solid var(--signal,#f28a1a); outline-offset:-2px }
+.skill-library-tools { display:flex; justify-content:space-between; gap:14px; align-items:end; margin-top:16px }
+.skill-library-tools .workflow-filter-field:first-child { width:min(100%,26rem) }
+.skill-library-tools label { text-transform:none; letter-spacing:normal; font-size:12px; color:var(--text-2) }
+.skill-library-summary { padding:0 20px 10px; font-size:12px; color:var(--text-2) }
+.skill-library-summary:empty { padding:0 }
+#skill-registry .analysis-table-scroll { border:0; border-radius:0 }
+#skill-registry .analysis-table td,#skill-registry .analysis-table th { padding:12px 16px }
+#skill-registry .analysis-table thead th { background:var(--surface2) }
+#skill-registry .analysis-table tbody th { width:42%; min-width:0; max-width:36rem }
+#skill-registry .skill-name { font-size:14px; overflow-wrap:anywhere }
+.skill-description { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--text-2) }
+.skill-row-meta { display:block; margin-top:5px; font-size:11px; color:var(--muted) }
+.skill-state { display:inline-flex; align-items:center; gap:7px; font-weight:600; white-space:nowrap }
+.skill-state.suggested { color:#ffc181 }
+.skill-state.suggested::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--signal,#f28a1a) }
+#skill-registry .skill-review-action { border:1px solid rgba(242,138,26,.45); color:#ffc181; background:rgba(242,138,26,.08) }
+#skill-registry .skill-review-action:hover { background:rgba(242,138,26,.17) }
+.skill-pages { display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:12px 20px; border-top:1px solid var(--glass-border); font-size:12px }
+.skill-pages[hidden] { display:none }
+@media (max-width:760px) {
+  .skill-library-controls { padding:12px }
+  .skill-library-summary { padding-inline:12px }
+  .skill-library-views { gap:2px }
+  .skill-library-views button { font-size:13px; padding-inline:5px }
+  .skill-library-tools { flex-wrap:wrap; gap:10px }
+  .skill-library-tools .workflow-filter-field { min-width:0; flex:1 1 135px }
+  #skill-registry .analysis-table thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+  #skill-registry .analysis-table,#skill-registry .analysis-table tbody { display:block }
+  #skill-registry .analysis-summary { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; border-top:1px solid var(--glass-border); padding:14px }
+  #skill-registry .analysis-summary th,#skill-registry .analysis-summary td { padding:0; border:0; min-width:0; width:auto; max-width:none }
+  #skill-registry .analysis-summary th { grid-column:1 / -1 }
+  #skill-registry .analysis-summary td:nth-child(2) { grid-column:1; grid-row:2 }
+  #skill-registry .analysis-summary td:last-child { grid-column:2; grid-row:2; text-align:right }
+  #skill-registry .analysis-summary td:nth-child(3)::before,#skill-registry .analysis-summary td:nth-child(4)::before { display:block; color:var(--muted); font-size:11px }
+  #skill-registry .analysis-summary td:nth-child(3)::before { content:"References" }
+  #skill-registry .analysis-summary td:nth-child(4)::before { content:"Impact checks" }
+}
+
+#skill-discovery:has(.discovery-history):has(form[hidden]) .product-section-title#skill-discovery-heading { display:none }
+#skill-discovery:has(form[hidden]) .skill-discovery-job { margin-top:0; border:0; padding-top:0 }
+.discovery-history summary { cursor:pointer; font-weight:600; font-size:13px; color:var(--text) }
+.discovery-history summary span { margin-left:10px; font-size:12px; font-weight:500; color:var(--text-2) }
+.discovery-history summary:focus-visible { outline:2px solid var(--signal,#f28a1a); outline-offset:3px }
+#skill-registry .ledger-button { color:var(--text-2) }
+#skill-registry .skill-review-action { color:#ffc181 }
 /* ── Chart wrappers ──────────────────────────────────────── */
 .chart-box{position:relative}
 .explore-view-status{padding:18px;border-color:rgba(242,138,26,.28);background:rgba(242,138,26,.055);color:var(--text-2);font-size:13px;line-height:1.5}
@@ -2909,10 +2980,6 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
     <div class="workflow-filter-field"><label for="workflow-status-filter">State</label><select id="workflow-status-filter"><option value="reviewable">Current suggestions &amp; active</option><option value="history">History</option><option value="all">All states</option><option value="pending">Suggestions</option><option value="approved">Approved</option><option value="active">Active</option><option value="rolled_back">Rolled Back</option><option value="stale">Retired suggestions</option><option value="rejected">Dismissed / rejected</option></select></div>
     <div class="workflow-filter-summary" id="workflow-filter-summary" aria-live="polite"></div>
   </div>
-  <div class="workflow-toolbar" id="skill-scope-controls" aria-label="Skill filters" hidden>
-      <div class="workflow-filter-field skill-search-field"><label for="skill-search">Search skills</label><input id="skill-search" type="search" placeholder="Name, purpose, agent, state, or installation…" autocomplete="off" spellcheck="false" aria-controls="skill-registry"/></div>
-      <div class="workflow-filter-summary" id="skill-filter-summary" aria-live="polite"></div>
-    </div>
   <p class="section-scope-note" id="section-scope-note"></p>
   <p class="section-scope-note" id="inactive-scope" hidden></p>
 </aside>
@@ -3174,15 +3241,44 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 <!-- ════════════════════ SKILL REGISTRY ════════════════════ -->
 <div class="tab-panel" id="tab-skills" role="tabpanel" aria-labelledby="tab-button-skills" hidden>
   <div class="product-hero view-intro">
-    <div><h2>Skills Registry</h2><p>Inspect skill versions, installations, and recorded use.</p><p class="view-scope">Reference counts cover all captured history.</p></div>
-    <div class="product-count" id="skill-count">0<small>registry entries</small></div>
-  </div>
-  <section class="panel product-section" id="skill-registry-section">
-    <div class="product-section-head">
-      <div><h3 class="product-section-title">Available Procedures</h3><p class="product-section-copy">See what is installed, where skills were referenced, and which have evidence of better outcomes. A recorded reference alone does not prove a skill was followed.</p></div>
+    <div><h2>Skills</h2><p>Review suggestions and track the skills you use.</p></div>
+    <div class="skill-heading-actions">
+      <button type="button" class="ledger-button primary" id="skill-discovery-toggle" aria-controls="skill-discovery-form" aria-expanded="false" hidden>Discover skills</button>
+      <div class="product-count" id="skill-count">0<small>registry entries</small></div>
     </div>
-
-    <div class="workflow-list" id="skill-registry" aria-live="polite"></div>
+  </div>
+  <section class="panel product-section" id="skill-discovery" aria-labelledby="skill-discovery-heading" hidden>
+    <h3 class="product-section-title" id="skill-discovery-heading">Skill discovery</h3>
+    <form id="skill-discovery-form" hidden>
+      <p class="product-section-copy">Use a local agent CLI to find reusable procedures in this project’s captured sessions. Review drafts before enabling them.</p>
+      <div class="skill-discovery-fields">
+        <div class="workflow-filter-field"><label for="skill-discovery-project">Project folder</label><input id="skill-discovery-project" placeholder="/path/to/project" autocomplete="off" spellcheck="false" required></div>
+        <div class="workflow-filter-field"><label for="skill-discovery-period">Evidence window</label><select id="skill-discovery-period"><option value="day">Past day</option><option value="week" selected>Past week</option><option value="month">Past month</option><option value="all">All time</option></select></div>
+        <div class="workflow-filter-field"><label for="skill-discovery-harness">Agent CLI</label><select id="skill-discovery-harness" aria-describedby="skill-discovery-harness-status" required disabled><option value="">Checking agent CLIs…</option></select></div>
+      </div>
+      <p class="product-section-copy" id="skill-discovery-harness-status" role="status"></p>
+      <button class="ledger-button primary" id="skill-discovery-run" type="submit" disabled>Run discovery</button>
+      <p class="product-section-copy" id="skill-discovery-form-status" role="status"></p>
+    </form>
+    <div id="skill-discovery-job" class="skill-discovery-job" aria-label="Latest discovery run"></div>
+    <p class="product-section-copy" id="skill-discovery-job-status" role="status"></p>
+    <p class="product-section-copy" id="skill-discovery-action-status" role="status"></p>
+  </section>
+  <section class="panel product-section" id="skill-registry-section">
+    <div class="skill-library-controls" id="skill-scope-controls">
+      <div class="skill-library-views" role="group" aria-label="Filter skills">
+        <button type="button" data-skill-view="all" aria-pressed="true">All skills <span>—</span></button>
+        <button type="button" data-skill-view="suggestions" aria-pressed="false">Suggestions <span>—</span></button>
+        <button type="button" data-skill-view="installed" aria-pressed="false">Installed <span>—</span></button>
+      </div>
+      <div class="skill-library-tools">
+        <div class="workflow-filter-field"><label for="skill-search">Search skills</label><input id="skill-search" type="search" placeholder="Name, purpose or agent" autocomplete="off" spellcheck="false" aria-controls="skill-registry"></div>
+        <div class="workflow-filter-field"><label for="skill-order">Sort by</label><select id="skill-order" aria-controls="skill-registry"><option value="priority">Suggestions first</option><option value="updated">Recently updated</option><option value="usage">Most referenced</option><option value="name">Name (A–Z)</option></select></div>
+      </div>
+    </div>
+    <div class="skill-library-summary" id="skill-filter-summary" aria-live="polite"></div>
+    <div class="workflow-list" id="skill-registry"></div>
+    <nav class="skill-pages" id="skill-pages" aria-label="Skill pages" hidden><button type="button" class="ledger-button">Previous</button><span></span><button type="button" class="ledger-button">Next</button></nav>
   </section>
 </div>
 
@@ -3853,7 +3949,7 @@ async function loadDashboardData(){
             return {sql_backed:true, _unpublishedNavigation:true, snapshot_completed_at:null,
               sessions:[], sqlite:{tabs:{}}};
           }
-          if (pending.reason !== 'reading' && ['inbox','skills','workflows','impact'].includes(params.get('tab')) && reportSupportsServerFiltering()) {
+          if (['inbox','skills','workflows','impact'].includes(params.get('tab')) && reportSupportsServerFiltering()) {
             return {sql_backed:true, _unpublishedNavigation:true, snapshot_completed_at:null,
               sessions:[], sqlite:{tabs:{}}};
           }
@@ -3923,10 +4019,8 @@ async function loadDashboardData(){
   }
 }
 
-async function loadImprovementData(onResource = null){
-  if (!dashboardDocumentActive || !D || !D.sql_backed || (!isStaticDemo() && !reportSupportsServerFiltering())) return IMPROVEMENT_DATA;
-  const sequence = loadImprovementData.sequence = (loadImprovementData.sequence || 0) + 1;
-  const result = {...IMPROVEMENT_DATA, resources:{...IMPROVEMENT_DATA.resources}};
+async function loadImprovementData(names, onResource){
+  if (!dashboardDocumentActive || !D?.sql_backed || (!isStaticDemo() && !reportSupportsServerFiltering())) return IMPROVEMENT_DATA;
   const requests = [
     ['findings', '/api/findings', payload => ({
       ...payload,
@@ -3939,7 +4033,7 @@ async function loadImprovementData(onResource = null){
     ['impact', '/api/impact', payload => ({measurements:payload.impact_checks || []})],
     ['rules', '/api/rules', payload => ({rules:payload.rules || [], rule_extension:payload.extension || {}})],
     ['loops', '/api/loops', payload => ({loops:payload.loops || []})],
-    ['skills', '/api/skills?limit=500', payload => ({
+    ['skills', '/api/skills?limit=500&include_stale=true', payload => ({
       skills:payload.skills || [],
       skill_total_count:Number(payload.total_count ?? (payload.skills || []).length),
       skill_archived_count:Number(payload.archived_count || 0),
@@ -3948,51 +4042,70 @@ async function loadImprovementData(onResource = null){
       skill_evidence_state:payload.evidence_state || null,
     })],
   ];
-  for (const [name] of requests) {
-    result.resources[name] ||= {state:'preparing',loaded:false,loaded_at:null};
-  }
-  const publish = name => {
-    if (sequence === loadImprovementData.sequence && onResource) {
-      onResource({...result, resources:{...result.resources}}, name);
-    }
-  };
-  publish(null);
-  await Promise.all(requests.map(async ([name, url, project]) => {
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 5000);
+  await Promise.all(requests.filter(([name]) => names.includes(name)).map(([name, url, project]) => {
+    if (improvementReads.has(name)) return improvementReads.get(name).promise;
+    const controller = new AbortController();
+    const read = {controller};
+    improvementReads.set(name, read);
+    read.promise = (async () => {
+      let timeout = window.setTimeout(() => controller.abort(), 5000);
       const requestOptions = {headers:{Accept:'application/json'},signal:controller.signal};
       const loaded_at = IMPROVEMENT_DATA.resources?.[name]?.loaded_at ?? null;
       const previous = IMPROVEMENT_DATA.resources?.[name];
       const loaded = Boolean(previous?.loaded || loaded_at || ['ready','stale'].includes(previous?.state));
+      let fields = {};
+      let resource = {...previous, state:'error', loaded_at, loaded};
       try {
         const response = await reportReadResponse(url, requestOptions);
         const payload = await response.json();
-        if (!response.ok) {
-          result.resources[name] = {
-            ...previous,
-            state:response.status === 503 && payload.state === 'preparing' ? 'preparing' : 'error',
-            loaded_at,
-            loaded,
+        if (response.ok) {
+          if (name === 'skills' && payload.has_more) {
+            const rows = new Map(payload.skills.map(item => [item.id,item]));
+            let offset = payload.skills.length;
+            while (offset < payload.total_count) {
+              window.clearTimeout(timeout);
+              timeout = window.setTimeout(() => controller.abort(), 5000);
+              const next = await reportReadResponse(url + '&offset=' + offset, requestOptions);
+              if (!next.ok) throw new Error('Skill registry page unavailable');
+              const page = await next.json();
+              if (page.offset !== offset || !page.skills?.length || page.total_count !== payload.total_count ||
+                  page.publication?.generation !== payload.publication?.generation) throw new Error('Skill registry changed during loading');
+              page.skills.forEach(item => rows.set(item.id,item));
+              offset += page.skills.length;
+            }
+            if (rows.size !== payload.total_count) throw new Error('Incomplete skill registry');
+            payload.skills = [...rows.values()];
+          }
+          fields = project(payload);
+          resource = {
+            state:['stale','recorded'].includes(payload.publication?.state) ? payload.publication.state : 'ready',
+            loaded:true,
+            loaded_at:payload.publication?.snapshot_completed_at || payload.snapshot_completed_at
+              || payload.publication?.loaded_at || (payload.publication?.state === 'stale' ? null : new Date().toISOString()),
+            publication:{...payload.publication,
+              snapshot_completed_at:payload.publication?.snapshot_completed_at || payload.snapshot_completed_at || null},
           };
-          return;
-        }
-        Object.assign(result, project(payload));
-        result.resources[name] = {
-          state:['stale','recorded'].includes(payload.publication?.state) ? payload.publication.state : 'ready',
-          loaded:true,
-          loaded_at:payload.publication?.snapshot_completed_at || payload.snapshot_completed_at
-            || payload.publication?.loaded_at || (payload.publication?.state === 'stale' ? null : new Date().toISOString()),
-          publication:{...payload.publication,
-            snapshot_completed_at:payload.publication?.snapshot_completed_at || payload.snapshot_completed_at || null},
-        };
+        } else if (response.status === 503 && payload.state === 'preparing') resource.state = 'preparing';
       } catch {
-        result.resources[name] = {...previous, state:'error', loaded_at, loaded};
+        // Keep the last successful payload for this resource.
       } finally {
         window.clearTimeout(timeout);
-        publish(name);
       }
-    }));
-  return sequence === loadImprovementData.sequence ? result : IMPROVEMENT_DATA;
+      if (improvementReads.get(name) !== read) return;
+      improvementReads.delete(name);
+      IMPROVEMENT_DATA = {...IMPROVEMENT_DATA, ...fields, resources:{...IMPROVEMENT_DATA.resources,[name]:resource}};
+      onResource?.(IMPROVEMENT_DATA, name);
+    })();
+    return read.promise;
+  }));
+  return IMPROVEMENT_DATA;
+}
+const improvementReads = new Map();
+
+function invalidateImprovementData(){
+  for (const read of improvementReads.values()) read.controller.abort();
+  improvementReads.clear();
+  for (const resource of Object.values(IMPROVEMENT_DATA.resources || {})) resource.state = 'preparing';
 }
 
 function updateUrlParams(mutator, {mode = 'replace', state = null} = {}){
@@ -4041,13 +4154,6 @@ async function initApp(){
     renderDashboardError('sample-unavailable', error.message);
     return;
   }
-  let improvementSurfacesReady = false;
-  // The core dashboard is usable immediately; each analysis panel publishes
-  // independently as its bounded read completes.
-  loadImprovementData(partial => {
-    IMPROVEMENT_DATA = partial;
-    if (improvementSurfacesReady) buildImprovementSurfaces();
-  }).catch(() => {});
   const demoBadge = document.getElementById('demo-badge');
   const isLocalApiReport = isLocalDashboard() && reportSupportsServerFiltering();
   if (isLocalApiReport) {
@@ -4311,6 +4417,7 @@ async function ledgerRequest(url, {method = 'GET', body} = {}){
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = new Error(payload.error || `Request failed (${response.status})`);
+      error.status = response.status;
       error.candidateId = payload.candidate_id;
       throw error;
     }
@@ -4323,31 +4430,36 @@ async function ledgerRequest(url, {method = 'GET', body} = {}){
   }
 }
 
-let improvementRequest = null;
-async function refreshImprovementSurfaces(){
-  if (improvementRequest) return improvementRequest;
-  improvementRequest = (async () => {
-    IMPROVEMENT_DATA = await loadImprovementData((partial, name) => {
-      IMPROVEMENT_DATA = partial;
-      buildImprovementSurfaces();
-      refreshOpenLedger(name, partial.resources?.[name]);
-    });
-    buildImprovementSurfaces();
-  })().finally(() => {improvementRequest = null;});
-  return improvementRequest;
+const improvementTabResources = {
+  inbox:['findings','loops'], workflows:['workflows','impact'], skills:['skills'], impact:['impact','workflows'],
+};
+function visibleImprovementResources(tab){
+  if (tab === 'explore' && activeExploreView === 'context') return ['rules'];
+  return improvementTabResources[tab] || [];
 }
 
-const improvementTabs = new Set(['inbox', 'workflows', 'skills', 'impact']);
+function refreshImprovementSurfaces(tab = document.querySelector('.tab.active')?.dataset.tab){
+  const resources = new Set(visibleImprovementResources(tab));
+  const inspection = ledgerDialog.open && ledgerDialog.inspection;
+  if (inspection?.pending) {
+    const resource = {workflow:'workflows', skill:'skills', impact:'impact'}[inspection.kind];
+    if (resource) resources.add(resource);
+  }
+  const names = [...resources].filter(name =>
+    IMPROVEMENT_DATA.resources?.[name]?.state !== 'ready'
+    || (name === 'skills' && IMPROVEMENT_DATA.skill_analysis_state === 'pending'));
+  if (!names.length) return Promise.resolve();
+  return loadImprovementData(names, (partial, name) => {
+    buildImprovementSurfaces();
+    refreshOpenLedger(name, partial.resources[name]);
+  });
+}
+
 document.addEventListener('reflect-status-polled', () => {
   if (!dashboardDocumentActive || document.visibilityState === 'hidden') return;
-  if (currentParams().get('tab') === 'explore') {
-    hydrateExploreView(activeExploreView, {poll:true}).catch(() => {});
-    return;
-  }
-  if (!improvementTabs.has(currentParams().get('tab'))) return;
-  if (IMPROVEMENT_DATA.skill_analysis_state === 'pending' || Object.values(IMPROVEMENT_DATA.resources || {}).some(resource => resource.state !== 'ready')) {
-    refreshImprovementSurfaces().catch(() => {});
-  }
+  const tab = document.querySelector('.tab.active')?.dataset.tab;
+  if (tab === 'explore') hydrateExploreView(activeExploreView, {poll:true}).catch(() => {});
+  refreshImprovementSurfaces(tab).catch(() => {});
 });
 
 const workflowDateFormatter = new Intl.DateTimeFormat(navigator.language || undefined, {
@@ -4401,13 +4513,15 @@ function skillAvailabilityPresentation(skill, installations = null){
     : (Array.isArray(skill?.installation_targets) ? skill.installation_targets.map(String) : []);
   const uniqueTargets = [...new Set(targets)];
   const lifecycle = String(skill?.lifecycle_state || '');
-  if (lifecycle === 'pending') return {kind:'pending', label:'Pending review', detail:'Not installed'};
   if (uniqueTargets.includes('codex')) return {kind:'codex', label:'Available in Codex', detail:'Codex installation detected'};
   if (uniqueTargets.includes('repository')) return {kind:'repository', label:'Available in workspace', detail:'Repository or shared-agent installation detected'};
   if (uniqueTargets.length) {
     const names = uniqueTargets.map(skillTargetLabel);
     return {kind:'other-agent', label:names.length === 1 ? `Available in ${names[0]}` : 'Available to other agents', detail:names.join(', ')};
   }
+  if (skill?.pending_workflow_candidate_id && skill.pending_workflow_candidate_status === 'pending') return {kind:'pending', label:'Suggestion', detail:'Pending review'};
+  if (lifecycle === 'rejected') return {kind:'archived', label:'Dismissed', detail:'Dismissed suggestion'};
+  if (lifecycle === 'pending') return {kind:'pending', label:'Draft', detail:'No active installation'};
   if (!Number(skill?.version_count || 0) && Number(skill?.usage_count || 0)) return {kind:'telemetry', label:'Telemetry only', detail:'Observed historically; no package is installed'};
   if (lifecycle === 'stale' || lifecycle === 'retired') return {kind:'archived', label:'Archived', detail:'No active installation'};
   return {kind:'unavailable', label:'Not installed', detail:'Registry record only'};
@@ -4427,6 +4541,7 @@ function skillMatchesSearch(skill, query){
     skill?.current_version_status,
     skill?.source_agent,
     ...(skill?.installation_targets || []).map(skillTargetLabel),
+    skill.pending_workflow_candidate_id && skill.pending_workflow_candidate_status === 'pending' ? 'suggestion pending review' : '',
     availability.label,
     availability.detail,
   ].filter(Boolean).join(' ').toLocaleLowerCase();
@@ -4583,6 +4698,37 @@ function staleEvidenceNotice(...payloads){
     ? 'Historical analysis is pending; an explicit historical refresh is required.'
     : 'Current analysis is pending. Review again after refresh.';
   return `${recordedNotice}<div class="review-warning" role="status"><strong>Historical evidence.</strong> ${escHtml(timestamps.join('; '))}. ${escHtml(pending)}</div>`;
+}
+
+function renderDiscoveryEvidence(content){
+  if (content.source?.rule_id !== 'discovered_reusable_workflow') return '';
+  const evidence = content.evidence || {};
+  const invocations = evidence.invocations || [];
+  const examples = evidence.examples || [];
+  const sessions = evidence.session_ids || [];
+  if (!sessions.length) return '';
+  const sourceLink = (sessionId, focus, label) => `<a class="ledger-button" href="${escHtml(sessionInspectionUrl({session_id:sessionId,evidence_focus_id:focus}))}">${escHtml(label)}</a>`;
+  const graphLink = sessionId => {
+    const url = new URL(sessionInspectionUrl({session_id:sessionId}), window.location.href);
+    ['q','agents','agent','model','status'].forEach(key => url.searchParams.delete(key));
+    for (const [key, value] of Object.entries({tab:'explore',view:'graph',range:'all'})) url.searchParams.set(key,value);
+    return `<a class="ledger-button" href="${escHtml(url.pathname + url.search)}">Open session graph</a>`;
+  };
+  const checkExamples = examples.map(example => {
+    const checks = (example.checks || []).filter(check => check.invocation_id || check.step_id);
+    return `<li><div><strong>Checks ${escHtml(humanizeLedgerLabel(example.verification || 'unknown'))}</strong><p class="product-section-copy">Task ${escHtml(compactLedgerId(example.execution_unit_id))}</p></div><div class="discovery-evidence-actions">${checks.length ? checks.map((check, index) => sourceLink(example.session_id, check.invocation_id || check.step_id, `Inspect check ${index + 1}`)).join('') : sourceLink(example.session_id, '', 'Open source session')}${graphLink(example.session_id)}</div></li>`;
+  }).join('');
+  const calls = invocations.map(item => `<li><strong>${escHtml(item.tool)} · ${escHtml(humanizeLedgerLabel(item.status))}</strong>${sourceLink(item.session_id || sessions[0], item.id || item.step_id, 'Inspect invocation')}</li>`).join('');
+  const context = !calls && !checkExamples
+    ? sessions.map(id => `<li>${sourceLink(id, '', 'Open source session')}${graphLink(id)}</li>`).join('')
+    : '';
+  return `<section class="review-panel discovery-evidence">
+    <h3 class="review-panel-title">Why this was suggested</h3>
+    <p class="product-section-copy">${escHtml(evidence.match_explanation || (calls ? 'Captured invocations cited by the draft.' : 'Captured sessions cited by the draft.'))}</p>
+    ${evidence.invocation_check_result ? `<p class="product-section-copy">Captured check result · ${escHtml(humanizeLedgerLabel(evidence.invocation_check_result))}</p>` : ''}
+    <ul class="skill-discovery-results">${calls || checkExamples || context}</ul>
+    ${calls ? graphLink(sessions[0]) : ''}
+  </section>`;
 }
 
 function beginLedgerRead(kind, id, title, projectRoot){
@@ -4950,6 +5096,7 @@ function showWorkflowCreate(context = null){
         slug:submitted.slug.trim(), description:submitted.description.trim(),
         steps:lines('steps'), verification:lines('verification'), abstain_when:lines('abstain_when'),
       }}});
+      invalidateImprovementData();
       IMPROVEMENT_DATA.workflows = [candidate, ...(IMPROVEMENT_DATA.workflows || []).filter(item => item.id !== candidate.id)];
       buildImprovementSurfaces();
       if (ledgerDialog.inspection !== creation || !ledgerDialog.open) return;
@@ -5119,6 +5266,7 @@ async function showWorkflowReview(candidateId, requestedRoot){
           <p class="review-panel-copy">Proposed benefit; this is not a measured outcome.</p>
         </div>
         ${canReview ? `<p class="review-panel-copy" aria-label="Workflow approval summary">${escHtml(projectName)} · ${escHtml(changeLabel)} · ${fmt(Number(ledger.support_execution_unit_count || 0))} comparable tasks. Only the selected project will be changed.</p>` : ''}
+        ${renderDiscoveryEvidence(content)}
         <div class="review-grid workflow-enable-layout">
           <main class="review-stack">
             ${canReview && !isStaticDemo() ? `<section class="review-panel">
@@ -5257,7 +5405,7 @@ async function changeSuggestionDisposition(candidateId, restore, trigger){
   trigger.disabled = true;
   const label = trigger.textContent;
   trigger.textContent = restore ? 'Restoring…' : 'Dismissing…';
-  const status = document.getElementById('workflow-action-status');
+  const status = workflowActionStatus();
   try {
     const result = await ledgerRequest(`/api/workflows/${encodeURIComponent(candidateId)}/${restore ? 'restore' : 'dismiss'}`, {method:'POST'});
     const affected = new Set(result.affected_ids || []);
@@ -5265,8 +5413,7 @@ async function changeSuggestionDisposition(candidateId, restore, trigger){
       if (affected.has(params.get('workflow_row'))) params.delete('workflow_row');
     });
     closeLedgerDialog();
-    // A read started before the mutation must settle before requesting the new inventory.
-    if (improvementRequest) await improvementRequest;
+    invalidateImprovementData();
     await refreshImprovementSurfaces();
     if (status) status.innerHTML = `${restore ? 'Suggestion restored. Its previous review state is preserved.' : 'Suggestion dismissed. It remains in History and can be restored.'} <button type="button" class="ledger-button" data-ledger-action="show-workflow-state" data-state="${restore ? 'reviewable' : 'history'}">${restore ? 'View current workflows' : 'View History'}</button>`;
   } catch (error) {
@@ -5277,6 +5424,11 @@ async function changeSuggestionDisposition(candidateId, restore, trigger){
     trigger.disabled = false;
     trigger.textContent = label;
   }
+}
+
+function workflowActionStatus(){
+  const inSkills = document.querySelector('.tab.active')?.dataset.tab === 'skills';
+  return document.getElementById(inSkills ? 'skill-discovery-action-status' : 'workflow-action-status');
 }
 
 document.addEventListener('click', async event => {
@@ -5304,7 +5456,7 @@ document.addEventListener('click', async event => {
     return showWorkflowReview(candidateId);
   }
   if (action === 'retry-improvements') return refreshImprovementSurfaces();
-  if (action === 'review-workflow') return showWorkflowReview(candidateId);
+  if (action === 'review-workflow') return showWorkflowReview(candidateId, trigger.dataset.projectRoot);
   if (action === 'review-impact-sessions') return showImpactSessions(trigger.dataset.measurementId || '');
   if (action === 'use-unique-name') {
     const input = document.getElementById('workflow-name');
@@ -5353,9 +5505,10 @@ document.addEventListener('click', async event => {
       return;
     }
     closeLedgerDialog();
+    invalidateImprovementData();
     await refreshImprovementSurfaces();
     if (enabledPath) {
-      const status = document.getElementById('workflow-action-status');
+      const status = workflowActionStatus();
       if (status) status.textContent = `Enabled · ${enabledPath}. Future matching sessions can use this skill; impact is not measured yet.`;
     }
   } catch (error) {
@@ -5397,12 +5550,12 @@ document.addEventListener('reflect-snapshot-published', event => {
     event.preventDefault();
     Promise.resolve().then(() => hydrateExploreView(activeExploreView)).catch(() => {});
   }
-  if (improvementTabs.has(currentParams().get('tab'))) {
+  invalidateImprovementData();
+  if (Object.hasOwn(improvementTabResources, document.querySelector('.tab.active')?.dataset.tab)) {
     // Usage can publish while every improvement endpoint is still preparing.
     // Preserve the loaded Inbox instead of reloading into an empty page.
     event.preventDefault();
     if (event.detail?.profile !== 'snapshot') {
-      for (const resource of Object.values(IMPROVEMENT_DATA.resources || {})) resource.state = 'preparing';
       buildImprovementSurfaces();
     }
   }
@@ -5630,6 +5783,255 @@ async function hydrateExploreView(viewName, {retry = false, poll = false} = {}){
     setExploreViewState(viewName, error.preparing ? 'preparing' : 'error', message);
   }
 }
+const discoveryPeriods = {day:'Past day', week:'Past week', month:'Past month', all:'All time'};
+const discoveryJobStates = {
+  queued:'Queued', running:'Running', succeeded:'Completed', failed:'Failed', interrupted:'Interrupted',
+};
+const discoveryStages = {
+  selecting_evidence:'Selecting captured evidence.',
+  authoring:'The agent CLI is drafting from the selected evidence.',
+  validating:'Validating draft citations against captured evidence.',
+};
+const discoveryJobActive = job => ['queued', 'running'].includes(job?.state);
+
+function discoveryJobMarkup(job){
+  if (!job) return '';
+  const args = job.arguments || {};
+  const result = job.result || {};
+  const scope = [args.project_root, discoveryPeriods[args.period], result.agent || args.agent,
+    job.created_at && fmtWorkflowDate(job.created_at)].filter(Boolean);
+  const drafts = result.drafts || (result.candidate_ids || []).map((id, index) => ({
+    candidate_id:id,
+    skill_id:result.skill_ids?.[index],
+    title:`Skill draft ${index + 1}`,
+  }));
+  const known = result.already_known || [];
+  const reviewRows = items => items.map(item => {
+    const title = item.title || 'Skill draft';
+    const action = item.candidate_id
+      ? `<button type="button" class="ledger-button" data-ledger-action="review-workflow" data-candidate-id="${escHtml(item.candidate_id)}" data-project-root="${escHtml(args.project_root)}" aria-label="Review ${escHtml(title)}">Review workflow</button>`
+      : item.skill_id ? `<button type="button" class="ledger-button" data-ledger-action="review-skill" data-skill-id="${escHtml(item.skill_id)}" aria-label="Inspect ${escHtml(title)}">Inspect skill</button>` : '';
+    return `<li><div><strong>${escHtml(title)}</strong>${item.reason ? `<p class="product-section-copy">${escHtml(item.reason)}</p>` : ''}</div>${action}</li>`;
+  }).join('');
+  const explanation = job.error || result.reason || (job.state === 'interrupted' ? 'Run discovery again when the backend is ready.' : '');
+  const {scoped_session_count:scoped, evidence_session_count:evidence, prompt_bytes:promptBytes} = result;
+  const countLabel = (count, label) => `${fmt(count)} ${label}${count === 1 ? '' : 's'}`;
+  const evidenceSummary = Number.isFinite(evidence)
+    ? Number.isFinite(scoped)
+      ? `${fmt(evidence)} of ${countLabel(scoped, 'session')} supplied as evidence`
+      : `${countLabel(evidence, 'session')} supplied as evidence`
+    : Number.isFinite(scoped) ? `${countLabel(scoped, 'session')} in scope` : '';
+  const usage = result.authoring_usage || {};
+  const authoringSummary = [[promptBytes, 'prompt byte'], [usage.input_tokens, 'input token'],
+    [usage.output_tokens, 'output token'], [usage.cached_input_tokens, 'cached input token']]
+    .filter(([count]) => Number.isFinite(count)).map(([count, label]) => countLabel(count, label)).join(' · ');
+  const details = `<p><strong>${escHtml(discoveryJobStates[job.state] || job.state)}</strong>${scope.length ? ` <span class="product-section-copy">${scope.map(escHtml).join(' · ')}</span>` : ''}</p>
+    ${explanation ? `<p class="product-section-copy">${escHtml(explanation)}</p>` : ''}
+    ${evidenceSummary ? `<p class="product-section-copy">${escHtml(evidenceSummary)}</p>` : ''}
+    ${authoringSummary ? `<p class="product-section-copy">${escHtml(authoringSummary)}</p>` : ''}
+    ${drafts.length ? `<h4 class="product-section-title">New drafts</h4><ul class="skill-discovery-results">${reviewRows(drafts)}</ul>` : ''}
+    ${known.length ? `<h4 class="product-section-title">Previously discovered</h4><ul class="skill-discovery-results">${reviewRows(known)}</ul>` : ''}`;
+  if (job.state !== 'succeeded') return details;
+  const outcome = drafts.length ? `${countLabel(drafts.length, 'new suggestion')}` : 'No new suggestions';
+  return `<details class="discovery-history"><summary>Last discovery <span>${escHtml(outcome)}</span></summary>${details}</details>`;
+}
+
+class SkillDiscoveryPanel {
+  constructor(){
+    const field = name => document.getElementById(`skill-discovery-${name}`);
+    this.panel = document.getElementById('skill-discovery');
+    this.toggle = field('toggle');
+    this.form = field('form');
+    this.project = field('project');
+    this.period = field('period');
+    this.harness = field('harness');
+    this.harnessStatus = field('harness-status');
+    this.formStatus = field('form-status');
+    this.jobDetails = field('job');
+    this.jobStatus = field('job-status');
+    this.run = field('run');
+
+    this.toggle.addEventListener('click', () => {
+      this.form.hidden = !this.form.hidden;
+      this.toggle.setAttribute('aria-expanded', String(!this.form.hidden));
+      this.renderVisibility();
+      if (!this.form.hidden) {
+        this.project.focus();
+        this.loadHarnesses();
+      }
+    });
+    this.project.addEventListener('input', () => {
+      this.harnessRequest = null;
+      window.clearTimeout(this.harnessTimer);
+      if (this.validProject) this.chosenAgent = null;
+      this.validProject = null;
+      this.updateRun();
+      this.formStatus.textContent = '';
+      this.harnessTimer = window.setTimeout(() => this.loadHarnesses(), 350);
+    });
+    this.harness.addEventListener('change', () => {
+      this.chosenAgent = this.harness.value;
+      this.updateRun();
+      if (this.validProject) this.savePreference(this.validProject, this.chosenAgent);
+    });
+    this.form.addEventListener('submit', event => {
+      event.preventDefault();
+      this.submit();
+    });
+    document.addEventListener('dashboard-route-changed', event => {
+      this.visible = event.detail.tab === 'skills' && isLocalDashboard() && reportSupportsServerFiltering() && !isStaticDemo();
+      this.toggle.hidden = !this.visible;
+      if (this.visible) this.poll(true);
+      else window.clearTimeout(this.pollTimer);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (this.visible && document.visibilityState !== 'hidden') this.poll(true);
+    });
+  }
+
+  renderVisibility(){
+    this.panel.hidden = this.form.hidden && !this.job && !this.jobStatus.textContent;
+  }
+
+  updateRun(){
+    this.run.disabled = !this.validProject || this.validProject !== this.project.value.trim()
+      || !this.harness.value || this.harness.disabled || Boolean(this.submitting) || discoveryJobActive(this.job);
+  }
+
+  setHarnesses(message){
+    this.harness.disabled = true;
+    this.harness.innerHTML = `<option value="">${escHtml(message)}</option>`;
+    this.harnessStatus.textContent = '';
+    this.updateRun();
+  }
+
+  async loadHarnesses(){
+    const project = this.project.value.trim();
+    const request = this.harnessRequest = {};
+    this.validProject = null;
+    this.updateRun();
+    try {
+      const query = project ? '?' + new URLSearchParams({project_root:project}) : '';
+      const {harnesses, preferred} = await ledgerRequest(`/api/discovery/harnesses${query}`);
+      if (this.harnessRequest !== request || this.project.value.trim() !== project) return;
+      const available = harnesses.filter(item => item.available);
+      const selected = available.find(item => item.id === this.chosenAgent)
+        || available.find(item => item.id === preferred) || (available.length === 1 ? available[0] : null);
+      this.validProject = project;
+      const placeholder = available.length ? 'Select an agent CLI' : 'No agent CLI available';
+      this.harness.innerHTML = (selected ? '' : `<option value="" disabled>${placeholder}</option>`)
+        + harnesses.map(item => `<option value="${escHtml(item.id)}"${item.available ? '' : ' disabled'}>${escHtml(item.label)}</option>`).join('');
+      this.harness.value = selected?.id || '';
+      this.harnessStatus.textContent = harnesses.filter(item => item.reason)
+        .map(item => `${item.label} — ${item.reason}`).join(' ');
+      this.harness.disabled = !available.length;
+      if (project && this.chosenAgent && selected?.id === this.chosenAgent && preferred !== this.chosenAgent) {
+        this.savePreference(project, this.chosenAgent);
+      }
+    } catch (error) {
+      if (this.harnessRequest !== request || this.project.value.trim() !== project) return;
+      if (error.status === 422 && project) {
+        this.formStatus.textContent = 'Enter an existing project folder to run discovery.';
+      } else {
+        this.setHarnesses('Agent CLIs unavailable');
+        this.harnessStatus.textContent = error.status === 404
+          ? 'This dashboard requires a newer Reflect backend to list agents. Update and restart the local service.'
+          : error.message;
+      }
+    }
+    this.updateRun();
+  }
+
+  savePreference(project, agent){
+    // Save rapid changes in selection order. The current run uses the selection directly.
+    this.preferenceWrite = Promise.resolve(this.preferenceWrite).then(() =>
+      ledgerRequest('/api/discovery/harnesses/preference', {method:'PUT',body:{project_root:project,agent}})
+    ).catch(error => {
+      if (this.project.value.trim() === project && this.harness.value === agent) {
+        this.formStatus.textContent = `Could not save the agent preference. ${error.message}`;
+      }
+    });
+  }
+
+  async submit(){
+    if (this.run.disabled) return;
+    this.submitting = true;
+    this.formStatus.textContent = 'Submitting discovery…';
+    this.updateRun();
+    try {
+      const body = {project_root:this.project.value.trim(), period:this.period.value, agent:this.harness.value};
+      const job = await ledgerRequest('/api/skills/discover', {method:'POST',body});
+      this.formStatus.textContent = '';
+      this.form.hidden = true;
+      this.toggle.setAttribute('aria-expanded','false');
+      this.toggle.focus();
+      this.renderJob(job);
+      this.schedulePoll();
+    } catch (error) {
+      this.formStatus.textContent = `Could not start discovery. ${error.message}`;
+    } finally {
+      this.submitting = false;
+      this.updateRun();
+    }
+  }
+
+  schedulePoll(){
+    window.clearTimeout(this.pollTimer);
+    if (this.visible && dashboardDocumentActive && document.visibilityState !== 'hidden') {
+      this.pollTimer = window.setTimeout(() => this.poll(), discoveryJobActive(this.job) ? 1500 : 10000);
+    }
+  }
+
+  async poll(checkList = false){
+    if (this.polling || this.submitting || !dashboardDocumentActive || document.visibilityState === 'hidden') return;
+    const previousJob = this.job;
+    this.polling = true;
+    try {
+      let job;
+      if (!checkList && discoveryJobActive(previousJob)) {
+        job = await ledgerRequest(`/api/jobs/${encodeURIComponent(previousJob.job_id)}`);
+      } else {
+        const {jobs} = await ledgerRequest('/api/jobs?kind=skill_discovery');
+        job = jobs.find(item => item.state === 'running') || jobs.find(discoveryJobActive) || jobs[0];
+      }
+      if (this.job !== previousJob || this.submitting) return;
+      this.renderJob(job);
+      if (discoveryJobActive(previousJob) && job?.state === 'succeeded' && job.job_id === previousJob.job_id) {
+        invalidateImprovementData();
+        refreshImprovementSurfaces().catch(() => {});
+      }
+    } catch (error) {
+      if (this.job !== previousJob || this.submitting) return;
+      this.jobStatus.textContent = `Discovery status is temporarily unavailable. ${error.message}`;
+      this.renderVisibility();
+    } finally {
+      this.polling = false;
+      this.schedulePoll();
+    }
+  }
+
+  renderJob(job){
+    this.job = job;
+    if (job?.arguments?.project_root && !this.project.value.trim() && this.form.hidden) {
+      this.project.value = job.arguments.project_root;
+      this.period.value = job.arguments.period || 'week';
+    }
+    const markup = discoveryJobMarkup(job);
+    if (markup !== this.jobMarkup) {
+      this.jobMarkup = markup;
+      this.jobDetails.innerHTML = markup;
+    }
+    const status = {
+      queued:'Waiting for the discovery worker.',
+      running:discoveryStages[job?.progress?.stage] || 'The agent CLI is analyzing captured sessions.',
+    }[job?.state] || '';
+    if (this.jobStatus.textContent !== status) this.jobStatus.textContent = status;
+    this.updateRun();
+    this.renderVisibility();
+  }
+}
+
+const skillDiscovery = new SkillDiscoveryPanel();
 /* Skill evidence is loaded independently from package and installation detail. */
 function skillUsageGraphMarkup(payload) {
   const esc = escHtml;
@@ -5809,7 +6211,7 @@ function updateDashboardViewScope(tabName){
   if (sectionExploreNav) sectionExploreNav.hidden = tabName !== 'explore';
   const sectionSidebar = document.getElementById('section-sidebar');
   sectionSidebar.dataset.view = tabName;
-  sectionSidebar.hidden = sessionsVisible;
+  sectionSidebar.hidden = sessionsVisible || tabName === 'skills';
   const shell = document.getElementById('report-shell');
   if (shell) {
     shell.dataset.view = tabName;
@@ -5831,7 +6233,6 @@ function updateDashboardViewScope(tabName){
   filterDisclosure.hidden = !filtersVisible || hasSession;
   if (filterDisclosure.hidden) filterDisclosure.open = false;
   document.getElementById('workflow-scope-controls').hidden = tabName !== 'workflows';
-  document.getElementById('skill-scope-controls').hidden = tabName !== 'skills';
   document.getElementById('hdr-range').hidden = !sessionListVisible;
   document.getElementById('session-sort-field').hidden = !sessionsVisible;
 
@@ -5846,7 +6247,7 @@ function updateDashboardViewScope(tabName){
     !sessionsVisible && params.has('sort') && 'session sort',
     !filtersVisible && params.has('session') && 'selected session',
     tabName !== 'workflows' && (params.has('workflow_type') || params.has('workflow_status')) && 'workflow filters',
-    tabName !== 'skills' && params.has('skill_q') && 'skill search',
+    tabName !== 'skills' && ['skill_q','skill_view','skill_sort'].some(key => params.has(key)) && 'skill filters',
   ].filter(Boolean);
   inactive.hidden = exploreVisible || !savedScope.length;
   inactive.textContent = savedScope.length ? `Saved scope inactive here · ${savedScope.join(', ')}` : '';
@@ -9130,13 +9531,113 @@ function impactLimitations(item){
 }
 
 /* Product operating surfaces */
+function renderSkillsTable(registry, skills, report){
+  const search = document.getElementById('skill-search');
+  const order = document.getElementById('skill-order');
+  const summary = document.getElementById('skill-filter-summary');
+  const views = [...document.querySelectorAll('[data-skill-view]')];
+  const navigation = document.getElementById('skill-pages');
+  const suggestion = item => item.pending_workflow_candidate_status === 'pending' && Boolean(item.pending_workflow_candidate_id);
+  const installed = item => item.installation_count > 0 || Boolean(item.installation_targets?.length);
+  const matchesView = (item, view) => view === 'suggestions' ? suggestion(item) : view === 'installed' ? installed(item) : true;
+  const name = item => item.name && item.name !== item.slug ? item.name : humanizeLedgerLabel(item.slug || item.name || 'Skill');
+  const timestamp = item => Date.parse(item.updated_at) || 0;
+  const referenceCount = item => item.analysis_state === 'pending' && (item.evidence_state ?? report.evidenceState) !== 'recorded' ? null : item.usage_count;
+  const byName = (a, b) => name(a).localeCompare(name(b), undefined, {numeric:true, sensitivity:'base'}) || String(a.id).localeCompare(String(b.id));
+  const sorts = {
+    name:byName,
+    usage:(a, b) => (referenceCount(b) ?? -1) - (referenceCount(a) ?? -1) || byName(a,b),
+    updated:(a, b) => timestamp(b) - timestamp(a) || byName(a,b),
+    priority:(a, b) => Number(suggestion(b)) - Number(suggestion(a)) || timestamp(b) - timestamp(a) || byName(a,b),
+  };
+  const params = currentParams();
+  let view = ['suggestions','installed'].includes(params.get('skill_view')) ? params.get('skill_view') : 'all';
+  let sort = Object.hasOwn(sorts,params.get('skill_sort')) ? params.get('skill_sort') : 'priority';
+  let page = Math.max(1, Number.parseInt(params.get('skill_page'),10) || 1);
+  const pageSize = 25;
+  if (search) search.value = params.get('skill_q') || '';
+  if (order) order.value = sort;
+
+  function row(item){
+    const suggested = suggestion(item);
+    const available = skillAvailabilityPresentation(item);
+    const targets = (item.installation_targets || []).map(skillTargetLabel).join(', ');
+    const badge = suggested ? (installed(item) ? 'Update suggested' : 'Suggestion') : installed(item) ? 'Installed' : available.label;
+    const detail = suggested ? (installed(item) ? 'Installed · Pending review' : 'Pending review') : targets;
+    const recorded = (item.evidence_state ?? report.evidenceState) === 'recorded';
+    const count = value => (item.analysis_state === 'pending' && !recorded) || value == null ? '—' : fmt(Number(value));
+    const version = item.current_version == null ? '' : 'v' + fmt(item.current_version);
+    const metadata = [version, item.source_agent, sort === 'updated' && timestamp(item) && fmtWorkflowDate(item.updated_at)].filter(Boolean).join(' · ');
+    const skillAction = `data-ledger-action="review-skill" data-skill-id="${escHtml(item.id)}"`;
+    const action = suggested ? `<button type="button" class="ledger-button skill-review-action" data-ledger-action="review-workflow" data-candidate-id="${escHtml(item.pending_workflow_candidate_id)}">Review suggestion</button>`
+      : `<button type="button" class="ledger-button" ${skillAction}>View skill</button>`;
+    return `<tr class="analysis-summary">
+      <th scope="row"><button type="button" class="analysis-toggle skill-name" ${skillAction}>${escHtml(name(item))}</button>
+        ${item.description ? `<span class="analysis-subline skill-description">${escHtml(item.description)}</span>` : ''}
+        ${metadata ? `<span class="skill-row-meta">${escHtml(metadata)}</span>` : ''}</th>
+      <td><span class="skill-state ${suggested ? 'suggested' : installed(item) ? 'installed' : ''}">${escHtml(badge)}</span>
+        ${detail ? `<span class="analysis-subline">${escHtml(detail)}</span>` : ''}</td>
+      <td>${count(item.usage_count)}<span class="analysis-subline">${recorded ? 'Recorded · validation pending' : 'All time'}</span></td>
+      <td>${count(item.measurement_count)}</td>
+      <td>${action}</td></tr>`;
+  }
+
+  function persist(){
+    updateUrlParams(params => {
+      const query = search?.value.trim();
+      query ? params.set('skill_q', query) : params.delete('skill_q');
+      view === 'all' ? params.delete('skill_view') : params.set('skill_view',view);
+      sort === 'priority' ? params.delete('skill_sort') : params.set('skill_sort',sort);
+      page === 1 ? params.delete('skill_page') : params.set('skill_page',String(page));
+    });
+  }
+
+  function render(){
+    const query = search?.value.trim() || '';
+    const matching = skills.filter(item => skillMatchesSearch(item,query));
+    const visible = matching.filter(item => matchesView(item,view)).sort(sorts[sort]);
+    const pages = Math.max(1,Math.ceil(visible.length / pageSize));
+    page = Math.min(page,pages);
+    const start = (page - 1) * pageSize;
+    views.forEach(button => {
+      const key = button.dataset.skillView;
+      button.setAttribute('aria-pressed',String(view === key));
+      button.querySelector('span').textContent = report.loaded ? fmt(matching.filter(item => matchesView(item,key)).length) : '—';
+      button.onclick = () => {view = key; page = 1; persist(); render();};
+    });
+    if (summary) summary.textContent = !report.loaded ? '' : visible.length
+      ? `Showing ${pages > 1 ? fmt(start+1) + '–' + fmt(Math.min(start+pageSize,visible.length)) + ' of ' : ''}${fmt(visible.length)} ${visible.length === 1 ? 'skill' : 'skills'}${skills.length < report.total ? ' · ' + fmt(skills.length) + ' of ' + fmt(report.total) + ' records loaded' : ''}` : '';
+    if (navigation) navigation.hidden = pages <= 1;
+    if (navigation && pages > 1) {
+      const buttons = navigation.querySelectorAll('button');
+      navigation.querySelector('span').textContent = `Page ${fmt(page)} of ${fmt(pages)}`;
+      buttons.forEach((button,index) => {
+        button.disabled = index === 0 ? page === 1 : page === pages;
+        button.onclick = () => {page += index === 0 ? -1 : 1; persist(); render();};
+      });
+    }
+    if (visible.length && report.loaded) {
+      registry.innerHTML = analysisTable(['Skill','Status','References','Impact checks','Action'],visible.slice(start,start+pageSize).map(row).join(''));
+      return;
+    }
+    const message = !report.loaded ? report.pending : query ? `No skills match “${query}” in this view.`
+      : !report.ready ? 'The registry is updating. No matching records are available in this snapshot.'
+      : view === 'suggestions' ? 'No suggestions are pending review.' : view === 'installed' ? 'No installed skills in this registry.'
+      : 'No skills in the registry yet. Run discovery or sync installed skills to get started.';
+    registry.innerHTML = `<div class="session-ledger-empty">${escHtml(message)}</div>`;
+  }
+  if (search) search.oninput = () => {page = 1; persist(); render();};
+  if (order) order.onchange = () => {sort = order.value; page = 1; persist(); render();};
+  render();
+}
+
 function buildImprovementSurfaces(){
   const createButton = document.querySelector?.('[data-ledger-action="create-workflow"]');
   if (createButton && isStaticDemo()) {
     createButton.disabled = true;
     createButton.title = 'Create workflows in your local Reflect dashboard.';
   }
-  const resource = name => IMPROVEMENT_DATA.resources?.[name] || {state:'ready'};
+  const resource = name => IMPROVEMENT_DATA.resources?.[name] || {state:'preparing'};
   const hasLoaded = name => ['ready','stale'].includes(resource(name).state) || Boolean(resource(name).loaded || resource(name).loaded_at);
   const skillAnalysisPending = ['pending','stale'].includes(IMPROVEMENT_DATA.skill_analysis_state) || resource('skills').state !== 'ready';
   const pendingCopy = name => resource(name.toLowerCase()).state === 'preparing'
@@ -9319,46 +9820,10 @@ function buildImprovementSurfaces(){
   }
 
   const skillRegistry = document.getElementById('skill-registry');
-  if (skillRegistry) {
-    const searchInput = document.getElementById('skill-search');
-    const filterSummary = document.getElementById('skill-filter-summary');
-    if (searchInput) searchInput.value = currentParams().get('skill_q') || '';
-    const renderSkillRegistry = () => {
-      const query = searchInput?.value || '';
-      const visible = skills.filter(item => skillMatchesSearch(item, query));
-
-      if (filterSummary) filterSummary.textContent = hasLoaded('skills') ? `Showing ${fmt(visible.length)} of ${fmt(skills.length)} skills` : 'Skill registry is unavailable';
-      skillRegistry.innerHTML = !hasLoaded('skills')
-        ? `<div class="session-ledger-empty">${escHtml(pendingCopy('Skills'))}</div>`
-        : visible.length ? analysisTable(['Skill', 'Availability', 'Version', 'References', 'Impact checks'], visible.map(item => {
-        const title = humanizeLedgerLabel(item.slug || item.name || 'Skill');
-        const state = humanizeLedgerLabel(item.lifecycle_state || 'pending');
-        const origin = humanizeLedgerLabel(item.origin || 'imported');
-        const availability = skillAvailabilityPresentation(item);
-        const recordedEvidence = (item.evidence_state ?? IMPROVEMENT_DATA.skill_evidence_state) === 'recorded';
-        const analysisCount = value => (item.analysis_state === 'pending' && !recordedEvidence) || value == null ? '—' : fmt(Number(value));
-        return `<tr class="analysis-summary">
-          <th scope="row"><button type="button" class="analysis-toggle" data-ledger-action="review-skill" data-skill-id="${escHtml(item.id)}">${escHtml(title)}<span class="analysis-subline">${escHtml(item.description || '')}</span></button></th>
-          <td><span class="ledger-pill skill-availability ${escHtml(availability.kind)}">${escHtml(availability.label)}</span><span class="analysis-subline">${escHtml(availability.detail)} · ${escHtml(origin)} · ${escHtml(state)}</span></td>
-          <td>${item.current_version == null ? '—' : fmt(Number(item.current_version))}<span class="analysis-subline">${fmt(Number(item.installation_count || 0))} installations</span></td>
-          <td>${analysisCount(item.usage_count)}<span class="analysis-subline">${recordedEvidence ? 'Recorded · validation pending' : 'All captured history'}</span></td>
-          <td>${analysisCount(item.measurement_count)}</td>
-        </tr>`;
-      }).join('')) : query.trim()
-        ? `<div class="session-ledger-empty">No skills match <strong>${escHtml(query.trim())}</strong>. Clear the search to return to the full registry.</div>`
-        : resource('skills').state !== 'ready'
-          ? '<div class="session-ledger-empty">No skills in the last loaded registry. Updated records are still pending.</div>'
-          : `<div class="session-ledger-empty">${isStaticDemo() ? 'No skills match this selection. Clear the filters to explore the sample skills.' : 'No skill records are registered. Run <code>reflect skills sync</code> to reconcile installed skills or <code>reflect skills discover</code> to stage evidence-backed drafts.'}</div>`;
-    };
-    if (searchInput) searchInput.oninput = () => {
-      updateUrlParams(params => {
-        const query = searchInput.value.trim();
-        query ? params.set('skill_q', query) : params.delete('skill_q');
-      });
-      renderSkillRegistry();
-    };
-    renderSkillRegistry();
-  }
+  if (skillRegistry) renderSkillsTable(skillRegistry, skills, {
+    loaded:hasLoaded('skills'), pending:pendingCopy('Skills'), ready:resource('skills').state === 'ready',
+    total:skillTotal, evidenceState:IMPROVEMENT_DATA.skill_evidence_state,
+  });
 
   const workflowLedger = document.getElementById('workflow-ledger');
   if (workflowLedger) {
@@ -9385,7 +9850,9 @@ function buildImprovementSurfaces(){
       const visible = selectedStatus === 'reviewable' && !showAllSuggestions ? matching.slice(0,5) : matching;
       const linked = matching.find(item => String(item.id) === workflowParams.get('workflow_row'));
       if (linked && !visible.includes(linked)) visible.splice(visible.length - 1, 1, linked);
-      if (filterSummary) filterSummary.textContent = `Showing ${fmt(visible.length)} of ${fmt(matching.length)} matching workflows`;
+      if (filterSummary) filterSummary.textContent = hasLoaded('workflows')
+        ? `Showing ${fmt(visible.length)} of ${fmt(matching.length)} matching workflows`
+        : resource('workflows').state === 'error' ? 'Workflow count unavailable' : 'Loading workflows…';
       workflowLedger.innerHTML = visible.length ? analysisTable(['Task / use case','Procedure','Evidence','State','Why suggested','Next action'], visible.map(item => {
         const content = item.content || {};
         const steps = Array.isArray(content.steps) ? content.steps : [];
@@ -9400,7 +9867,7 @@ function buildImprovementSurfaces(){
         const name = workflowTableName(item);
         const detailId = `detail-workflow-${item.id}`;
         const focus = content.procedure_definition?.expected_output || impactMetricPresentation(item.target_metric).measure;
-        const summary = `<tr class="analysis-summary"><th scope="row">${analysisToggle('workflow',item.id,name)}<span class="analysis-subline">${escHtml(origin.label)}</span></th><td>${escHtml(focus)}</td><td>${item.support_execution_unit_count == null ? '—' : fmt(Number(item.support_execution_unit_count))} tasks<span class="analysis-subline">${fmt(Number(item.supporting_observation_count || 1))} evidence patterns</span></td><td><span class="ledger-pill">${escHtml(status)}</span>${item.lifecycle?.installation === 'stale' ? '<span class="analysis-subline">Installation changed</span>' : ''}</td><td>${escHtml(item.suggestion_assessment?.label || 'Benefit unmeasured')}<span class="analysis-subline">${escHtml((item.suggestion_assessment?.rank_reasons || []).join(' · '))}</span></td><td><button type="button" class="ledger-button${['pending','approved'].includes(item.status) && workflowDeployment(item) !== 'active' ? ' primary' : ''}" data-ledger-action="review-workflow" data-candidate-id="${escHtml(item.id)}">${['pending','approved'].includes(item.status) && workflowDeployment(item) !== 'active' ? 'Enable workflow' : 'Inspect workflow'}</button><span class="analysis-subline">${comparison ? 'Recorded comparison available' : workflowDeployment(item) === 'active' ? 'No recorded comparison' : 'Not measured'}</span>${comparison ? `<button type="button" class="ledger-button" data-ledger-action="navigate-analysis-row" data-row-kind="impact" data-row-id="${escHtml(comparison.id)}">View impact</button>` : ''}${workflowSuggestionAction(item)}</td></tr>`;
+        const summary = `<tr class="analysis-summary"><th scope="row">${analysisToggle('workflow',item.id,name)}<span class="analysis-subline">${escHtml(origin.label)}</span></th><td>${escHtml(focus)}</td><td>${item.support_execution_unit_count == null ? '—' : fmt(Number(item.support_execution_unit_count))} tasks<span class="analysis-subline">${fmt(Number(item.supporting_observation_count || 1))} evidence patterns</span></td><td><span class="ledger-pill">${escHtml(status)}</span>${item.lifecycle?.installation === 'stale' ? '<span class="analysis-subline">Installation changed</span>' : ''}</td><td>${escHtml(item.suggestion_assessment?.label || 'Benefit unmeasured')}<span class="analysis-subline">${escHtml((item.suggestion_assessment?.rank_reasons || []).join(' · '))}</span></td><td><button type="button" class="ledger-button${['pending','approved'].includes(item.status) && workflowDeployment(item) !== 'active' ? ' primary' : ''}" data-ledger-action="review-workflow" data-candidate-id="${escHtml(item.id)}">${['pending','approved'].includes(item.status) && workflowDeployment(item) !== 'active' ? 'Enable workflow' : 'Inspect workflow'}</button><span class="analysis-subline">${comparison ? 'Recorded comparison available' : !hasLoaded('impact') ? 'Comparison unavailable' : workflowDeployment(item) === 'active' ? 'No recorded comparison' : 'Not measured'}</span>${comparison ? `<button type="button" class="ledger-button" data-ledger-action="navigate-analysis-row" data-row-kind="impact" data-row-id="${escHtml(comparison.id)}">View impact</button>` : ''}${workflowSuggestionAction(item)}</td></tr>`;
         return `${summary}<tr class="analysis-detail" id="${escHtml(detailId)}"${analysisRowOpen('workflow',item.id) ? '' : ' hidden'}><td colspan="6"><article class="workflow-card workflow-tile" data-state="${escHtml(workflowDisplay(item))}">
           <div class="tile-card-main">
             <div class="tile-card-kicker"><span>${escHtml(origin.label)}</span><span>${escHtml(humanizeLedgerLabel(behaviorType))}</span></div>
@@ -9415,7 +9882,7 @@ function buildImprovementSurfaces(){
           </div>
           <footer class="tile-card-footer"><code class="tile-card-command" title="${escHtml(command)}" translate="no">${escHtml(command)}</code><button type="button" class="ledger-button${item.status === 'pending' ? ' primary' : ''}" data-ledger-action="review-workflow" data-candidate-id="${escHtml(String(item.id))}">${resource('workflows').state !== 'ready' ? 'Inspect Workflow' : workflowDeployment(item) === 'active' ? 'Inspect enabled workflow' : ['pending','approved'].includes(item.status) ? 'Enable workflow' : 'Inspect workflow'}</button></footer>
         </article></td></tr>`;
-      }).join('')) : resource('workflows').state !== 'ready'
+      }).join('')) : !hasLoaded('workflows') ? '' : resource('workflows').state !== 'ready'
         ? '<div class="panel"><div class="panel-title">Workflow analysis is updating</div><div class="workflow-copy">No stored workflows are available for these filters. New results will appear here when ready.</div></div>'
         : `<div class="panel"><div class="panel-title">No eligible workflow suggestions</div><div class="workflow-copy">${isStaticDemo() ? 'Clear the behavior or state filter to explore the sample workflows.' : 'A suggestion needs a clear task, source-backed steps, and three independent sessions. Generic findings remain in Inbox. Choose All states to inspect drafts, or History for dismissed suggestions.'}</div></div>`;
       if (selectedStatus === 'reviewable' && matching.length > 5) {
@@ -9495,9 +9962,12 @@ function buildImprovementSurfaces(){
 
 
 }
-improvementSurfacesReady = true;
 buildImprovementSurfaces();
 syncLedgerRoute();
+refreshImprovementSurfaces().catch(() => {});
+document.addEventListener('dashboard-route-changed', event => {
+  refreshImprovementSurfaces(event.detail.tab).catch(() => {});
+});
 document.addEventListener('dashboard-route-changed', syncLedgerRoute);
 
 /* Explore achievements */

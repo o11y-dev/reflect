@@ -445,15 +445,25 @@ the full finding-to-impact relationship.
 
 ### Generate skills and monitor their use
 
-Agent-assisted discovery proposes reusable instructions from captured work;
-it does not install them. Choose a supported, locally available agent CLI:
+Open **Skills → Discover skills**, choose a project and evidence window, then pick the local CLI that will write the draft. Reflect remembers an interactive choice for that project. The selected author can learn from sessions captured by any supported agent in the project.
+
+Open **Skills → Suggestions** to see drafts awaiting review. Select **Review suggestion** to inspect its source evidence and proposed changes. An installed skill with a pending update appears under both **Suggestions** and **Installed**.
+
+Run the same discovery job from the project directory.
 
 ```bash
+reflect skills harnesses --json
 reflect skills discover --agent codex --period week
 reflect skills show SKILL_ID --json
-# After explicitly reviewing the draft, from the target project:
+reflect skills preview SKILL_ID
 reflect skills apply SKILL_ID
 ```
+
+Use `--no-wait` to return a job ID and `reflect jobs wait JOB_ID` to retrieve the result later. A one-run `--agent` override leaves the project preference intact. Use `reflect skills dismiss SKILL_ID` to set aside a suggestion.
+
+Review the cited actions and their results under **Why suggested**. A draft can come from one session. Verified procedures require checks from at least three independent root sessions. Installation is explicit. Later captured uses appear on the skill, and Impact reports measurements when comparable tasks are available.
+
+Each run shows how many sessions Reflect examined and how many supplied evidence to the author. Reflect caps the discovery prompt at 16,000 bytes and skips the author when all eligible evidence already has a draft. Codex also reports its input, cached input, and output tokens. These counts include the harness context as well as Reflect's prompt.
 
 For a particular detected loop, use `reflect loops show LOOP_ID --json`, then
 `reflect loops build LOOP_ID --agent codex` to generate a pending draft from its
@@ -680,13 +690,14 @@ poetry run pytest -q
 ```
 
 The `sessions-browser` PR job installs Reflect and opens its packaged dashboard
-in Chromium. To run that check locally, use a fresh virtual environment in the
-repository and run:
+in Chromium. It checks Sessions navigation, workflow loading and recovery, and
+which requests run when switching tabs. Run the same checks in a fresh virtual
+environment from the repository root.
 
 ```bash
 python -m pip install ".[test,e2e]"
 python -m playwright install chromium
-python -I -m pytest -q --no-cov e2e/test_installed_sessions.py
+python -I -m pytest -q --no-cov e2e/
 ```
 
 The browser is authored in `src/reflect/frontend/`. Regenerate both shipped

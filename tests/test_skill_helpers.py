@@ -524,6 +524,7 @@ class TestBuildSkillEvidenceBundleFromSql:
             )
             """
         )
+        conn.execute("CREATE VIEW tool_invocations AS SELECT *,id AS source_call_id,NULL AS wrapper_index FROM tool_calls")
         conn.execute(
             """
             CREATE TABLE llm_calls (

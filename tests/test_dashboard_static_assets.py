@@ -447,7 +447,7 @@ def test_dashboard_uses_product_navigation_and_durable_improvement_surfaces(path
     assert 'data-ledger-action="open-workflow"' in text
     assert 'data-ledger-action="review-loop"' in text
     assert "Reflect monitors comparable future task executions in Impact" in text
-    assert "'/api/skills?limit=500'" in text
+    assert "'/api/skills?limit=500&include_stale=true'" in text
     assert "'/api/impact'" in text
     assert "new URL(`/api/explore/${encodeURIComponent(viewName)}`" in text
     assert "Loading command and tool patterns..." in text
@@ -568,7 +568,7 @@ def test_dashboard_workflows_and_skills_use_evidence_tables(path: Path):
     assert 'id="skill-filter-summary" aria-live="polite"' in text
     assert "function skillMatchesSearch(skill, query)" in text
     assert "params.set('skill_q', query)" in text
-    assert "'/api/skills?limit=500'" in text
+    assert "'/api/skills?limit=500&include_stale=true'" in text
     assert "function renderWorkflowSteps(steps, {limit = 0, compact = false} = {})" in text
     assert 'class="workflow-step-number" aria-hidden="true"' in text
     assert "renderWorkflowSteps(content.steps)" in text
@@ -781,7 +781,7 @@ def test_dashboard_supplementary_data_cannot_block_initial_render(path: Path):
     assert "window.setTimeout(() => controller.abort(), 5000)" in text
     assert "signal:controller.signal" in text
     assert "window.clearTimeout(timeout);" in text
-    assert "loadImprovementData(partial => {" in text
+    assert "loadImprovementData(names, (partial, name)" in text
     assert "await loadImprovementData();" not in text
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable
 from contextlib import closing
 from importlib import resources
 from pathlib import Path
@@ -56,19 +57,36 @@ class MemoryArguments(JobArguments):
     candidate_id: str | None = None
 
 
-def execute_agent_job(db_path: Path, kind: str, arguments: dict) -> dict:
+def execute_agent_job(
+    db_path: Path, kind: str, arguments: dict, *, progress: Callable[[str], None] | None = None,
+) -> dict:
     from reflect.agent_capabilities import skill_agent_capabilities
     from reflect.application import ReflectApplication
+    from reflect.improvements.procedures import procedure_contract
     from reflect.skill_extraction import (
         _build_skill_evidence_bundle_from_sql,
-        _build_skills_extraction_prompt_from_bundle,
-        _load_extracted_skills,
+        _decode_skill_authoring_output,
+        _project_skill_discovery_evidence,
+        _render_explicit_skill_discovery,
+        _render_project_skill_discovery,
     )
 
     agent = arguments['agent']
     capability = next((item for item in skill_agent_capabilities() if item.skill_cli == agent), None)
     if capability is None:
         raise ValueError('Select a supported skill agent CLI')
+    project_root_value = arguments.get('project_root')
+    if not project_root_value:
+        raise ValueError('No project root was recorded; rerun the command from the project directory')
+    project_root = Path(str(project_root_value)).expanduser().resolve()
+    if not project_root.is_dir():
+        raise ValueError('A valid project_root is required to run the selected agent CLI')
+    outcome = {'candidate_ids': [], 'skill_ids': [], 'drafts': [], 'already_known': [], 'reason': None,
+               'installed': False, 'evidence_session_count': 0, 'scoped_session_count': 0,
+               'verified_procedure_count': 0, 'actionable_lead_count': 0, 'agent': agent, 'prompt_bytes': 0,
+               'authoring_usage': {'status': 'not_invoked'}}
+    if progress:
+        progress('selecting_evidence')
     source_bundle = None
     source_ids = None
     if kind == 'skill_discovery' and any(arguments.get(key) for key in ('demo', 'sessions_dir', 'spans_dir', 'otlp_traces')):
@@ -87,38 +105,55 @@ def execute_agent_job(db_path: Path, kind: str, arguments: dict) -> dict:
         source_bundle = _build_skill_evidence_bundle(stats)
         source_ids = sorted(stats.sessions_seen)
     application = ReflectApplication(db_path)
+    discovery_packet = None
+    project_discovery = kind == 'skill_discovery' and source_ids is None
     with application.read() as service:
         if kind == 'loop_build':
             loop_id = arguments['loop_id']
             detail = service.loops.show(loop_id, limit=50)
             bundle = service.loops.evidence_bundle(loop_id)
             session_ids = sorted({item.session_id for item in detail.occurrences})
+            outcome['scoped_session_count'] = len(session_ids)
             template = (resources.files('reflect') / 'data/loop-skill-prompt.md').read_text()
             prompt = template.replace('{{EVIDENCE_JSON}}', json.dumps(bundle, sort_keys=True))
         else:
-            period = arguments.get('period', 'week')
-            days = {'day': 1, 'week': 7, 'month': 30, 'all': None}[period]
-            where = "WHERE julianday(started_at) >= julianday('now', ?)" if days else ''
-            session_ids = [row[0] for row in service.conn.execute(
-                f'SELECT id FROM sessions {where} ORDER BY started_at DESC LIMIT 500',
-                (f'-{days} days',) if days else ())]
-            if source_ids is not None:
-                session_ids = source_ids
-            bundle = _build_skill_evidence_bundle_from_sql(service.conn, session_ids=set(session_ids))
-            if not bundle or not bundle.get('sessions'):
-                bundle = source_bundle
-            if not bundle or not bundle.get('sessions'):
-                return {'candidate_ids': [], 'reason': 'No eligible evidence in the selected period'}
             template = (resources.files('reflect') / 'data/skills-extraction-prompt.md').read_text()
-            prompt = _build_skills_extraction_prompt_from_bundle(template, bundle)
-    project_root_value = arguments.get('project_root')
-    if not project_root_value:
-        raise ValueError('No project root was recorded; rerun the command from the project directory')
-    project_root = Path(str(project_root_value)).expanduser()
-    if not project_root.is_dir():
-        raise ValueError('A valid project_root is required to run the selected agent CLI')
-    project_root = project_root.resolve()
+            if project_discovery:
+                packet = _project_skill_discovery_evidence(service.conn, project_root, arguments.get('period', 'week'))
+                procedures = packet['procedure_evidence']['procedures']
+                leads = packet['actionable_leads']
+                scoped = packet['selection_policy']['scoped_session_count']
+                outcome.update(scoped_session_count=scoped, verified_procedure_count=len(procedures),
+                               actionable_lead_count=len(leads))
+                known = service.known_discovery_evidence(packet)
+                outcome['already_known'] = list(known.values())
+                packet['procedure_evidence']['procedures'] = [item for item in procedures
+                    if procedure_contract(item).signature_hash not in known]
+                packet['actionable_leads'] = [item for item in leads if item['id'] not in known]
+                if not packet['procedure_evidence']['procedures'] and not packet['actionable_leads']:
+                    if known:
+                        return {**outcome, 'reason': 'Eligible evidence is already covered by existing workflows'}
+                    reason = ('No captured workspace matches the selected project'
+                              if not packet['selection_policy']['scope_matched'] else
+                              f'No actionable evidence in this period ({scoped} scoped sessions examined, '
+                              '0 verified procedures, 0 actionable leads)')
+                    return {**outcome, 'reason': reason}
+                prompt, discovery_packet = _render_project_skill_discovery(service.conn, template, packet)
+            else:
+                outcome['scoped_session_count'] = len(source_ids)
+                bundle = _build_skill_evidence_bundle_from_sql(service.conn, session_ids=set(source_ids))
+                if not bundle or not bundle.get('sessions'):
+                    bundle = source_bundle
+                if not bundle or not bundle.get('sessions'):
+                    return {**outcome, 'reason': 'No eligible evidence in the selected period'}
+                prompt, discovery_packet = _render_explicit_skill_discovery(service.conn, template, bundle)
+            if not prompt:
+                return {**outcome, 'reason': 'No complete evidence candidate fits the discovery prompt limit'}
+            session_ids = [item['id'] for item in discovery_packet['sessions']]
+    outcome.update(evidence_session_count=len(session_ids), prompt_bytes=len(prompt.encode('utf-8')))
     # No DB transaction or generation lease is held while the external agent runs.
+    if progress:
+        progress('authoring')
     try:
         result = subprocess.run([agent, *capability.skill_cli_flags, prompt], capture_output=True,
                                 text=True, timeout=1800, check=False, cwd=project_root)
@@ -129,21 +164,36 @@ def execute_agent_job(db_path: Path, kind: str, arguments: dict) -> dict:
         if len(error) > 1500:
             error = error[:1500] + f'\n... truncated {len(error) - 1500} characters ...'
         raise RuntimeError(f'Agent exited with code {result.returncode}: {error}')
-    drafts = _load_extracted_skills(result.stdout)
+    if progress:
+        progress('validating')
+    drafts, usage = _decode_skill_authoring_output(result.stdout, output_format=capability.skill_cli_output)
+    outcome['authoring_usage'] = usage
     if kind == 'loop_build' and len(drafts) > 1:
         raise ValueError('Loop build must produce exactly one skill draft')
     if not drafts:
-        return {'candidate_ids': [], 'reason': 'No reusable candidates supported by the evidence'}
+        if project_discovery:
+            return {**outcome, 'reason': f'{agent} reviewed evidence from {len(session_ids)} '
+                    f'of {outcome["scoped_session_count"]} scoped sessions and returned no skill drafts.'}
+        return {**outcome, 'reason': 'No reusable candidates supported by the evidence'}
     if kind == 'loop_build':
         drafts = [{**draft, 'behavior_type': 'loop', 'source_loop_id': arguments['loop_id']} for draft in drafts]
     with application.state_action() as service:
-        ids = service.stage_extracted_skills(drafts, session_ids=session_ids, source_agent=agent)
+        known = service.known_discovery_evidence(discovery_packet) if project_discovery else {}
+        ids = service.stage_extracted_skills(drafts, session_ids=session_ids, source_agent=agent,
+            evidence_bundle=discovery_packet, known_discovery_evidence=known if project_discovery else None)
+        known_by_id = {item['candidate_id'] or item['skill_id']: item for item in known.values()}
+        ids = list(dict.fromkeys(ids))
+        outcome['already_known'].extend(known_by_id[candidate_id] for candidate_id in ids if candidate_id in known_by_id)
+        ids = [candidate_id for candidate_id in ids if candidate_id not in known_by_id]
         for candidate_id in ids:
             service.conn.execute('INSERT OR IGNORE INTO workflow_review_ownership(candidate_id,evidence_revision_hash) '
                                  'SELECT id,revision_hash FROM workflow_candidates WHERE id=?', (candidate_id,))
         skills = [service.skills.skill_for_candidate(candidate_id) for candidate_id in ids]
-    return {'candidate_ids': ids, 'skill_ids': [skill.id for skill in skills],
-            'installed': False, 'evidence_session_count': len(session_ids)}
+        outcome['drafts'] = [{'candidate_id': candidate_id, 'skill_id': skill.id, 'title': candidate.title,
+                              'status': candidate.status.value}
+            for candidate_id, skill in zip(ids, skills, strict=True) if (candidate := service.workflows.show(candidate_id))]
+    return {**outcome, 'candidate_ids': ids, 'skill_ids': [skill.id for skill in skills],
+            'reason': None if ids else 'Eligible evidence is already covered by existing workflows'}
 
 
 def execute_maintenance(db_path: Path, kind: str, arguments: dict) -> dict:

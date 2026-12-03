@@ -1015,12 +1015,17 @@ class ImprovementRepository:
         candidate = self.get_candidate(candidate_id)
         if candidate is None:
             raise KeyError(f"Workflow candidate not found: {candidate_id}")
+        return self.group_evidence_ledger(
+            candidate, self.list_candidates_by_contract(candidate.contract_signature),
+            limit=limit, recorded_only=recorded_only,
+        )
+
+    def group_evidence_ledger(
+        self, candidate: WorkflowCandidateRecord, members: list[WorkflowCandidateRecord],
+        *, limit: int, recorded_only: bool,
+    ) -> WorkflowEvidenceLedger:
         slug = str(candidate.content.get("slug") or candidate.id)
-        grouped_candidates = [
-            item
-            for item in self.list_candidates_by_contract(candidate.contract_signature)
-            if item.status.value != "rejected"
-        ]
+        grouped_candidates = [item for item in members if item.status.value != "rejected"]
         current_candidates = [
             item for item in grouped_candidates if item.status.value != "stale"
         ]
@@ -1106,7 +1111,7 @@ class ImprovementRepository:
             ).fetchone()[0]
         )
         return WorkflowEvidenceLedger(
-            candidate_id=candidate_id,
+            candidate_id=candidate.id,
             contract_signature=candidate.contract_signature,
             observation_id=candidate.observation_id,
             observation_ids=observation_ids,

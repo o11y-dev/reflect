@@ -14,7 +14,7 @@ from reflect.dashboard_server import build_dashboard_app
 
 def bind_backend(monkeypatch, db_path, *, refresh_arguments=None):
     runner = BackendJobRunner(db_path, refresh_arguments=refresh_arguments)
-    runner.jobs.initialize()
+    runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=db_path.parent, db_path=db_path)
     install_backend(app, runner, token='isolated-test', port=8765)
     endpoint = BackendEndpoint('http://127.0.0.1:8765', 'isolated-test', str(db_path))

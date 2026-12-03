@@ -1,8 +1,9 @@
 from contextlib import closing
 
 import pytest
+from backend_helpers import publish_actions
 from fastapi.testclient import TestClient
-from test_dashboard_sql_api import _seed_sql_report_db
+from test_dashboard_sql_api import _seed_improvement_ledger, _seed_sql_report_db
 
 from reflect.dashboard_improvements import DashboardImprovementAdapter
 from reflect.dashboard_server import build_dashboard_app
@@ -115,6 +116,73 @@ def test_ready_skills_preserve_registry_content(db):
     assert all(detail["skill"][field] == 1 for field in DERIVED_COUNTS)
     assert detail["usage_occurrences"][0]["outcome"] == "success"
     assert detail["measurements"][0]["verdict"] == "improved"
+
+
+def test_pending_skill_update_is_ranked_first_and_follows_live_action_state(tmp_path):
+    db = tmp_path / "reflect.db"
+    _seed_sql_report_db(db)
+    _seed_improvement_ledger(db)
+    with closing(connect_sqlite(db)) as conn:
+        installed = tmp_path / ".agents" / "skills" / "installed" / "SKILL.md"
+        installed.parent.mkdir(parents=True)
+        installed.write_text("---\nname: installed\ndescription: Installed package\n---\n", encoding="utf-8")
+        registry = SkillRegistryService(conn, initialize_schema=False)
+        registry.sync_paths([installed.parent.parent])
+        installed_skill = registry.show("installed").skill
+        pending = registry.show("verify-before-done")
+        candidate_id = pending.versions[0].workflow_candidate_id
+        conn.execute("UPDATE skills SET current_version_id = NULL WHERE id = ?", (pending.skill.id,))
+        conn.execute(
+            "UPDATE skill_versions SET skill_id = ?, version = 2 WHERE id = ?",
+            (installed_skill.id, pending.versions[0].id),
+        )
+        conn.execute("DELETE FROM skills WHERE id = ?", (pending.skill.id,))
+        conn.execute(
+            """INSERT INTO skills(id, slug, name, description, origin, lifecycle_state,
+                                  first_seen_at, last_seen_at, created_at, updated_at, identity_key)
+               VALUES ('recent', 'recent', 'Recent', '', 'imported', 'active',
+                       '2027', '2027', '2027', '2027', 'recent')"""
+        )
+        conn.commit()
+    publish_actions(db)
+
+    with TestClient(build_dashboard_app(docs_dir=tmp_path, db_path=db)) as client:
+        first = client.get("/api/skills?limit=1").json()
+        assert (first["total_count"], first["limit"], first["offset"], first["has_more"]) == (2, 1, 0, True)
+        skill = first["skills"][0]
+        assert skill["id"] == installed_skill.id
+        assert skill["current_version_status"] == "active"
+        assert skill["installation_count"] == 1
+        assert skill["pending_workflow_candidate_id"] == candidate_id
+        assert skill["pending_workflow_candidate_status"] == "pending"
+
+        second = client.get("/api/skills?limit=1&offset=1").json()
+        assert second["skills"][0]["id"] == "recent"
+        assert second["offset"] == 1 and second["has_more"] is False
+
+        for action, expected in (("dismiss", None), ("restore", candidate_id), ("reject", None)):
+            response = client.post(f"/api/workflows/{candidate_id}/{action}")
+            assert response.status_code == 200, response.text
+            skills = client.get("/api/skills").json()["skills"]
+            updated = next(item for item in skills if item["id"] == installed_skill.id)
+            assert updated["pending_workflow_candidate_id"] == expected
+            assert updated["pending_workflow_candidate_status"] == ("pending" if expected else None)
+
+
+def test_stale_ledger_candidate_does_not_advertise_pending_skill_review(tmp_path):
+    db = tmp_path / "reflect.db"
+    _seed_sql_report_db(db)
+    _seed_improvement_ledger(db)
+    with closing(connect_sqlite(db)) as conn:
+        conn.execute("UPDATE workflow_candidates SET status = 'stale'")
+        conn.commit()
+    publish_actions(db)
+
+    listed = DashboardImprovementAdapter(db).skills(status=None, include_stale=False, limit=1)
+    skill = listed["skills"][0]
+    assert skill["current_version_status"] == "pending"
+    assert skill["pending_workflow_candidate_id"] is None
+    assert skill["pending_workflow_candidate_status"] is None
 
 
 @pytest.mark.parametrize("ready", [False, True])

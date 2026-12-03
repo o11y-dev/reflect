@@ -133,6 +133,7 @@ def test_findings_separate_priority_and_detection_confidence_from_outcomes():
     _run_impact_contract(r"""
 const findings={innerHTML:''},getElementById=context.document.getElementById;
 context.document.getElementById=id=>id==='finding-ledger'?findings:getElementById(id);
+context.IMPROVEMENT_DATA.resources.findings={state:'ready',loaded:true};
 context.IMPROVEMENT_DATA.observations=[{id:'finding-one',title:'Repeated retries',impact_score:86,confidence:0.95}];
 context.buildImprovementSurfaces();
 assert.match(findings.innerHTML,/>Priority 86\/100</);

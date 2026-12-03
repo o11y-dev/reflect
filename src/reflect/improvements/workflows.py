@@ -92,19 +92,16 @@ class WorkflowService:
         statuses: set[str] | None = None,
         recorded_only: bool = False,
     ) -> list[WorkflowCandidateRecord]:
-        candidates = list(self.repository.iter_candidates())
-        if behavior_types:
-            candidates = [
-                candidate
-                for candidate in candidates
-                if str(candidate.content.get("behavior_type") or "proven_pattern") in behavior_types
-            ]
         grouped: dict[str, list[WorkflowCandidateRecord]] = {}
-        for candidate in candidates:
+        for candidate in self.repository.iter_candidates():
             grouped.setdefault(candidate.contract_signature, []).append(candidate)
 
         reviewable: list[WorkflowCandidateRecord] = []
-        for members in grouped.values():
+        for contract_members in grouped.values():
+            members = [
+                item for item in contract_members if not behavior_types or
+                (item.content.get("behavior_type") or "proven_pattern") in behavior_types
+            ]
             eligible = members
             if statuses:
                 if statuses == {"pending"} and any(
@@ -115,8 +112,8 @@ class WorkflowService:
             if not eligible:
                 continue
             representative = min(eligible, key=self._representative_sort_key)
-            ledger = self.repository.workflow_evidence_ledger(
-                representative.id, limit=1, recorded_only=recorded_only,
+            ledger = self.repository.group_evidence_ledger(
+                representative, contract_members, limit=1, recorded_only=recorded_only,
             )
             ledger_observation_ids = set(ledger.observation_ids)
             evidence_members = [

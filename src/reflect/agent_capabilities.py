@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal
 
 
 class AgentSupport(StrEnum):
@@ -66,6 +67,7 @@ class AgentCapability:
     hook_agent: str | None = None
     skill_cli: str | None = None
     skill_cli_flags: tuple[str, ...] = ()
+    skill_cli_output: Literal['plain', 'codex_jsonl'] = 'plain'
     mcp: MCPClientCapability | None = None
     native_otel: tuple[NativeOTelCapability, ...] = ()
     otel_service_names: tuple[str, ...] = ()
@@ -230,7 +232,8 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         recommendation="Use native Codex OTel; Reflect reads Codex rollouts for conversations, tool calls, MCP, context, and memory evidence.",
         hook_agent="codex",
         skill_cli="codex",
-        skill_cli_flags=("exec",),
+        skill_cli_flags=("exec", "--json"),
+        skill_cli_output='codex_jsonl',
         mcp=MCPClientCapability(
             agent_name="OpenAI Codex CLI",
             config_surface="~/.codex/config.toml",

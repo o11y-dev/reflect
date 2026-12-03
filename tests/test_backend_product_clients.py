@@ -29,7 +29,7 @@ def product_backend(tmp_path, monkeypatch):
         mark_snapshot(conn, ready=True)
     PublishedSnapshotStore(db, reserve_bytes=0).publish(evidence_revision='first')
     runner = BackendJobRunner(db, refresh_arguments={'otlp_traces': None, 'include_native_sessions': False})
-    runner.jobs.initialize()
+    runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, runner, token='test', port=8765)
     transport = httpx.ASGITransport(app=app)
@@ -44,6 +44,47 @@ def product_backend(tmp_path, monkeypatch):
     monkeypatch.setattr(BackendClient, '__init__', client_init)
     monkeypatch.setenv('REFLECT_DB_PATH', str(db))
     return db, runner, BackendClient(endpoint)
+
+
+def test_running_backend_can_be_read_without_writable_state(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from reflect.report_server import ReportServerDaemon
+
+    monkeypatch.setenv('REFLECT_HOME', str(tmp_path))
+    state = tmp_path / 'state'
+    state.mkdir()
+    db = state / 'reflect.db'
+    lock = state / 'backend-start.lock'
+    lock.touch()
+    (state / 'backend.token').write_text('test-token')
+    monkeypatch.setattr(ReportServerDaemon, 'status', lambda self: SimpleNamespace(
+        running=True, db_path=db, url='http://127.0.0.1:8765/'))
+    original_open = Path.open
+    def read_only(path, mode='r', *args, **kwargs):
+        if path.parent == state:
+            assert mode in {'rb', 'r'}
+        return original_open(path, mode, *args, **kwargs)
+    monkeypatch.setattr(Path, 'open', read_only)
+    monkeypatch.setattr('reflect.backend_lifecycle.instance_token', lambda *args: pytest.fail('write attempt'))
+    async def identity(self, endpoint):
+        assert endpoint.token == 'test-token'
+    monkeypatch.setattr(BackendLocator, '_await_identity', identity)
+    assert asyncio.run(BackendLocator(db).ensure()).database == str(db)
+
+
+@pytest.mark.parametrize(('error', 'message'), [
+    (PermissionError('permission denied'), 'permission denied'),
+    (httpx.ReadTimeout(''), 'timed out (POST /api/usage)'),
+])
+def test_usage_cli_reports_backend_failure_without_traceback(monkeypatch, error, message):
+    async def unavailable(self):
+        raise error
+    monkeypatch.setattr(BackendLocator, 'ensure', unavailable)
+    result = CliRunner().invoke(main, ['usage', '--session', 'example', '--json'])
+    assert result.exit_code == 1
+    assert message in result.stderr
+    assert not result.stdout
 
 
 def test_usage_cli_mcp_and_api_share_evidence_during_writer(product_backend):
@@ -386,6 +427,117 @@ def test_discovery_idempotency_replay_and_conflict(product_backend):
     assert len(runner.jobs.list()) == 2
 
 
+def test_harness_cli_reports_choices_and_queues_saved_preference(product_backend, monkeypatch, tmp_path):
+    import json
+
+    db, runner, client = product_backend
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name in {'claude', 'codex'} else None)
+    cli = CliRunner()
+    options = cli.invoke(main, ['skills', 'harnesses', '--db-path', str(db), '--json'])
+    assert options.exit_code == 0, options.output
+    assert [item['id'] for item in json.loads(options.output)['harnesses'] if item['available']] == ['claude', 'codex']
+    discover = ['skills', 'discover', '--db-path', str(db), '--json', '--no-wait']
+    ambiguous = cli.invoke(main, discover)
+    assert ambiguous.exit_code != 0
+    assert '--agent' in ambiguous.output
+    assert not runner.jobs.list()
+    asyncio.run(client.request('PUT', '/api/discovery/harnesses/preference', body={
+        'project_root': str(tmp_path), 'agent': 'codex',
+    }))
+    queued = cli.invoke(main, discover)
+    assert queued.exit_code == 0, queued.output
+    job = json.loads(queued.output)
+    assert job['state'] == 'queued'
+    assert runner.jobs.get(job['job_id']).arguments['agent'] == 'codex'
+    runner.jobs.submit('refresh', {})
+    jobs = asyncio.run(client.request('GET', '/api/jobs', params={'kind': 'skill_discovery', 'limit': 1}))
+    assert [item['job_id'] for item in jobs['jobs']] == [job['job_id']]
+    override = cli.invoke(main, [*discover, '--agent', 'claude'])
+    assert override.exit_code == 0, override.output
+    assert json.loads(override.output)['arguments']['agent'] == 'claude'
+    preference = cli.invoke(main, ['skills', 'harnesses', '--db-path', str(db), '--json'])
+    assert json.loads(preference.output)['preferred'] == 'codex'
+
+
+def test_interactive_discovery_remembers_the_chosen_harness(product_backend, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    db, runner, client = product_backend
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name in {'claude', 'codex'} else None)
+    monkeypatch.setattr('reflect.core.sys', SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: True)))
+    choices = []
+
+    def pick(labels, *, multi):
+        choices.extend(labels)
+        assert not multi
+        return [1]
+
+    monkeypatch.setattr('reflect.core._interactive_pick', pick)
+    result = CliRunner().invoke(main, ['skills', 'discover', '--db-path', str(db), '--no-wait'])
+    assert result.exit_code == 0, result.output
+    assert choices == ['Claude Code (claude)', 'OpenAI Codex CLI (codex)']
+    assert runner.jobs.list()[0].arguments['agent'] == 'codex'
+    options = asyncio.run(client.request('GET', '/api/discovery/harnesses', params={'project_root': str(tmp_path)}))
+    assert options['preferred'] == 'codex'
+
+
+def test_skill_cli_previews_and_dismisses_discovered_draft(product_backend, tmp_path):
+    import json
+    import subprocess
+
+    from reflect.application import ReflectApplication
+
+    db, _, client = product_backend
+    draft = asyncio.run(client.request('POST', '/api/workflow-imports', body={
+        'skill': {'name': 'inspect-draft', 'description': 'Inspect evidence', 'content': '## Steps\n1. Inspect.'},
+        'source_agent': 'codex',
+    }))
+    with ReflectApplication(db).read() as service:
+        skill_id = service.skills.skill_for_candidate(draft['id']).id
+    subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
+    cli = CliRunner()
+    preview = cli.invoke(main, ['skills', 'preview', skill_id, '--db-path', str(db), '--project-root', str(tmp_path), '--json'])
+    assert preview.exit_code == 0, preview.output
+    payload = json.loads(preview.output)
+    assert payload['candidate_id'] == draft['id']
+    assert 'Inspect' in payload['diff']
+    assert not Path(payload['target_path']).exists()
+    dismiss = cli.invoke(main, ['skills', 'dismiss', skill_id, '--db-path', str(db)])
+    assert dismiss.exit_code == 0, dismiss.output
+    assert json.loads(dismiss.output)['status'] == 'rejected'
+    assert not Path(payload['target_path']).exists()
+
+
+@pytest.mark.parametrize('last_version', [61, 62])
+def test_discovery_queues_refresh_for_previously_published_old_schema(product_backend, tmp_path, last_version):
+    db, runner, client = product_backend
+    with closing(connect_sqlite(db)) as conn:
+        if last_version == 61:
+            conn.executescript("""
+                DROP VIEW tool_invocations;
+                DROP TABLE broker_invocation_parents;
+                DROP TABLE wrapped_invocations;
+            """)
+        conn.execute("DELETE FROM schema_migrations WHERE version>?", (last_version,))
+        conn.commit()
+    published = PublishedSnapshotStore(db, reserve_bytes=0)
+    published.publish(evidence_revision=f'schema-{last_version}')
+    assert not published.has_migration(63)
+    response = asyncio.run(client.request('POST', '/api/skills/discover', body={
+        'agent': 'codex', 'project_root': str(tmp_path),
+    }))
+    job = runner.jobs.get(response['job_id'])
+    dependency = runner.jobs.get(job.arguments['_depends_on'])
+    assert dependency.kind == 'refresh'
+    assert runner.jobs.queued(agent=True) is None
+    from tests.backend_helpers import execute_job
+    execute_job(runner, dependency.job_id)
+    assert published.has_migration(63)
+    assert runner.jobs.queued(agent=True).job_id == job.job_id
+
+
 def test_cold_discovery_accepts_scoped_dependency_before_evidence_exists(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -395,11 +547,32 @@ def test_cold_discovery_accepts_scoped_dependency_before_evidence_exists(tmp_pat
 
     db = tmp_path / 'cold.db'
     runner = BackendJobRunner(db, refresh_arguments={'otlp_traces': '/wrong/default.jsonl', 'include_native_sessions': True})
-    runner.jobs.initialize()
+    runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, runner, token='test', port=8765)
     client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test'})
     assert client.get('/api/findings').status_code == 503
+    monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name == 'codex' else None)
+    harnesses = '/api/discovery/harnesses'
+    unscoped = client.get(harnesses)
+    assert unscoped.status_code == 200
+    assert unscoped.json()['preferred'] is None
+    assert [item['id'] for item in unscoped.json()['harnesses'] if item['available']] == ['codex']
+    options = client.get(harnesses, params={'project_root': str(tmp_path)})
+    assert options.status_code == 200, options.text
+    assert options.json()['preferred'] is None
+    assert [item['id'] for item in options.json()['harnesses'] if item['available']] == ['codex']
+    invalid = client.put(harnesses + '/preference', json={'project_root': str(tmp_path), 'agent': 'claude'})
+    assert invalid.status_code == 422
+    selected = client.put(harnesses + '/preference', json={'project_root': str(tmp_path), 'agent': 'codex'})
+    assert selected.status_code == 200, selected.text
+    assert client.get(harnesses, params={'project_root': str(tmp_path / '.')}).json()['preferred'] == 'codex'
+    with closing(connect_sqlite(action_store_path(db))) as conn:
+        assert conn.execute('SELECT agent FROM authoring_harness_preferences WHERE project_root=?',
+                            (str(tmp_path.resolve()),)).fetchone() == ('codex',)
+    other_project = tmp_path / 'other-project'
+    other_project.mkdir()
+    assert client.get(harnesses, params={'project_root': str(other_project)}).json()['preferred'] is None
     response = client.post('/api/skills/discover', json={
         'agent': 'codex', 'project_root': str(tmp_path), 'demo': True, 'period': 'all',
     })

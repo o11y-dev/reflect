@@ -163,6 +163,19 @@ assert.match(ledger.innerHTML,/Not measurable/);assert.match(ledger.innerHTML,/T
 """)
 
 
+def test_unloaded_workflows_do_not_report_zero_matches():
+    _run_impact_contract(r"""
+const workflowLedger={}, summary={};
+context.document.getElementById=id=>({'workflow-ledger':workflowLedger,'workflow-filter-summary':summary}[id]);
+context.updateUrlParams=()=>{};
+for (const [state,label] of [['preparing','Loading workflows…'],['error','Workflow count unavailable'],['ready','Showing 0 of 0 matching workflows']]) {
+  context.IMPROVEMENT_DATA.resources.workflows={state};
+  context.buildImprovementSurfaces();
+  assert.equal(summary.textContent,label);
+}
+""")
+
+
 def test_linked_rows_preserve_filters_and_expansion_across_refresh():
     _run_impact_contract(r"""
 const workflowLedger={innerHTML:''},statusFilter={value:'pending'},typeFilter={value:'all'};

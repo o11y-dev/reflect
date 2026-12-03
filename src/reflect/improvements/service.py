@@ -927,6 +927,51 @@ class ImprovementService:
         }], session_ids=[])[0]
         return self.workflows.show(candidate_id).model_dump(mode="json")
 
+    def known_discovery_evidence(self, packet: dict) -> dict[str, dict]:
+        """Match the captured intervention identity before invoking a drafting agent."""
+        from reflect.improvements.procedures import procedure_contract
+
+        contracts = {procedure_contract(item).signature_hash for item in packet['procedure_evidence']['procedures']}
+        leads = {item['id'] for item in packet['actionable_leads']}
+        if not contracts and not leads:
+            return {}
+        attached = {row[1] for row in self.conn.execute('PRAGMA database_list')}
+        # The action store wins over the report copy when both contain a candidate.
+        schemas = ['user_state', 'main'] if 'user_state' in attached else ['main', 'evidence'] if 'evidence' in attached else ['main']
+        registry_schema = 'user_state' if 'user_state' in attached else 'main'
+        matches: dict[str, dict] = {}
+        keys = (_json_dumps(sorted(contracts)), _json_dumps(sorted(leads)))
+        installations = self.conn.execute(f"""SELECT sv.workflow_candidate_id, s.id, s.name,
+                   json_extract(sv.workflow_json,'$.workflow_contract.signature_hash'),
+                   json_extract(sv.workflow_json,'$.evidence.discovery_lead_id')
+            FROM {registry_schema}.skill_installations si
+            JOIN {registry_schema}.skill_versions sv ON sv.id=si.skill_version_id
+            JOIN {registry_schema}.skills s ON s.id=sv.skill_id
+            WHERE si.status='active' AND (
+                json_extract(sv.workflow_json,'$.workflow_contract.signature_hash') IN (SELECT value FROM json_each(?))
+                OR json_extract(sv.workflow_json,'$.evidence.discovery_lead_id') IN (SELECT value FROM json_each(?)))
+            ORDER BY si.updated_at DESC, s.id""", keys)
+        for candidate_id, skill_id, title, contract, lead in installations:
+            matches.setdefault(contract if contract in contracts else lead, {
+                'candidate_id': candidate_id, 'skill_id': skill_id, 'title': title, 'status': 'installed',
+                'reason': 'Installed skill covers this scoped evidence.'})
+        for schema in schemas:
+            rows = self.conn.execute(f"""SELECT wc.id, wc.title, wc.status, wc.contract_signature,
+                       json_extract(wc.content_json,'$.evidence.discovery_lead_id') AS lead_id,
+                       (SELECT sv.skill_id FROM {registry_schema}.skill_versions sv
+                        WHERE sv.workflow_candidate_id=wc.id ORDER BY version DESC LIMIT 1) AS skill_id
+                FROM {schema}.workflow_candidates wc
+                WHERE wc.contract_signature IN (SELECT value FROM json_each(?))
+                   OR json_extract(wc.content_json,'$.evidence.discovery_lead_id') IN (SELECT value FROM json_each(?))
+                ORDER BY CASE wc.status WHEN 'approved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, wc.id""",
+                keys,
+            )
+            for candidate_id, title, status, contract, lead, skill_id in rows:
+                key = contract if contract in contracts else lead
+                matches.setdefault(key, {'candidate_id': candidate_id, 'skill_id': skill_id, 'title': title,
+                    'status': status, 'reason': 'Existing workflow covers this scoped evidence.'})
+        return matches
+
     def stage_extracted_skills(
         self,
         skill_defs: list[dict],
@@ -934,6 +979,7 @@ class ImprovementService:
         session_ids: list[str],
         source_agent: str | None = None,
         evidence_bundle: dict | None = None,
+        known_discovery_evidence: dict[str, dict] | None = None,
     ) -> list[str]:
         from reflect.improvements.procedures import procedure_contract
         from reflect.improvements.workflow_identity import WorkflowIdentity
@@ -956,6 +1002,8 @@ class ImprovementService:
             return []
         # Validate the entire response before persisting any draft or rule row.
         prepared = []
+        already_known = []
+        seen_evidence_keys = set()
         for skill in skill_defs:
             evidence, procedure = _validate_skill_draft_evidence(
                 self.conn, skill, session_ids=session_ids, evidence_bundle=evidence_bundle,
@@ -986,11 +1034,25 @@ class ImprovementService:
                     + ", ".join(f"{key}={procedure.get(key)}" for key in
                                 ("repo_id", "workspace_id", "task_archetype_id")) + "."
                 )
+            evidence_key = (content["workflow_contract"]["signature_hash"] if procedure
+                            else evidence.get("discovery_lead_id"))
+            if evidence_key and known_discovery_evidence is not None:
+                if evidence_key in seen_evidence_keys:
+                    raise ValueError("Discovery response must draft each evidence candidate at most once")
+                seen_evidence_keys.add(evidence_key)
+            known = (known_discovery_evidence or {}).get(evidence_key)
+            if known:
+                already_known.append(known["candidate_id"] or known["skill_id"])
+                continue
             title = f"Workflow: {content['slug']}"
             identity = artifact_identity(title, content)
             matches = []
             exact = None
             for candidate in self.repository.list_candidates_by_contract(identity.contract_signature):
+                if evidence.get("discovery_lead_id") and (candidate.content.get("evidence") or {}).get(
+                    "discovery_lead_id"
+                ) != evidence["discovery_lead_id"]:
+                    continue
                 same_artifact = artifact_identity(candidate.title, candidate.content).revision_hash == identity.revision_hash
                 if same_artifact and (exact is None or candidate.status.value == "approved"):
                     exact = candidate
@@ -1000,6 +1062,8 @@ class ImprovementService:
                                     "reason": "Same scoped procedure; review as a duplicate or update suggestion."})
             content["existing_workflow_matches"] = sorted(matches, key=lambda item: item["id"])
             fingerprint = f"{identity.contract_signature}:{identity.revision_hash}"
+            if evidence.get("discovery_lead_id"):
+                fingerprint += f":{evidence['discovery_lead_id']}"
             if exact is not None:
                 # Reuse pending drafts created by earlier fingerprints. Exact
                 # approved/installed artifacts are returned without any writes.
@@ -1007,7 +1071,7 @@ class ImprovementService:
                 fingerprint = observation.fingerprint
             prepared.append((skill, content, fingerprint, exact))
         if all(exact is not None and exact.status.value == "approved" for _, _, _, exact in prepared):
-            return [exact.id for _, _, _, exact in prepared]
+            return already_known + [exact.id for _, _, _, exact in prepared]
 
         rule = RuleDefinition(
             id="discovered_reusable_workflow", version=1, category="workflow",
@@ -1017,7 +1081,7 @@ class ImprovementService:
         )
         now = utc_now()
         self.repository.sync_rule_definitions((rule,), now=now)
-        candidate_ids: list[str] = []
+        candidate_ids: list[str] = list(already_known)
         staged_ids: list[str] = []
         for skill, content, fingerprint, exact in prepared:
             if exact is not None and exact.status.value == "approved":
@@ -1036,6 +1100,13 @@ class ImprovementService:
             ) for example in evidence.get("examples", [])]
             if not refs:
                 refs = [EvidenceRef(
+                    entity_type="tool_invocation", entity_id=invocation["id"],
+                    session_id=invocation["session_id"], step_id=invocation["step_id"],
+                    polarity="context", summary_redacted=f"Captured {invocation['tool']} invocation ({invocation['status']}).",
+                    confidence=0.0,
+                ) for invocation in evidence.get("invocations", [])]
+            if not refs:
+                refs = [EvidenceRef(
                     entity_type="session", entity_id=sid,
                     session_id=sid if self.conn.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone() else None,
                     polarity="context",
@@ -1043,8 +1114,10 @@ class ImprovementService:
                     confidence=0.0,
                 ) for sid in sessions]
             procedure = content.get("procedure") or {}
-            scope_type = "repo" if procedure.get("repo_id") else "user"
-            scope_id = str(procedure.get("repo_id") or "local")
+            repo_id = procedure.get("repo_id") or evidence.get("repo_id")
+            workspace_id = procedure.get("workspace_id") or evidence.get("workspace_id")
+            scope_type = "repo" if repo_id else "workspace" if workspace_id else "user"
+            scope_id = str(repo_id or workspace_id or "local")
             summary = (
                 f"Draft cites {support} executions with observed checks among "
                 f"{evidence['denominator_execution_count']} cited executions; outcomes remain separate."
@@ -1052,7 +1125,7 @@ class ImprovementService:
             )
             draft = ObservationDraft(
                 rule_id=rule.id, rule_version=rule.version,
-                scope_type=scope_type, scope_id=scope_id, repo_id=procedure.get("repo_id"),
+                scope_type=scope_type, scope_id=scope_id, repo_id=repo_id,
                 fingerprint=fingerprint, category="workflow",
                 title=f"Reusable workflow candidate: {content['slug']}", summary=summary,
                 metric_name="workflow_support_execution_units", metric_value=float(support),
