@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from reflect.agent_capabilities import skill_agent_capabilities
+
 
 @dataclass(frozen=True)
 class AutostartService:
@@ -22,6 +24,7 @@ class AutostartService:
     label: str
     program_arguments: tuple[str, ...]
     log_file: Path
+    uses_agent_clis: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,6 +110,7 @@ class LaunchdAutostartManager:
                     "--no-open-browser",
                 ),
                 log_file=state_dir / "report-server.log",
+                uses_agent_clis=True,
             ),
         )
 
@@ -170,9 +174,19 @@ class LaunchdAutostartManager:
         return self.launch_agents_dir / f"{service.label}.plist"
 
     def _render_definition(self, service: AutostartService) -> bytes:
+        environment = {"REFLECT_HOME": str(self.reflect_home)}
+        if service.uses_agent_clis:
+            # launchd does not inherit the shell PATH used during setup.
+            cli_dirs = {
+                os.path.dirname(binary) for agent in skill_agent_capabilities()
+                if agent.skill_cli and (binary := shutil.which(agent.skill_cli)) and os.path.isabs(binary)
+            }
+            paths = [path for path in os.get_exec_path() if path in cli_dirs]
+            paths.extend((os.confstr("CS_PATH") or os.defpath).split(os.pathsep))
+            environment["PATH"] = os.pathsep.join(dict.fromkeys(paths))
         return plistlib.dumps(
             {
-                "EnvironmentVariables": {"REFLECT_HOME": str(self.reflect_home)},
+                "EnvironmentVariables": environment,
                 "Label": service.label,
                 "ProcessType": "Background",
                 "ProgramArguments": list(service.program_arguments),

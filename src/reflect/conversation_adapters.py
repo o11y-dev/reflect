@@ -16,7 +16,15 @@ from typing import Any
 
 from reflect.agent_capabilities import normalize_agent_key
 from reflect.opencode_store import OpenCodeSessionStore, opencode_tool_success
-from reflect.utils import _flatten_text_content, _json_dumps, _json_loads, _load_json_lines
+from reflect.store.mcp import qualify_mcp_tool_name
+from reflect.tool_outcomes import tool_failure
+from reflect.utils import (
+    _flatten_text_content,
+    _json_dumps,
+    _json_loads,
+    _load_json_lines,
+    jsonl_source_path,
+)
 
 MAX_CONTENT_CHARS = 20_000
 
@@ -203,22 +211,21 @@ class CodexConversationAdapter(SessionConversationAdapter):
     agent = "codex"
 
     def load(self, session_id: str, path: Path) -> ConversationTranscript:
-        records = list(_load_json_lines(path))
         meta = next(
             (
                 record.get("payload") or {}
-                for record in records
+                for record in _load_json_lines(path)
                 if record.get("type") == "session_meta"
             ),
             {},
         )
-        resolved_session_id = session_id or str(meta.get("id") or path.stem).removeprefix(
+        resolved_session_id = session_id or str(meta.get("id") or jsonl_source_path(path).stem).removeprefix(
             "rollout-"
         )
         model = _bounded(meta.get("model") or meta.get("last_known_model"), 200)
         events: list[ConversationEvent] = []
         tools: dict[str, str] = {}
-        for record in records:
+        for record in _load_json_lines(path):
             if record.get("type") != "response_item":
                 continue
             payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
@@ -246,7 +253,7 @@ class CodexConversationAdapter(SessionConversationAdapter):
                     )
             elif item_type in {"function_call", "custom_tool_call"}:
                 tool_use_id = _bounded(payload.get("call_id") or payload.get("id"), 300)
-                tool_name = _bounded(payload.get("name") or payload.get("tool_name"), 300)
+                tool_name = qualify_mcp_tool_name(_bounded(payload.get("name") or payload.get("tool_name"), 300), payload.get("namespace"))
                 tools[tool_use_id] = tool_name
                 events.append(
                     ConversationEvent(
@@ -268,7 +275,9 @@ class CodexConversationAdapter(SessionConversationAdapter):
                         content=output_text,
                         tool_name=tools.get(tool_use_id, _bounded(payload.get("name"), 300)),
                         tool_use_id=tool_use_id,
-                        success=not bool(payload.get("error")),
+                        success=not bool(payload.get("error")) and tool_failure(
+                            "PostToolUse", {"tool.output": output}
+                        ) is None,
                     )
                 )
         return ConversationTranscript(resolved_session_id, self.agent, events)

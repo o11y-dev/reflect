@@ -368,6 +368,7 @@ class TestCodexOtlpLogs:
                 "input_token_count": "1000",
                 "cached_token_count": "250",
                 "output_token_count": "80",
+                "service_tier": "priority",
             }),
         ])
 
@@ -376,13 +377,14 @@ class TestCodexOtlpLogs:
         assert [s["attributes"]["gen_ai.client.hook.event"] for s in spans] == [
             "PreToolUse",
             "PostToolUse",
-            "Stop",
+            "Usage",
         ]
         assert spans[0]["attributes"]["gen_ai.client.tool_name"] == "exec_command"
         assert spans[1]["end_time_ns"] - spans[1]["start_time_ns"] == 200_000_000
         assert spans[2]["attributes"]["gen_ai.usage.input_tokens"] == 750
         assert spans[2]["attributes"]["gen_ai.usage.cache_read.input_tokens"] == 250
         assert spans[2]["attributes"]["gen_ai.usage.output_tokens"] == 80
+        assert spans[2]["attributes"]["gen_ai.response.service_tier"] == "priority"
 
 
 class TestClaudeOtlpLogs:
@@ -463,7 +465,7 @@ class TestCursorNativeSessions:
         )
         assistant_span = next(
             span for span in spans
-            if span["attributes"].get("gen_ai.client.hook.event") == "Stop"
+            if span["attributes"].get("gen_ai.client.hook.event") == "AssistantMessage"
         )
 
         assert [span["attributes"]["gen_ai.client.tool_name"] for span in tool_spans] == ["Shell", "CallMcpTool"]
@@ -475,6 +477,7 @@ class TestCursorNativeSessions:
         assert "reflect.token.source" not in user_span["attributes"]
         assert "reflect.token.estimate_algorithm" not in assistant_span["attributes"]
         assert all(span["start_time_ns"] >= 946_684_800_000_000_000 for span in spans)
+        assert all(span["attributes"]["reflect.time.provenance"] == "inferred" for span in spans)
 
 
 @pytest.mark.parametrize(
@@ -511,7 +514,7 @@ def test_jsonl_native_session_spans_preserve_assistant_output(tmp_path, agent, p
     parser = _iter_claude_session_spans if agent == "claude" else _iter_copilot_session_spans
     spans = list(parser(session))
     response = next(
-        span for span in spans if span["attributes"].get("gen_ai.client.hook.event") == "Stop"
+        span for span in spans if span["attributes"].get("gen_ai.client.hook.event") == ("AssistantMessage" if agent == "claude" else "Stop")
     )
 
     assert response["attributes"]["gen_ai.client.output"] == expected
@@ -538,6 +541,70 @@ def test_gemini_native_session_spans_preserve_assistant_output(tmp_path):
     )
 
     assert response["attributes"]["gen_ai.client.output"] == "Gemini response"
+
+
+def test_copilot_cumulative_shutdown_usage_preserves_disjoint_model_buckets(tmp_path):
+    session = tmp_path / "events.jsonl"
+    mini = {
+        "usage": {"inputTokens": 119866, "outputTokens": 1131, "cacheReadTokens": 93184, "cacheWriteTokens": 0},
+        "totalNanoAiu": 1_234_567_890,
+        "requests": {"cost": 1.5},
+    }
+    luna = {"usage": {
+        "inputTokens": 8034706, "outputTokens": 64758, "cacheReadTokens": 6966750, "cacheWriteTokens": 1064755,
+    }}
+    events = [
+        {"type": "session.shutdown", "id": "a", "data": {"tokenDetails": {}, "modelMetrics": {"gpt-5.4-mini": mini}}},
+        {"type": "session.resume"},
+        {"type": "session.shutdown", "id": "b", "data": {
+            "tokenDetails": {}, "modelMetrics": {"gpt-5.4-mini": mini, "gpt-5.6-luna": luna},
+        }},
+    ]
+    session.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+
+    usage = [
+        span["attributes"]
+        for span in _iter_copilot_session_spans(session)
+        if "gen_ai.usage.output_tokens" in span["attributes"]
+    ]
+
+    assert [
+        (
+            attrs["gen_ai.request.model"],
+            attrs["gen_ai.usage.input_tokens"],
+            attrs["gen_ai.usage.cache_read.input_tokens"],
+            attrs["gen_ai.usage.cache_creation.input_tokens"],
+        )
+        for attrs in usage
+    ] == [
+        ("gpt-5.4-mini", 26682, 93184, 0),
+        ("gpt-5.6-luna", 3201, 6966750, 1064755),
+    ]
+    assert sum(attrs["gen_ai.usage.input_tokens"] for attrs in usage) == 29883
+    assert usage[0]["reflect.copilot.usage.nano_aiu"] == 1_234_567_890
+    assert usage[0]["reflect.copilot.usage.premium_requests"] == 1.5
+    assert "gen_ai.usage.cost_usd" not in usage[0]
+    assert "reflect.copilot.usage.nano_aiu" not in usage[1]
+
+
+def test_copilot_legacy_shutdown_usage_keeps_distinct_resumes_and_ignores_replays(tmp_path):
+    session = tmp_path / "events.jsonl"
+    events = []
+    for event_id, input_tokens in (("a", 30), ("a", 30), ("b", 20)):
+        events.append({
+            "type": "session.shutdown",
+            "id": event_id,
+            "data": {"modelMetrics": {"gpt-4o": {"usage": {
+                "inputTokens": input_tokens, "outputTokens": 8, "cacheReadTokens": 5, "cacheWriteTokens": 0,
+            }}}},
+        })
+    session.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+
+    assert [
+        span["attributes"]["gen_ai.usage.input_tokens"]
+        for span in _iter_copilot_session_spans(session)
+        if "gen_ai.usage.input_tokens" in span["attributes"]
+    ] == [25, 15]
 
 
 class TestCodexSessionFiles:
@@ -600,7 +667,7 @@ class TestCodexSessionFiles:
             "UserPromptSubmit",
             "PreToolUse",
             "PostToolUse",
-            "Stop",
+            "AssistantMessage",
             "SessionStart",
             "SessionEnd",
         ]
@@ -747,7 +814,7 @@ class TestCodexSessionFiles:
             "SessionEnd",
         ]
 
-    def test_codex_session_uses_config_model_when_meta_omits_model(self, tmp_path, monkeypatch):
+    def test_codex_session_does_not_invent_historical_model_from_config(self, tmp_path, monkeypatch):
         home = tmp_path / "home"
         (home / ".codex").mkdir(parents=True)
         (home / ".codex" / "config.toml").write_text('model = "gpt-5.5"\n', encoding="utf-8")
@@ -781,8 +848,8 @@ class TestCodexSessionFiles:
         spans = list(_iter_codex_session_spans(p))
 
         token_span = next(span for span in spans if span["attributes"].get("gen_ai.usage.output_tokens") == 80)
-        assert token_span["attributes"]["gen_ai.request.model"] == "gpt-5.5"
-        assert token_span["attributes"]["gen_ai.request.model_source"] == "codex_config_default"
+        assert "gen_ai.request.model" not in token_span["attributes"]
+        assert "gen_ai.request.model_source" not in token_span["attributes"]
 
 
 class TestLoadJsonLines:
@@ -829,3 +896,21 @@ class TestLoadJsonLines:
         )
         result = list(_load_json_lines(p))
         assert len(result) == 1
+
+
+def test_codex_mcp_namespace_survives_ingestion_and_conversation(tmp_path):
+    from reflect.conversation_adapters import CodexConversationAdapter
+    path = tmp_path / 'session.jsonl'
+    records = [
+        {'type':'session_meta','payload':{'id':'namespace-session'},'timestamp':'2026-11-01T00:00:00Z'},
+        {'type':'response_item','payload':{'type':'function_call','name':'js','namespace':'mcp__cua_repl','call_id':'call1','arguments':'{}'},'timestamp':'2026-11-01T00:00:01Z'},
+        {'type':'response_item','payload':{'type':'function_call_output','call_id':'call1','output':'ok'},'timestamp':'2026-11-01T00:00:02Z'},
+    ]
+    path.write_text('\n'.join(json.dumps(record) for record in records))
+    spans = list(_iter_codex_session_spans(path))
+    tools = [s['attributes'] for s in spans if s['attributes'].get('gen_ai.client.tool_use_id') == 'call1']
+    assert len(tools) == 2
+    assert {attrs['gen_ai.client.tool_name'] for attrs in tools} == {'mcp__cua_repl__js'}
+    assert tools[0]['gen_ai.client.mcp_server'] == 'cua_repl'
+    events = CodexConversationAdapter().load('namespace-session', path).events
+    assert {e.tool_name for e in events if e.type in {'tool_call','tool_result'}} == {'mcp__cua_repl__js'}

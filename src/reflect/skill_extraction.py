@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import json
+import posixpath
 import re
+import shlex
 import sqlite3
 from collections import Counter
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
 
 from reflect.models import TelemetryStats
 
@@ -18,7 +22,15 @@ _SKILL_CONVERSATION_CONTEXT_LIMIT = 8
 _SKILL_SPAN_CONTEXT_LIMIT = 10
 _SKILL_PATTERN_LIMIT = 8
 _SKILL_GRAPH_PATTERN_LIMIT = 10
-_SKILL_GRAPH_SESSION_INSERT_CHUNK = 300
+_DISCOVERY_SESSION_SCAN_LIMIT = 500
+_DISCOVERY_LEAD_LIMIT = 8
+_DISCOVERY_PROMPT_BYTE_LIMIT = 16_000
+_DISCOVERY_INSPECTION_WINDOW = 8
+_DISCOVERY_CONTROL_TOOLS = frozenset({
+    'exec', 'wait', 'write_stdin', 'yield_control', 'sleep', 'get_state',
+    'request_user_input', 'send_message', 'spawn_agent', 'interrupt_agent', 'list_agents',
+})
+_READ_TOOL = re.compile(r'^(?:[a-z][a-z0-9]*_)?(?:read|view|search|find|grep|list|get|open|inspect|describe|show|fetch|lookup)(?:_|$)')
 
 
 def _strip_json_fences(text: str) -> str:
@@ -50,6 +62,221 @@ def _load_extracted_skills(text: str) -> list[dict]:
     if not isinstance(parsed, list):
         raise json.JSONDecodeError("Expected JSON array", cleaned, 0)
     return parsed
+
+
+def _decode_skill_authoring_output(stdout: str, *, output_format: str) -> tuple[list[dict], dict[str, str | int]]:
+    if output_format != 'codex_jsonl':
+        return _load_extracted_skills(stdout), {'status': 'unsupported'}
+
+    native_events = {'thread.started', 'turn.started', 'turn.completed', 'turn.failed',
+                     'item.started', 'item.updated', 'item.completed', 'error'}
+    saw_native_stream = False
+    completed = False
+    assistant_message = ''
+    terminal_usage = None
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            prefix = re.match(r'^\s*\{\s*"type"\s*:\s*"([^"]+)"', line)
+            if prefix and prefix.group(1) in native_events:
+                raise ValueError('Codex authoring output contains a truncated native event') from None
+            continue
+        kind = event.get('type') if isinstance(event, dict) else None
+        if not isinstance(kind, str) or kind not in native_events:
+            continue
+        saw_native_stream = True
+        if kind == 'turn.started':
+            completed, assistant_message, terminal_usage = False, '', None
+        elif kind == 'turn.failed':
+            raise ValueError('Codex authoring turn failed')
+        elif kind == 'turn.completed':
+            completed, terminal_usage = True, event.get('usage')
+        elif kind == 'item.completed' and not completed:
+            item = event.get('item')
+            if isinstance(item, dict) and item.get('type') == 'agent_message' and isinstance(item.get('text'), str):
+                assistant_message = item['text']
+
+    if not saw_native_stream:
+        # Continue accepting plain final output from older wrappers and stubs.
+        return _load_extracted_skills(stdout), {'status': 'not_reported'}
+    if not completed or not assistant_message.strip():
+        raise ValueError('Codex authoring output is missing a completed turn or final agent message')
+
+    counters = {}
+    if isinstance(terminal_usage, dict):
+        for key in ('input_tokens', 'cached_input_tokens', 'output_tokens'):
+            value = terminal_usage.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                counters[key] = value
+    usage = {'status': 'reported' if counters else 'not_reported', 'provenance': 'codex_jsonl', **counters}
+    return _load_extracted_skills(assistant_message), usage
+
+
+def _validate_skill_draft_evidence(
+    conn: sqlite3.Connection,
+    skill: dict,
+    *,
+    session_ids: list[str],
+    evidence_bundle: dict | None,
+) -> tuple[dict, dict | None]:
+    """Validate citations against the bounded packet before any staging writes.
+
+    Only explicit canonical procedure examples supply checked support. Session
+    citations describe context and cannot promote session quality or agent claims
+    into observed checks. Manual calls without a packet remain unverified.
+    """
+    raw = skill.get("evidence") or {}
+    if not isinstance(raw, dict):
+        raise ValueError("Skill evidence must be an object")
+    summary = {
+        "status": "unverified_draft",
+        "session_ids": [],
+        "execution_ids": [],
+        "checked_execution_count": 0,
+        "denominator_execution_count": 0,
+        "denominator": "candidate-cited executions; observed checks are separate from outcomes",
+        "why_it_improves": str(raw.get("why_it_improves") or ""),
+    }
+    if evidence_bundle is None:
+        return summary, None
+
+    def ids(key: str) -> list[str]:
+        values = raw.get(key) or []
+        if not isinstance(values, list) or any(not isinstance(value, str) or not value for value in values):
+            raise ValueError(f"evidence.{key} must be a list of nonempty IDs")
+        if len(values) > 300:
+            raise ValueError(f"evidence.{key} exceeds the bounded extraction limit")
+        return sorted(set(values))
+
+    cited_sessions, cited_executions = ids("session_ids"), ids("execution_ids")
+    pattern_ids = ids("pattern_ids")
+    patterns = [pattern for values in (evidence_bundle.get("summary") or {}).values()
+                if isinstance(values, list) for pattern in values if isinstance(pattern, dict)]
+    graph = evidence_bundle.get("graph_evidence") or {}
+    patterns.extend(graph.get("recurring_patterns", []))
+    patterns.extend(graph.get("links", []))
+    if not set(pattern_ids).issubset({str(item.get("id")) for item in patterns}):
+        raise ValueError("Skill cites invented pattern IDs")
+    if not cited_sessions or not set(cited_sessions).issubset(session_ids):
+        raise ValueError("Skill must cite candidate-specific sessions within the extraction scope")
+    summary["session_ids"] = cited_sessions
+    lead_id = raw.get("lead_id")
+    if lead_id:
+        lead = next((item for item in evidence_bundle.get("actionable_leads", []) if item["id"] == lead_id), None)
+        if (not lead or cited_sessions != [lead["session_id"]] or cited_executions or raw.get("procedure_signature")
+                or ids("invocation_ids") != sorted(item["id"] for item in lead["invocations"])
+                or not set(pattern_ids).issubset(lead.get("pattern_ids", []))
+                or any(key in raw for key in ("repo_id", "workspace_id", "task_archetype_id"))):
+            raise ValueError("Skill must cite its exact actionable lead and associated session and graph evidence")
+        current_leads = _discovery_session_leads(conn, lead["session_id"], lead["repo_id"], lead["workspace_id"])
+        if not any(all(item.get(key) == lead.get(key) for key in ("id", "kind", "verification", "resource_kind", "invocations"))
+                   for item in current_leads):
+            raise ValueError("Actionable evidence changed while drafting; rerun discovery before staging")
+        summary.update({"discovery_lead_id": lead_id, "repo_id": lead["repo_id"],
+                        "workspace_id": lead["workspace_id"], "pattern_ids": pattern_ids,
+                        "match_explanation": {
+                            "post_edit_check": "A captured edit was followed by a check invocation in the same session.",
+                            "repeated_failed_input": "The same input failed on consecutive calls in the same session.",
+                            "changed_input_recovery": "A changed input returned a successful tool result after a failed call.",
+                            "resource_inspection": "Two different read-only operations inspected the same captured resource.",
+                        }[lead["kind"]],
+                        **({"invocation_check_result": lead["verification"]} if lead["kind"] == "post_edit_check" else {}),
+                        "invocations": [
+                            {key: item[key] for key in ("id", "step_id", "session_id", "tool", "status")}
+                            for item in lead["invocations"]]})
+        return summary, None
+
+    if ids("invocation_ids"):
+        raise ValueError("Skill must select an actionable lead before citing invocation IDs")
+
+    procedure_bundle = evidence_bundle if "procedures" in evidence_bundle else evidence_bundle.get("procedure_evidence")
+    explicit_fallback = (evidence_bundle.get("selection_policy") or {}).get("scope_mode") == "explicit"
+    if procedure_bundle is None or (explicit_fallback and not raw.get("procedure_signature")):
+        packet_sessions = {str(item.get("id")) for item in evidence_bundle.get("sessions", []) if isinstance(item, dict)}
+        if (not set(cited_sessions).issubset(packet_sessions) or cited_executions or raw.get("procedure_signature")
+                or any(key in raw for key in ("repo_id", "workspace_id", "task_archetype_id"))):
+            raise ValueError("Session-only packet cannot support execution or procedure claims")
+        return summary, None
+
+    valid_sessions = {str(row[0]) for row in conn.execute(
+        f"SELECT id FROM sessions WHERE id IN ({','.join('?' for _ in cited_sessions)})",
+        cited_sessions,
+    )}
+    if valid_sessions != set(cited_sessions):
+        raise ValueError("Skill cites nonexistent sessions")
+
+    signature = str(raw.get("procedure_signature") or "")
+    matches = [group for group in procedure_bundle.get("procedures", [])
+               if group.get("signature") == signature and all(
+                   key not in raw or raw[key] == group.get(key)
+                   for key in ("repo_id", "workspace_id", "task_archetype_id"))]
+    if len(matches) != 1:
+        raise ValueError("Skill procedure reference is missing, invented, or ambiguous within the evidence scope")
+    procedure = matches[0]
+    if not procedure.get("candidate_ready"):
+        raise ValueError("Procedure does not have enough independent observed checks for automatic drafting")
+    if "pattern_ids" in procedure and not set(pattern_ids).issubset(procedure["pattern_ids"]):
+        raise ValueError("Skill cites graph evidence outside its selected procedure")
+    examples = {str(item["execution_unit_id"]): item
+                for key in ("supporting_examples", "counterexamples") for item in procedure.get(key, [])}
+    if not cited_executions or not set(cited_executions).issubset(procedure.get("execution_ids", [])) or not set(cited_executions).issubset(examples):
+        raise ValueError("Skill must cite execution IDs from the procedure's bounded explicit examples")
+    selected_examples = [examples[uid] for uid in cited_executions]
+    if {item["session_id"] for item in selected_examples} != set(cited_sessions):
+        raise ValueError("Cited sessions must match the cited execution examples exactly")
+    from reflect.execution_assessment import attrs_dict
+    from reflect.improvements.measurement_validity import EXECUTION_EVIDENCE_CURRENT_SQL
+    from reflect.improvements.procedures import (
+        SIGNAL_LIMIT,
+        ProcedureEvidenceRepository,
+        assessment_fingerprint,
+        independent_session,
+    )
+    from reflect.improvements.workflow_roles import WorkflowEvidenceRepository
+
+    rows = conn.execute(
+        f"""SELECT eu.id,eu.session_id,eu.repo_id,eu.workspace_id,eu.boundary_json,
+                   eu.eligible,eua.task_archetype_id,eua.mixed,eua.confidence,
+                   ({EXECUTION_EVIDENCE_CURRENT_SQL}) AS evidence_current
+            FROM execution_units eu
+            LEFT JOIN execution_unit_archetypes eua ON eua.execution_unit_id=eu.id
+            WHERE eu.id IN ({','.join('?' for _ in cited_executions)})""",
+        cited_executions,
+    ).fetchall()
+    if len(rows) != len(cited_executions) or any(
+        str(row[1]) != str(examples[str(row[0])]["session_id"])
+        or row[2] != procedure.get("repo_id") or row[3] != procedure.get("workspace_id")
+        for row in rows
+    ):
+        raise ValueError("Cited executions are missing or outside the procedure scope")
+    changed = any(
+        not row[9] or not row[5] or row[6] != procedure.get("task_archetype_id") or row[7] or float(row[8] or 0) < .65
+        or examples[str(row[0])].get("assessment_fingerprint") != assessment_fingerprint(
+            attrs_dict(attrs_dict(row[4]).get("assessment")))
+        for row in rows
+    )
+    signals = WorkflowEvidenceRepository(conn).signals_for_execution_units(
+        cited_executions, limit_per_execution=SIGNAL_LIMIT + 1,
+    )
+    current_signatures = ProcedureEvidenceRepository(conn).signatures(cited_executions, signals)
+    if changed or any(current_signatures.get(uid) != signature for uid in cited_executions):
+        raise ValueError("Procedure evidence changed while drafting; rerun discovery before staging")
+    checked = [item for item in selected_examples if item.get("verification") == "passed" and not item.get("signals_truncated")]
+    checked_roots = {independent_session(conn, item["session_id"]) for item in checked} - {None}
+    if len(checked_roots) < 3:
+        raise ValueError("A reusable procedure draft needs cited observed checks from at least three independent sessions")
+    summary.update({
+        "status": "observed_checks",
+        "procedure_signature": signature,
+        "execution_ids": cited_executions,
+        "checked_execution_count": len(checked),
+        "denominator_execution_count": len(cited_executions),
+        "examples": selected_examples,
+        "match_explanation": str(procedure.get("match_explanation") or ""),
+        "pattern_ids": pattern_ids,
+    })
+    return summary, procedure
 
 
 def _compress_tool_sequence(tools: list[str]) -> list[str]:
@@ -500,21 +727,11 @@ def _graph_tables_exist(conn: sqlite3.Connection) -> bool:
     return bool(row and int(row[0]) == 2)
 
 
-def _populate_skill_scope_table(conn: sqlite3.Connection, session_ids: list[str]) -> None:
-    conn.execute("DROP TABLE IF EXISTS temp.skill_scope_sessions")
-    conn.execute("CREATE TEMP TABLE skill_scope_sessions(session_id TEXT PRIMARY KEY)")
-    for offset in range(0, len(session_ids), _SKILL_GRAPH_SESSION_INSERT_CHUNK):
-        chunk = [(sid,) for sid in session_ids[offset:offset + _SKILL_GRAPH_SESSION_INSERT_CHUNK]]
-        conn.executemany(
-            "INSERT OR IGNORE INTO temp.skill_scope_sessions(session_id) VALUES (?)",
-            chunk,
-        )
-
-
 def _build_graph_evidence(
     conn: sqlite3.Connection,
     *,
     session_ids: set[str] | None = None,
+    minimum_support: int = 2,
 ) -> dict:
     """Build bounded SQL graph evidence for skills extraction prompts."""
     if not _graph_tables_exist(conn):
@@ -528,104 +745,100 @@ def _build_graph_evidence(
 
     scoped = sorted({sid for sid in (session_ids or set()) if sid})
     scope_clause = ""
-    if scoped:
-        _populate_skill_scope_table(conn, scoped)
-        scope_clause = "AND ge.session_id IN (SELECT session_id FROM temp.skill_scope_sessions)"
+    scope_params = []
+    if session_ids is not None:
+        scope_clause = "AND ge.session_id IN (SELECT value FROM json_each(?))"
+        scope_params = [json.dumps(scoped)]
 
-    try:
-        pattern_rows = conn.execute(
-            f"""
-            WITH edge_scope AS (
-              SELECT
-                ge.kind AS edge_kind,
-                sn.kind AS source_kind,
-                CASE
-                  WHEN sn.kind IN ('Session', 'ToolCall', 'Step', 'Path', 'Folder') THEN sn.kind
-                  ELSE sn.label
-                END AS source_pattern,
-                tn.kind AS target_kind,
-                CASE
-                  WHEN tn.kind IN ('Session', 'ToolCall', 'Step', 'Path', 'Folder') THEN tn.kind
-                  ELSE tn.label
-                END AS target_pattern,
-                ge.session_id AS session_id
-              FROM graph_edges ge
-              JOIN graph_nodes sn ON sn.id = ge.source_node_id
-              JOIN graph_nodes tn ON tn.id = ge.target_node_id
-              WHERE ge.session_id IS NOT NULL
-                AND ge.kind IN (
-                  'used_skill',
-                  'drove_tool_call',
-                  'used_tool',
-                  'spawned_subagent',
-                  'launched_by_tool_call',
-                  'achieved_outcome',
-                  'produced_outcome',
-                  'touched_folder',
-                  'touched_path'
-                )
-                {scope_clause}
+    pattern_rows = conn.execute(
+        f"""
+        WITH edge_scope AS (
+          SELECT
+            ge.kind AS edge_kind,
+            sn.kind AS source_kind,
+            CASE
+              WHEN sn.kind IN ('Session', 'ToolCall', 'Path', 'Folder') THEN sn.kind
+              ELSE sn.label
+            END AS source_pattern,
+            tn.kind AS target_kind,
+            CASE
+              WHEN tn.kind IN ('Session', 'ToolCall', 'Path', 'Folder') THEN tn.kind
+              ELSE tn.label
+            END AS target_pattern,
+            ge.session_id AS session_id
+          FROM graph_edges ge
+          JOIN graph_nodes sn ON sn.id = ge.source_node_id
+          JOIN graph_nodes tn ON tn.id = ge.target_node_id
+          WHERE ge.session_id IS NOT NULL
+            AND ge.kind IN (
+              'used_skill',
+              'drove_tool_call',
+              'used_tool',
+              'spawned_subagent',
+              'launched_by_tool_call',
+              'suggests_outcome',
+              'touched_folder',
+              'touched_path'
             )
-            SELECT
-              edge_kind,
-              source_kind,
-              source_pattern,
-              target_kind,
-              target_pattern,
-              COUNT(*) AS occurrences,
-              COUNT(DISTINCT session_id) AS session_support,
-              GROUP_CONCAT(DISTINCT session_id) AS session_ids_csv
-            FROM edge_scope
-            GROUP BY edge_kind, source_kind, source_pattern, target_kind, target_pattern
-            HAVING COUNT(DISTINCT session_id) >= 2
-            ORDER BY session_support DESC, occurrences DESC, source_pattern ASC, target_pattern ASC
-            LIMIT ?
-            """,
-            (_SKILL_GRAPH_PATTERN_LIMIT,),
-        ).fetchall()
+            {scope_clause}
+        )
+        SELECT
+          edge_kind,
+          source_kind,
+          source_pattern,
+          target_kind,
+          target_pattern,
+          COUNT(*) AS occurrences,
+          COUNT(DISTINCT session_id) AS session_support,
+          GROUP_CONCAT(DISTINCT session_id) AS session_ids_csv
+        FROM edge_scope
+        GROUP BY edge_kind, source_kind, source_pattern, target_kind, target_pattern
+        HAVING COUNT(DISTINCT session_id) >= ?
+        ORDER BY session_support DESC, occurrences DESC, source_pattern ASC, target_pattern ASC
+        LIMIT ?
+        """,
+        [*scope_params, minimum_support, _SKILL_GRAPH_PATTERN_LIMIT],
+    ).fetchall()
 
-        skill_rows = conn.execute(
-            f"""
-            SELECT
-              gn.label AS skill_name,
-              COUNT(DISTINCT ge.session_id) AS session_support,
-              COUNT(*) AS uses
-            FROM graph_edges ge
-            JOIN graph_nodes gn ON gn.id = ge.target_node_id
-            WHERE ge.kind = 'used_skill'
-              AND gn.kind = 'Skill'
-              AND ge.session_id IS NOT NULL
-              {scope_clause}
-            GROUP BY gn.label
-            HAVING COUNT(DISTINCT ge.session_id) >= 2
-            ORDER BY session_support DESC, uses DESC, skill_name ASC
-            LIMIT ?
-            """,
-            (_SKILL_PATTERN_LIMIT,),
-        ).fetchall()
+    skill_rows = conn.execute(
+        f"""
+        SELECT
+          gn.label AS skill_name,
+          COUNT(DISTINCT ge.session_id) AS session_support,
+          COUNT(*) AS uses
+        FROM graph_edges ge
+        JOIN graph_nodes gn ON gn.id = ge.target_node_id
+        WHERE ge.kind = 'used_skill'
+          AND gn.kind = 'Skill'
+          AND ge.session_id IS NOT NULL
+          {scope_clause}
+        GROUP BY gn.label
+        HAVING COUNT(DISTINCT ge.session_id) >= 2
+        ORDER BY session_support DESC, uses DESC, skill_name ASC
+        LIMIT ?
+        """,
+        [*scope_params, _SKILL_PATTERN_LIMIT],
+    ).fetchall()
 
-        subagent_rows = conn.execute(
-            f"""
-            SELECT
-              gn.label AS subagent_name,
-              COUNT(DISTINCT ge.session_id) AS session_support,
-              COUNT(*) AS events
-            FROM graph_edges ge
-            JOIN graph_nodes gn ON gn.id = ge.target_node_id
-            WHERE ge.kind IN ('spawned_subagent', 'stopped_subagent')
-              AND gn.kind = 'Subagent'
-              AND ge.session_id IS NOT NULL
-              {scope_clause}
-            GROUP BY gn.label
-            HAVING COUNT(DISTINCT ge.session_id) >= 2
-            ORDER BY session_support DESC, events DESC, subagent_name ASC
-            LIMIT ?
-            """,
-            (_SKILL_PATTERN_LIMIT,),
-        ).fetchall()
-    finally:
-        if scoped:
-            conn.execute("DROP TABLE IF EXISTS temp.skill_scope_sessions")
+    subagent_rows = conn.execute(
+        f"""
+        SELECT
+          gn.label AS subagent_name,
+          COUNT(DISTINCT ge.session_id) AS session_support,
+          COUNT(*) AS events
+        FROM graph_edges ge
+        JOIN graph_nodes gn ON gn.id = ge.target_node_id
+        WHERE ge.kind IN ('spawned_subagent', 'stopped_subagent')
+          AND gn.kind = 'Subagent'
+          AND ge.session_id IS NOT NULL
+          {scope_clause}
+        GROUP BY gn.label
+        HAVING COUNT(DISTINCT ge.session_id) >= 2
+        ORDER BY session_support DESC, events DESC, subagent_name ASC
+        LIMIT ?
+        """,
+        [*scope_params, _SKILL_PATTERN_LIMIT],
+    ).fetchall()
 
     recurring_patterns: list[dict] = []
     for index, row in enumerate(pattern_rows, start=1):
@@ -668,29 +881,28 @@ def _build_graph_evidence(
 
 
 def _skills_sql_tables_exist(conn: sqlite3.Connection) -> bool:
-    required = {"sessions", "steps", "tool_calls", "llm_calls"}
+    required = {"sessions", "steps", "tool_invocations", "llm_calls"}
     rows = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sessions','steps','tool_calls','llm_calls')"
+        "SELECT name FROM sqlite_master WHERE name IN ('sessions','steps','tool_invocations','llm_calls')"
     ).fetchall()
     present = {str(row[0]) for row in rows}
     return required <= present
 
 
 def _sql_scope_session_ids(conn: sqlite3.Connection, session_ids: set[str] | None) -> list[str]:
+    if session_ids == set():
+        return []
     if session_ids:
         scoped = sorted({sid for sid in session_ids if sid})
-        _populate_skill_scope_table(conn, scoped)
-        try:
-            rows = conn.execute(
-                """
-                SELECT s.id
-                FROM sessions s
-                JOIN temp.skill_scope_sessions scope ON scope.session_id = s.id
-                ORDER BY COALESCE(s.started_at, s.created_at, ''), s.id
-                """
-            ).fetchall()
-        finally:
-            conn.execute("DROP TABLE IF EXISTS temp.skill_scope_sessions")
+        rows = conn.execute(
+            """
+            SELECT s.id
+            FROM sessions s
+            WHERE s.id IN (SELECT value FROM json_each(?))
+            ORDER BY COALESCE(s.started_at, s.created_at, ''), s.id
+            """,
+            (json.dumps(scoped),),
+        ).fetchall()
         return [str(row[0]) for row in rows]
 
     rows = conn.execute(
@@ -703,6 +915,385 @@ def _sql_scope_session_ids(conn: sqlite3.Connection, session_ids: set[str] | Non
         (_SKILL_SESSION_LIMIT * 4,),
     ).fetchall()
     return [str(row[0]) for row in rows]
+
+
+def _discovery_tool_name(tool: str) -> tuple[str, str]:
+    parts = re.split(r'__|[./]', tool)
+    name = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', parts[-1]).lower()
+    return '__'.join(parts[:-1]), name
+
+
+def _discovery_command(tool: dict, name: str) -> tuple[tuple[str, ...], list[str], str] | None:
+    """Identify a single shell operation with comparable executable and actions."""
+    from reflect.command_patterns import command_projection, shell_command, shell_command_parts
+    from reflect.execution_assessment import attrs_dict
+
+    attrs, preview = tool['raw_attrs_json'], tool['input_preview_redacted']
+    pattern, is_shell = command_projection(name, attrs, preview)
+    if not is_shell or not pattern or pattern.startswith('shell script'):
+        return None
+    tokens = pattern.split()
+    if any(re.fullmatch(r'[;&|]+|\d*[<>]{1,2}(?:&(?:\d+|-))?', token) for token in tokens):
+        return None
+    if any(token in {'<script>', '<code>', '<executable>'} for token in tokens):
+        return None
+    raw = shell_command(name, attrs, preview)
+    try:
+        if shell_command_parts(raw, reject_groups=True) != [raw]:
+            return None
+        words = shlex.split(raw)
+    except ValueError:
+        return None
+    shape = tuple(token for token in tokens if re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', token))
+    attributes = attrs_dict(attrs)
+    args = attrs_dict(attributes.get('gen_ai.client.tool.input')) or attrs_dict(preview)
+    directory = args.get('workdir') or args.get('cwd') or attributes.get('gen_ai.client.cwd') or ''
+    workdir = posixpath.normpath(posixpath.join(tool['workspace_root'], str(directory)))
+    return (shape, words, workdir) if shape and words else None
+
+
+def _discovery_resource(tool: dict, namespace: str, name: str, command: tuple | None) -> tuple | None:
+    """Require an explicit file or typed resource selector for a read-only operation."""
+    from reflect.execution_assessment import attrs_dict
+    from reflect.improvements.workflow_roles import WorkflowSignal, review_operation, workflow_role
+
+    if not command and (not _READ_TOOL.match(name) or 'replace' in name.split('_') or workflow_role(
+        WorkflowSignal(kind='tool', name=name), acted=False,
+    ) in {'act', 'authorize'}):
+        return None
+    attrs = attrs_dict(tool['raw_attrs_json'])
+    args = attrs_dict(attrs.get('gen_ai.client.tool.input')) or attrs_dict(tool['input_preview_redacted'])
+    namespace = namespace or str(attrs.get('tool_namespace') or '')
+    selectors = {re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', key).lower(): str(value)
+                 for key, value in args.items() if isinstance(value, (str, int)) and not isinstance(value, bool)
+                 and 0 < len(str(value)) <= 160}
+    scope_fields = {'account', 'account_id', 'cluster', 'cluster_name', 'namespace', 'org', 'org_id', 'organization',
+                    'organization_id', 'owner', 'project', 'project_id', 'repo', 'repo_id', 'repository', 'workspace_id'}
+    scope = tuple(sorted((key, value) for key, value in selectors.items() if key in scope_fields))
+    if command:
+        shape, words, _ = command
+        if PurePosixPath(words[0]).name != shape[0] or shape[0] not in {'rg', 'grep', 'cat', 'bat', 'head', 'tail', 'sed'}:
+            return None
+        if shape[0] in {'rg', 'grep'} and (len(words) < 3 or any(word.startswith('--pre') for word in words)):
+            return None
+        if shape[0] == 'sed' and (len(words) != 4 or words[1] != '-n' or not re.fullmatch(r'\d+(,\d+)?p', words[2])):
+            return None
+        path = words[-1] if len(words) > 1 else ''
+    else:
+        review = review_operation(tool['tool_name'], args)
+        if review:
+            return ('change', review[0])
+        path = attrs.get('gen_ai.client.file_path') or args.get('file_path') or args.get('path') or args.get('file')
+    if isinstance(path, str) and path and not path.startswith('-') and not any(ch in path for ch in '*?[]\n$'):
+        # Shell directory operands are broad searches. Require a file-like target.
+        if command and not PurePosixPath(path).suffix:
+            return None
+        if not command and namespace and namespace != 'functions':
+            return ('file', namespace, scope, posixpath.normpath(path))
+        cwd = args.get('workdir') or args.get('cwd') or attrs.get('gen_ai.client.cwd') or tool['workspace_root']
+        if path.startswith('/') or isinstance(cwd, str) and cwd.startswith('/'):
+            return ('file', posixpath.normpath(posixpath.join(str(cwd or ''), path)))
+    if command or not namespace:
+        return None
+    for key, value in sorted(selectors.items()):
+        if key in scope_fields or key in {'request_id', 'correlation_id', 'invocation_id', 'mcp_session_id'}:
+            continue
+        identifier = re.fullmatch(r'([a-z][a-z0-9_]*?)_(?:id_or_key|id|key|uid|number)', key)
+        if identifier:
+            return (identifier[1], namespace, scope, value)
+    return None
+
+
+def _discovery_session_leads(
+    conn: sqlite3.Connection, session_id: str, repo_id: str | None, workspace_id: str | None,
+) -> list[dict]:
+    """Find concrete transitions with captured inputs and attributable results."""
+    from reflect.execution_assessment import (
+        attrs_dict,
+        check_command,
+        command_from_tool,
+        edit_paths,
+        explicit_exit,
+    )
+    from reflect.improvements.base import stable_fingerprint
+
+    rows = conn.execute(
+        """SELECT ti.id, ti.tool_name, ti.status, ti.input_hash,
+                  ti.input_preview_redacted, ti.output_preview_redacted, ti.raw_attrs_json,
+                  ti.error_message_redacted, ti.step_id, ti.source_call_id, ti.parent_call_id,
+                  COALESCE(w.root_path,'') AS workspace_root
+           FROM tool_invocations ti JOIN steps st ON st.id=ti.step_id
+           JOIN sessions s ON s.id=ti.session_id
+           LEFT JOIN workspaces w ON w.id=s.workspace_id
+           WHERE ti.session_id=? AND s.repo_id IS ? AND s.workspace_id IS ?
+           ORDER BY st.seq DESC, ti.source_call_id DESC, ti.wrapper_index DESC LIMIT 120""",
+        (session_id, repo_id, workspace_id),
+    ).fetchall()
+    leads = []
+    tool_fields = ('id', 'tool_name', 'status', 'input_hash', 'input_preview_redacted',
+                   'output_preview_redacted', 'raw_attrs_json', 'error_message_redacted', 'step_id', 'source_call_id',
+                   'parent_call_id', 'workspace_root')
+
+    def ordered(before: dict, after: dict) -> bool:
+        if before['parent_call_id'] and before['parent_call_id'] == after['parent_call_id']:
+            # Only literal sequential awaits establish order inside one wrapper.
+            pair = [attrs_dict(tool['raw_attrs_json']) for tool in (before, after)]
+            return all('reflect.tool.wrapper_index' in attrs and not attrs.get('reflect.tool.parallel_batch') for attrs in pair)
+        return True
+
+    def append(before: dict, after: dict, kind: str, verification: str = 'unverified', resource: tuple | None = None) -> None:
+        invocations = [{
+            'id': item['id'], 'step_id': item['step_id'], 'source_call_id': item['source_call_id'],
+            'session_id': session_id, 'tool': _normalize_preview(item['tool_name'], limit=80), 'status': item['status'],
+            'input': _normalize_preview(item['input_preview_redacted'], limit=150),
+            'result': _normalize_preview(item['error_message_redacted'] or item['output_preview_redacted'], limit=120),
+        } for item in (before, after)]
+        if all(item['input'] for item in invocations):
+            identity = (resource,) if resource else tuple(item['input_hash'] or item['input_preview_redacted'] for item in (before, after))
+            lead_id = stable_fingerprint('discovery', repo_id, workspace_id, kind, before['tool_name'], after['tool_name'], *identity)
+            leads.append({'id': lead_id, 'kind': kind, 'session_id': session_id,
+                          'repo_id': repo_id, 'workspace_id': workspace_id, 'verification': verification,
+                          **({'resource_kind': resource[0]} if resource else {}), 'invocations': invocations})
+
+    previous = None
+    recent_reads = {}
+    for position, row in enumerate(reversed(rows)):
+        tool = dict(zip(tool_fields, row, strict=True))
+        namespace, name = _discovery_tool_name(tool['tool_name'])
+        if name in _DISCOVERY_CONTROL_TOOLS:
+            previous = None
+            continue
+        command = _discovery_command(tool, name)
+        resource = _discovery_resource(tool, namespace, name, command)
+        if previous:
+            before, before_command, before_resource = previous
+            if ordered(before, tool):
+                same_tool = before['tool_name'] == tool['tool_name']
+                before_hash, after_hash = before['input_hash'], tool['input_hash']
+                if before['status'] == 'ok' and edit_paths(before) and command and check_command(command_from_tool(tool)):
+                    code = explicit_exit(tool)
+                    append(before, tool, 'post_edit_check', 'unknown' if code is None else 'passed' if code == 0 else 'failed')
+                elif same_tool and before['status'] == 'error' and before_hash and after_hash:
+                    shell_pair = (before_command and command and before_command[0] == command[0]
+                                  and before_command[2] == command[2])
+                    if before_hash == after_hash and tool['status'] == 'error' and (shell_pair or _READ_TOOL.match(name)):
+                        append(before, tool, 'repeated_failed_input')
+                    elif before_hash != after_hash and tool['status'] == 'ok':
+                        if shell_pair:
+                            common_operands = (set(before_command[1][1:]) & set(command[1][1:])) - set(command[0])
+                            related = explicit_exit(tool) == 0 and any(not word.startswith('-') for word in common_operands)
+                        else:
+                            related = resource is not None and before_resource == resource
+                        if related:
+                            append(before, tool, 'changed_input_recovery')
+        if resource and tool['status'] == 'ok':
+            operation = command[0] if command else tool['tool_name']
+            prior = recent_reads.get(resource)
+            if prior:
+                last_position, last_operation, last_tool = prior
+                if position - last_position <= _DISCOVERY_INSPECTION_WINDOW and operation != last_operation and ordered(last_tool, tool):
+                    append(last_tool, tool, 'resource_inspection', resource=resource)
+            recent_reads[resource] = (position, operation, tool)
+        previous = (tool, command, resource)
+    return leads
+
+
+def _compact_discovery_procedure(conn: sqlite3.Connection, procedure: dict) -> dict | None:
+    from reflect.improvements.procedures import independent_session
+
+    supporting = []
+    roots = set()
+    for example in procedure['supporting_examples']:
+        root = independent_session(conn, example['session_id'])
+        if root and root not in roots:
+            supporting.append(example)
+            roots.add(root)
+        if len(supporting) >= 3:
+            break
+    if len(roots) < 3:
+        return None
+    counterexamples = procedure['counterexamples'][:1]
+    if counterexamples:
+        remaining = procedure['counterexamples'][1:]
+        different = [item for item in remaining if item['verification'] != counterexamples[0]['verification']]
+        counterexamples += (different or remaining)[:1]
+    examples = supporting + counterexamples
+    # Retain the cohort counters and exact example fingerprints while omitting
+    # duplicate session lists and the per-operation evidence ledger.
+    keys = ('signature', 'repo_id', 'workspace_id', 'task_archetype_id', 'operations',
+            'milestone_roles', 'verification_counts', 'outcome_counts', 'execution_count',
+            'session_count', 'checked_ratio', 'candidate_ready', 'match_explanation')
+    return {**{key: procedure[key] for key in keys},
+            'supporting_examples': supporting, 'counterexamples': counterexamples,
+            'execution_ids': sorted(item['execution_unit_id'] for item in examples),
+            'session_ids': sorted({item['session_id'] for item in examples}),
+            'examples_truncated': len(examples) < procedure['execution_count']}
+
+
+def _project_skill_discovery_evidence(conn: sqlite3.Connection, project_root: Path, period: str) -> dict:
+    from reflect.improvements.procedures import ProcedureEvidenceRepository
+    from reflect.improvements.scope import ImprovementScopeResolver, session_scope_predicate
+
+    scope = ImprovementScopeResolver(conn).path(project_root)
+    predicate, params = session_scope_predicate(scope)
+    days = {'day': 1, 'week': 7, 'month': 30}.get(period)
+    if days:
+        predicate += ' AND julianday(s.started_at) >= julianday(?)'
+        params.append((datetime.now(UTC) - timedelta(days=days)).isoformat())
+    rows = conn.execute(
+        f"""SELECT s.id, s.repo_id, s.workspace_id FROM sessions s WHERE {predicate}
+            ORDER BY s.started_at DESC, s.id DESC LIMIT ?""",
+        [*params, _DISCOVERY_SESSION_SCAN_LIMIT + 1],
+    ).fetchall()
+    selected = rows[:_DISCOVERY_SESSION_SCAN_LIMIT]
+    session_ids = {row[0] for row in selected}
+    procedures = ProcedureEvidenceRepository(conn).bundle(session_ids=session_ids)
+    ready = [item for item in procedures['procedures'] if item['candidate_ready']]
+    procedure_sessions = {sid for item in ready for sid in item['session_ids']}
+    procedures['procedures'] = [compact for item in ready
+                                if (compact := _compact_discovery_procedure(conn, item))]
+    leads = {}
+    if session_ids:
+        signal_sessions = {row[0] for row in conn.execute(
+            """SELECT DISTINCT session_id FROM tool_invocations
+               WHERE (status='error' OR (status='ok' AND (lower(tool_name)='write'
+                   OR lower(tool_name) LIKE '%edit%' OR lower(tool_name) LIKE '%apply_patch%'
+                   OR lower(tool_name) LIKE '%write_file%' OR lower(tool_name) LIKE '%writefile%'
+                   OR lower(tool_name) LIKE '%read%' OR lower(tool_name) LIKE '%search%'
+                   OR lower(tool_name) LIKE '%get%' OR lower(tool_name) LIKE '%list%'
+                   OR lower(tool_name) LIKE '%inspect%' OR lower(tool_name) LIKE '%describe%'
+                   OR lower(tool_name) LIKE '%view%' OR lower(tool_name) LIKE '%find%'
+                   OR lower(tool_name) LIKE '%fetch%' OR lower(tool_name) LIKE '%show%'
+                   OR lower(tool_name) LIKE '%lookup%' OR lower(tool_name) LIKE '%open%'
+                   OR lower(tool_name) LIKE '%grep%' OR lower(tool_name) LIKE '%command%'
+                   OR lower(tool_name) LIKE '%shell%' OR lower(tool_name) LIKE '%terminal%'
+                   OR lower(tool_name) IN ('bash','sh','zsh'))))
+                 AND session_id IN (SELECT value FROM json_each(?))""", (json.dumps(sorted(session_ids)),),
+        )}
+        for session_id, repo_id, workspace_id in selected:
+            if session_id in signal_sessions:
+                for lead in _discovery_session_leads(conn, session_id, repo_id, workspace_id):
+                    if session_id not in procedure_sessions or lead['kind'] != 'post_edit_check':
+                        leads.setdefault(lead['id'], lead)
+    return {
+        'schema_version': 1,
+        'selection_policy': {'scope_mode': 'project', 'evidence_source': 'sql', 'period': period,
+                             'scoped_session_count': len(selected), 'scope_matched': scope.matched,
+                             'session_scan_truncated': len(rows) > len(selected)},
+        'procedure_evidence': procedures,
+        'actionable_leads': list(leads.values()),
+    }
+
+
+def _discovery_lead_graph_links(conn: sqlite3.Connection, lead: dict) -> list[dict]:
+    from reflect.store.graph_ontology import graph_id
+
+    rows = []
+    for invocation in lead['invocations']:
+        call = invocation['id']
+        node = graph_id('node', 'ToolCall', f'tool_call:{call}')
+        rows.extend(conn.execute('''SELECT e.id, e.kind, src.kind, src.label, dst.kind, dst.label
+            FROM graph_edges e JOIN graph_nodes src ON src.id=e.source_node_id
+            JOIN graph_nodes dst ON dst.id=e.target_node_id
+            WHERE e.session_id=? AND (e.source_node_id=? OR e.target_node_id=? OR e.id IN (
+                SELECT edge_id FROM graph_edge_sources WHERE source_kind='tool_call' AND source_id=?))
+            ORDER BY CASE e.kind WHEN 'touched_path' THEN 0 WHEN 'checked_by' THEN 1
+                WHEN 'used_tool' THEN 2 ELSE 3 END, e.id LIMIT 2''', (lead['session_id'], node, node, call)))
+    return list({row[0]: {
+        'id': row[0], 'edge_kind': row[1], 'source': {'kind': row[2], 'label': _normalize_preview(row[3], limit=100)},
+        'target': {'kind': row[4], 'label': _normalize_preview(row[5], limit=100)},
+        'session_ids': [lead['session_id']],
+    } for row in rows}.values())
+
+
+def _render_project_skill_discovery(conn: sqlite3.Connection, template: str, packet: dict) -> tuple[str, dict]:
+    """Fit whole evidence candidates to the byte budget, with their exact citations."""
+    procedures = packet['procedure_evidence']['procedures'][:_DISCOVERY_LEAD_LIMIT]
+    # Sample each lead kind before graph ranking so busy retry sessions cannot
+    # crowd verifiable edit/check context out of the graph candidate pool.
+    by_kind: dict[str, list[dict]] = {}
+    for item in packet['actionable_leads']:
+        cohort = by_kind.setdefault(item['kind'], [])
+        if len(cohort) < 2 * _DISCOVERY_LEAD_LIMIT:
+            cohort.append(item)
+    pool = [item for cohort in by_kind.values() for item in cohort]
+    direct_links = {item['id']: _discovery_lead_graph_links(conn, item) for item in pool}
+
+    def lead_rank(item: dict) -> tuple:
+        graph_edges = {link['edge_kind'] for link in direct_links[item['id']]}
+        post_edit = item['kind'] == 'post_edit_check'
+        return (not (post_edit and 'checked_by' in graph_edges),
+                not (post_edit and 'touched_path' in graph_edges),
+                not post_edit, item['kind'] != 'resource_inspection',
+                item['verification'] != 'passed', not graph_edges)
+
+    leads = sorted(pool, key=lead_rank)[:_DISCOVERY_LEAD_LIMIT]
+    policy = {**packet['selection_policy'], 'prompt_byte_limit': _DISCOVERY_PROMPT_BYTE_LIMIT}
+
+    def graph_refs(patterns: list[dict], ids: list[str]) -> list[str]:
+        return [item['id'] for item in patterns if set(ids).intersection(item['session_ids'])][:4]
+
+    while procedures or leads:
+        sessions = {sid for item in procedures for sid in item['session_ids']} | {item['session_id'] for item in leads}
+        graph = _build_graph_evidence(conn, session_ids=sessions, minimum_support=1)
+        patterns = [item for item in graph['recurring_patterns'] if item.get('session_ids')]
+
+        shown_procedures = [{**item, 'pattern_ids': graph_refs(patterns, item['session_ids'])} for item in procedures]
+        shown_leads = [{**item, 'pattern_ids': [link['id'] for link in direct_links[item['id']]]
+                        or graph_refs(patterns, [item['session_id']])} for item in leads]
+        graph_ids = {key for item in shown_procedures + shown_leads for key in item['pattern_ids']}
+        links = {link['id']: link for item in leads for link in direct_links[item['id']]}
+        shown = {
+            **packet,
+            'selection_policy': {**policy, 'candidate_selection_truncated': (
+                len(procedures) < len(packet['procedure_evidence']['procedures']) or len(leads) < len(packet['actionable_leads']))},
+            'procedure_evidence': {**packet['procedure_evidence'], 'procedures': shown_procedures},
+            'actionable_leads': shown_leads,
+            'sessions': [{'id': sid} for sid in sorted(sessions)],
+            'graph_evidence': {'source': 'sql-graph', 'links': list(links.values()), 'recurring_patterns': [
+                item for item in patterns if item['id'] in graph_ids]},
+        }
+        prompt = _compact_discovery_prompt(template, shown)
+        if len(prompt.encode('utf-8')) <= _DISCOVERY_PROMPT_BYTE_LIMIT:
+            return prompt, shown
+        largest = max(procedures + leads, key=lambda item: len(json.dumps(item)))
+        (procedures if 'signature' in largest else leads).remove(largest)
+    return '', {}
+
+
+def _compact_discovery_prompt(template: str, packet: dict) -> str:
+    return template.rstrip() + '\n\nEvidence JSON (authoritative):\n' + json.dumps(
+        packet, ensure_ascii=False, sort_keys=True, separators=(',', ': '),
+    ) + '\n'
+
+
+def _render_explicit_skill_discovery(conn: sqlite3.Connection, template: str, packet: dict) -> tuple[str, dict]:
+    policy = {**packet['selection_policy'], 'scope_mode': 'explicit', 'prompt_byte_limit': _DISCOVERY_PROMPT_BYTE_LIMIT}
+    keys = ('id', 'agent', 'tool_flow', 'shell_cmds', 'prompts', 'error_recovery')
+    sessions = [{key: item[key] for key in keys if key in item} for item in packet['sessions']]
+    procedures = packet.get('procedure_evidence') or {}
+    compact = [group for item in procedures.get('procedures', []) if item['candidate_ready']
+               and (group := _compact_discovery_procedure(conn, item))][:_DISCOVERY_LEAD_LIMIT]
+    graph = packet.get('graph_evidence') or {}
+    while sessions or compact:
+        scoped = {item['id'] for item in sessions}
+        supporting_sessions = {sid for item in compact for sid in item['session_ids']}
+        shown = {'schema_version': 1, 'selection_policy': policy, 'sessions': sessions + [
+            {'id': sid} for sid in sorted(supporting_sessions - scoped)]}
+        if procedures:
+            shown['procedure_evidence'] = {**procedures, 'procedures': compact}
+        if graph:
+            shown['graph_evidence'] = {'source': graph['source'], 'recurring_patterns': [
+                pattern for pattern in graph['recurring_patterns']
+                if set(pattern.get('session_ids') or []) <= scoped]}
+        prompt = _compact_discovery_prompt(template, shown)
+        if len(prompt.encode('utf-8')) <= _DISCOVERY_PROMPT_BYTE_LIMIT:
+            return prompt, shown
+        if compact:
+            compact.pop()
+        else:
+            sessions.pop()
+    return '', {}
 
 
 def _sql_recovery_chains(tool_rows: list[tuple[str, str]]) -> list[str]:
@@ -862,10 +1453,10 @@ def _build_skill_evidence_bundle_from_sql(
         tool_call_rows = conn.execute(
             """
             SELECT tc.tool_name, COALESCE(tc.status, 'unknown')
-            FROM tool_calls tc
+            FROM tool_invocations tc
             JOIN steps st ON st.id = tc.step_id
             WHERE tc.session_id = ?
-            ORDER BY st.seq ASC, tc.id ASC
+            ORDER BY st.seq ASC, tc.source_call_id ASC, tc.wrapper_index ASC
             LIMIT 120
             """,
             (sid,),
@@ -1031,8 +1622,11 @@ def _build_skill_evidence_bundle_from_sql(
         if ranked
         else 0.0
     )
+    from reflect.improvements.procedures import ProcedureEvidenceRepository
+
     bundle = {
         "schema_version": 1,
+        "procedure_evidence": ProcedureEvidenceRepository(conn).bundle(session_ids=set(scoped_session_ids)),
         "selection_policy": {
             "session_limit": _SKILL_SESSION_LIMIT,
             "deep_context_limit": 0,
