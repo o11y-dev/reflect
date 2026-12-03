@@ -640,14 +640,24 @@ def build_dashboard_payload(
     date_to = now.isoformat() if days else None
     conn = connect_sqlite_read_only(db_path, profile="usage")
     try:
-        all_sessions = select_session_scope(conn, q=q, model=model, status=status,
-            date_from=date_from, date_to=date_to)
+        if session_id:
+            # Navigation needs the whole matching population. Detailed model
+            # and quality inputs only describe the selected session.
+            nav_ids = {row["id"] for row in select_session_scope(
+                conn, q=q, agents=agents, model=model, status=status,
+                date_from=date_from, date_to=date_to, ids_only=True,
+            )}
+            all_sessions = select_session_scope(conn, session_id=session_id) if session_id in nav_ids else []
+            scoped_sessions = all_sessions
+        else:
+            all_sessions = select_session_scope(conn, q=q, model=model, status=status,
+                date_from=date_from, date_to=date_to)
+            scoped_sessions = [row for row in all_sessions if not agents or row["agent"] in agents]
+            nav_ids = {row["id"] for row in scoped_sessions}
         for row in all_sessions:
             breakdown = DEFAULT_SESSION_RULE_SCORER.breakdown(context_from_summary(row))
             row["quality_score"] = DEFAULT_SESSION_RULE_SCORER.score_from_breakdown(breakdown)
             row["quality_available"] = DEFAULT_SESSION_RULE_SCORER.coverage_from_breakdown(breakdown) >= 50
-        nav_sessions = [row for row in all_sessions if not agents or row["agent"] in agents]
-        scoped_sessions = [row for row in nav_sessions if not session_id or row["id"] == session_id]
         scoped_session_ids = {row["id"] for row in scoped_sessions}
         coverage = analysis_coverage(conn, scoped_session_ids)
         analysis_state = derived_analysis_state(coverage, snapshot_ready=not snapshot_incomplete(conn))
@@ -658,7 +668,7 @@ def build_dashboard_payload(
             base_tab_names = (base_tab_names if base_tab_names is not None else {"activity", "models", "costs", "usage_tools", "mcp"}) & {
                 "activity", "models", "costs", "usage_tools", "mcp",
             }
-        page = list_sessions(conn, session_ids={row["id"] for row in nav_sessions}, limit=limit, offset=offset)
+        page = list_sessions(conn, session_ids=nav_ids, limit=limit, offset=offset)
         sessions_page = page.model_dump()
         visible_ids = {row.session_id for row in page.rows}
         parent_rows = session_navigation_parents(conn, visible_ids)
@@ -896,7 +906,7 @@ def build_dashboard_payload(
         "sqlite": sqlite_payload,
         "sessions": sessions,
         "quality_rules": quality_rules_payload(),
-        "session_list_total": len(nav_sessions),
+        "session_list_total": len(nav_ids),
         "focused_session_id": session_id,
         "first_event_ts": first_event_ts,
         "last_event_ts": max(

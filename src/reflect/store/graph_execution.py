@@ -78,14 +78,14 @@ def refresh_execution_graph(
             _insert_edge(conn, source_node_id=session_node, target_node_id=node_id, kind="has_execution",
                          session_id=unit["session_id"], attrs={"source_kind": "execution_unit", "source_id": unit["id"],
                          "evidence_class": "derived"}, first_seen_at=unit["started_at"], last_seen_at=unit["ended_at"], timestamp=now)
-            observations = {str(check["step_id"]): dict(check) for check in assessment.get("checks", [])}
+            observations = {(str(check["step_id"]), check.get("invocation_id")): dict(check) for check in assessment.get("checks", [])}
             for step_id in assessment.get("pending_check_step_ids", []):
-                observations.setdefault(str(step_id), {"step_id": step_id, "exit_code": None})["pending"] = True
-            for step_id, check in observations.items():
-                calls = conn.execute("""SELECT tc.* FROM tool_calls tc
+                observations.setdefault((str(step_id), None), {"step_id": step_id, "exit_code": None})["pending"] = True
+            for (step_id, invocation_id), check in observations.items():
+                calls = conn.execute("""SELECT tc.* FROM tool_invocations tc
                     JOIN execution_unit_steps member ON member.step_id=tc.step_id
-                    WHERE tc.step_id=? AND tc.session_id=? AND member.execution_unit_id=? LIMIT 2""",
-                    (step_id, unit["session_id"], unit["id"])).fetchall()
+                    WHERE tc.step_id=? AND tc.session_id=? AND member.execution_unit_id=? AND (? IS NULL OR tc.id=?) LIMIT 2""",
+                    (step_id, unit["session_id"], unit["id"], invocation_id, invocation_id)).fetchall()
                 if len(calls) != 1:
                     continue
                 call = tool_call_node(calls[0])

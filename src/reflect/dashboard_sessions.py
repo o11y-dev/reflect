@@ -17,6 +17,7 @@ from reflect.dashboard_query_common import (
     sql_insight_payload,
     sql_session_first_prompts,
 )
+from reflect.execution_assessment import command_from_tool, explicit_exit
 from reflect.graph import _compute_weekly_trends
 from reflect.store.hook_facts import HookFactRepository
 from reflect.store.sqlite import consistent_snapshot
@@ -27,7 +28,7 @@ from reflect.telemetry_facts import (
     extract_skill_names_from_text,
     extract_subagent_name_from_tool,
 )
-from reflect.utils import logger
+from reflect.utils import _sanitize_command_display, logger
 
 
 def _telemetry_severity(
@@ -517,7 +518,7 @@ def build_session_payload(db_path: Path, session_id: str) -> dict[str, object]:
             conn.execute(
                 """
             SELECT tool_name, COUNT(*) AS count
-            FROM tool_calls
+            FROM tool_invocations
             WHERE session_id = ?
             GROUP BY tool_name
             ORDER BY count DESC, tool_name ASC
@@ -800,7 +801,9 @@ def build_session_payload(db_path: Path, session_id: str) -> dict[str, object]:
     }
 
 
-def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | None:
+def load_session_detail(
+    db_path: Path, session_id: str, *, evidence_id: str = "",
+) -> dict[str, object] | None:
     from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
     from reflect.store.sqlite import connect_sqlite_read_only, snapshot_incomplete
 
@@ -856,7 +859,47 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
         tool_rows = dict_rows(
             conn.execute("SELECT * FROM tool_calls WHERE session_id = ?", (session_id,))
         )
+        child_calls = defaultdict(list)
+        nested_call_ids = set()
+        child_rows = dict_rows(conn.execute("""
+            SELECT id,source_call_id,native_call_id,parent_call_id,wrapper_index,tool_name,tool_type,
+                   status,input_preview_redacted,output_preview_redacted,error_message_redacted,raw_attrs_json
+            FROM tool_invocations WHERE session_id=? AND parent_call_id IS NOT NULL
+            ORDER BY parent_call_id,wrapper_index IS NULL,wrapper_index,created_at,id
+        """, (session_id,)))
+        for child in child_rows:
+            child_calls[child["parent_call_id"]].append({
+                **_conversation_invocation(child, child=True), "index": child["wrapper_index"],
+            })
+            if child["native_call_id"] or child["wrapper_index"] is None:
+                nested_call_ids.add(child["native_call_id"] or child["source_call_id"])
         tools_by_step = {row["step_id"]: row for row in tool_rows}
+        nested_tool_use_ids = set()
+        for tool in tool_rows:
+            if tool["id"] in nested_call_ids:
+                tool_attrs = load_json_dict(tool["raw_attrs_json"])
+                nested_tool_use_ids.update(str(value) for value in (
+                    tool["logical_call_id"],
+                    sql_attr(tool_attrs, "gen_ai.client.tool_use_id", "tool.id"),
+                ) if value)
+        focus = {}
+        if evidence_id:
+            invocation = dict_rows(conn.execute(
+                """SELECT id,step_id,tool_name AS label,status,wrapper_index,
+                          substr(input_preview_redacted,1,1200) AS input,
+                          substr(COALESCE(error_message_redacted,output_preview_redacted),1,1200) AS result
+                   FROM tool_invocations WHERE session_id=? AND (id=? OR native_call_id=?) LIMIT 1""",
+                (session_id, evidence_id, evidence_id),
+            ))
+            if invocation:
+                focus = {"focused_evidence": {"kind": "invocation", **invocation[0]}}
+            else:
+                step = next((row for row in steps if row["id"] == evidence_id), None)
+                focus = {"focused_evidence": {
+                    "kind": "step", "id": evidence_id,
+                    "label": str(step["summary"] or step["type"])[:1200],
+                    "status": step["status"],
+                } if step else None}
         mcp_rows = dict_rows(
             conn.execute(
                 """
@@ -1122,8 +1165,8 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
                             else "Assistant turn completed, but response text was not captured.",
                         }
                     )
-        if step["id"] in tools_by_step:
-            tool = tools_by_step[step["id"]]
+        tool = tools_by_step.get(step["id"])
+        if tool and tool["id"] not in nested_call_ids:
             tool_attrs = {**attrs, **load_json_dict(tool.get("raw_attrs_json"))}
             tool_use_id = str(
                 sql_attr(tool_attrs, "gen_ai.client.tool_use_id", "tool.id") or step["id"]
@@ -1134,6 +1177,8 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
                 conversation.append(
                     {
                         "type": "tool_call",
+                        "invocation": _conversation_invocation(tool, tool_attrs, event_type),
+                        "children": child_calls.get(tool["id"], []),
                         "ts": base_ts,
                         "tool_name": tool["tool_name"],
                         "tool_use_id": tool_use_id,
@@ -1168,7 +1213,7 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
                             ),
                         }
                     )
-        if step["id"] in mcp_by_step:
+        if step["id"] in mcp_by_step and (not tool or tool["id"] not in nested_call_ids):
             mcp = mcp_by_step[step["id"]]
             conversation.append(
                 {
@@ -1176,6 +1221,9 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
                     "ts": base_ts,
                     "tool_name": mcp["tool_name"] or "",
                     "server": mcp["server_name"] or "",
+                    # The tool_call row already owns the invocation details.
+                    "invocation": None,
+                    "children": [],
                     "success": None if load_json_dict(mcp.get("raw_attrs_json")).get("reflect.tool.terminal") is False
                     else {"ok": True, "error": False}.get(mcp["status"]),
                 }
@@ -1318,7 +1366,13 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
                     event.get("type") == "response" and str(event.get("content") or "").strip()
                     for event in native_events
                 ):
-                    conversation = _merge_native_conversation_events(conversation, native_events)
+                    conversation = _merge_native_conversation_events(conversation, [
+                        event for event in native_events
+                        if not (
+                            event.get("type") in {"tool_call", "tool_result", "mcp_call"}
+                            and str(event.get("tool_use_id") or "") in nested_tool_use_ids
+                        )
+                    ])
                     conversation_source = native_transcript.source
                     conversation_warnings.extend(native_transcript.warnings)
             except (OSError, ValueError, TypeError) as exc:
@@ -1332,6 +1386,7 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
                     "The local native transcript could not be loaded; showing telemetry-derived events."
                 )
 
+    _attach_native_invocations(conversation)
     tool_inventory = _add_skill_hints_to_inventory(
         tool_inventory,
         {
@@ -1355,6 +1410,7 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
         ),
         "conversation": conversation,
         "conversation_source": conversation_source,
+        **focus,
         **derived,
         "tool_inventory": tool_inventory,
         "telemetry": {
@@ -1376,6 +1432,68 @@ def load_session_detail(db_path: Path, session_id: str) -> dict[str, object] | N
             "warnings": [],
         },
         "warnings": conversation_warnings,
+    }
+
+
+def _attach_native_invocations(conversation: list[dict]) -> None:
+    results = defaultdict(list)
+    call_counts = Counter()
+    for event in conversation:
+        tool_use_id = str(event.get("tool_use_id") or "")
+        if not tool_use_id:
+            continue
+        if event.get("type") == "tool_result":
+            results[tool_use_id].append(event)
+        elif event.get("type") in {"tool_call", "mcp_call"}:
+            call_counts[tool_use_id] += 1
+    for index, event in enumerate(conversation):
+        if event.get("type") not in {"tool_call", "mcp_call"} or "invocation" in event:
+            continue
+        tool_use_id = str(event.get("tool_use_id") or "")
+        unique = call_counts[tool_use_id] == 1
+        matches = results[tool_use_id]
+        result = matches[0] if unique and len(matches) == 1 else {}
+        status = {True: "ok", False: "error"}.get(result.get("success"), "unknown")
+        event["invocation"] = _conversation_invocation({
+            "id": tool_use_id if unique else f"native-tool:{index}",
+            "tool_name": event.get("tool_name"),
+            "tool_type": "mcp" if event.get("type") == "mcp_call" else None,
+            "input_preview_redacted": event.get("content") or event.get("preview"),
+            "output_preview_redacted": result.get("content") or result.get("preview"),
+            "status": status,
+        })
+        event["children"] = []
+
+
+def _conversation_invocation(
+    tool: dict, attrs: dict | None = None, event_type: str = "", *, child: bool = False,
+) -> dict[str, object]:
+    attrs = load_json_dict(tool.get("raw_attrs_json")) if attrs is None else attrs
+    name = str(tool.get("tool_name") or "")
+    shell = tool.get("tool_type") != "mcp" and (
+        tool.get("tool_type") == "shell" or event_type == "shell_command"
+        or name.casefold() in {"bash", "shell", "exec_command", "terminal", "run_shell_command", "run_command", "powershell"}
+    )
+    code = explicit_exit(tool) if shell else None
+    result = tool.get("error_message_redacted") or tool.get("output_preview_redacted")
+    if not child:
+        result = result or _sql_attr_text(
+            attrs, "gen_ai.client.tool.output", "tool.output", "output", "error.message", limit=1200,
+        )
+    terminal = code is not None or (
+        attrs.get("reflect.tool.terminal") is not False and (
+            bool(result) or _tool_result_observed(tool, attrs, event_type if not child else "")
+        )
+    )
+    status = str(tool.get("status") or "unknown") if terminal else "unknown"
+    if code is not None:
+        status = "ok" if code == 0 else "error"
+    return {
+        "id": tool["id"], "name": name,
+        "command": _sanitize_command_display(command_from_tool(tool), max_len=1200) if shell else "",
+        "input": str(tool.get("input_preview_redacted") or "")[:1200],
+        "result": str(result or "")[:1200],
+        "exit_code": code, "status": status,
     }
 
 

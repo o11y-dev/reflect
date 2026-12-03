@@ -608,8 +608,8 @@ def build_dashboard_app(
             _perf_finish("api.explore", perf_start, view=view_name, session=bool(session_id))
 
     @app.get("/api/session/{session_id:path}")
-    async def api_session(session_id: str):
-        detail = await read_query("conversation", session_id)
+    async def api_session(session_id: str, evidence: str = ""):
+        detail = await read_query("conversation", session_id, evidence_id=evidence)
         if detail is None:
             return JSONResponse({"error": f"Session {session_id} not found"}, status_code=404)
         return JSONResponse(detail)

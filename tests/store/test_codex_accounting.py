@@ -91,7 +91,7 @@ def test_migration_recovers_retained_usage_without_native_file(tmp_path):
             WHERE origin_kind='native_session' AND summary='gen_ai.client.hook.Usage'""")
         conn.execute("UPDATE sessions SET input_tokens=0,cache_read_tokens=0,output_tokens=2")
         path.unlink()
-        assert migrate(conn) == [64]
+        assert migrate(conn) == [64, 65]
         normalize_pending_raw_events(conn)
         assert conn.execute("SELECT input_tokens,cache_read_tokens,output_tokens FROM sessions").fetchone() == (50, 70, 3)
         assert migrate(conn) == []

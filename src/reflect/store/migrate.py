@@ -345,6 +345,42 @@ def _repair_codex_span_identity(conn: sqlite3.Connection) -> dict[str, int]:
     return {"duplicate_steps_removed": removed_steps, "dispatch_steps_classified": classified}
 
 
+def _refresh_wrapped_invocation_evidence(conn: sqlite3.Connection, session_ids: set[str]) -> None:
+    from reflect.store.git_activity import refresh_git_activity
+    from reflect.store.invocations import refresh_invocations
+
+    refresh_invocations(conn, session_ids)
+    for session_id in sorted(session_ids):
+        refresh_git_activity(conn, session_ids={session_id})
+
+
+def _backfill_template_invocations(conn: sqlite3.Connection) -> None:
+    from reflect.store.pending_refresh import PendingRefreshState
+    from reflect.tool_inputs import tool_invocations
+
+    candidates = conn.execute("""
+        SELECT t.id,t.session_id,t.step_id,t.tool_name,t.raw_attrs_json,
+               t.input_preview_redacted,t.output_preview_redacted
+        FROM template_invocation_candidates c CROSS JOIN tool_calls t ON t.id=c.id
+    """)
+    columns = [column[0] for column in candidates.description]
+    scoped = {row[1] for row in candidates
+              if any('wrapper_index' in item for item in tool_invocations(dict(zip(columns, row, strict=True))))}
+    _refresh_wrapped_invocation_evidence(conn, scoped)
+
+    # A parse alone cannot establish native ownership. Queue only added evidence.
+    steps: dict[str, set[str]] = {}
+    for session, step in conn.execute("""
+        SELECT c.session_id,c.step_id FROM template_invocation_candidates c
+        WHERE EXISTS (SELECT 1 FROM wrapped_invocations w WHERE w.parent_call_id=c.id)
+    """):
+        steps.setdefault(session, set()).add(step)
+    pending = PendingRefreshState(conn)
+    for session, step_ids in steps.items():
+        pending.mark_steps(session, step_ids, phases=('improvements',))
+    conn.execute('DROP TABLE template_invocation_candidates')
+
+
 def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
     """Apply pending migrations, optionally inside a caller-owned transaction."""
     from reflect.improvements.workflow_identity import workflow_identity_from_json
@@ -428,6 +464,22 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
         for migration in migrations:
             if migration.version in applied:
                 continue
+            legacy_invocations = migration.version == 63 and not any(
+                column[1] == "native_call_id" for column in conn.execute("PRAGMA table_info(wrapped_invocations)")
+            )
+            if legacy_invocations:
+                from reflect.store.evidence_revision import install_evidence_revision_tracking
+
+                conn.execute("""
+                    ALTER TABLE wrapped_invocations ADD COLUMN native_call_id TEXT
+                    REFERENCES tool_calls(id) ON DELETE SET NULL
+                """)
+                if conn.execute("""
+                    SELECT 1 FROM sqlite_schema WHERE type='trigger'
+                    AND name='evidence_revision_wrapped_invocations_update'
+                """).fetchone():
+                    conn.execute("DROP TRIGGER evidence_revision_wrapped_invocations_update")
+                    install_evidence_revision_tracking(conn)
             for statement in _migration_statements(migration.sql):
                 conn.execute(statement)
             if migration.version == 50:
@@ -460,7 +512,7 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
                     "SELECT session_id FROM pending_refresh WHERE revision='captured-tool-inputs-v1'"
                 )]
                 for offset in range(0, len(sessions), 20):
-                    refresh_git_activity(conn, session_ids=set(sessions[offset:offset + 20]))
+                    refresh_git_activity(conn, session_ids=set(sessions[offset:offset + 20]), legacy_tool_inputs=True)
             if migration.version == 58:
                 from reflect.store.workspaces import backfill_codex_spawn_lineage
 
@@ -479,7 +531,23 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
                     AND json_extract(raw_json,'$.reason')=?
                 """, (source, reason)).fetchall()
                 for (session_id,) in sessions:
-                    refresh_git_activity(conn, session_ids={session_id})
+                    refresh_git_activity(conn, session_ids={session_id}, legacy_tool_inputs=True)
+            if migration.version == 62:
+                scoped = {row[0] for row in conn.execute(
+                    "SELECT session_id FROM pending_refresh WHERE revision='wrapped-invocations-v1'"
+                )}
+                _refresh_wrapped_invocation_evidence(conn, scoped)
+            if legacy_invocations:
+                from reflect.store.pending_refresh import PendingRefreshState
+
+                scoped = {row[0] for row in conn.execute("""
+                    SELECT DISTINCT session_id FROM tool_calls
+                    WHERE tool_name IN ('exec','functions.exec','functions__exec')
+                """)}
+                _refresh_wrapped_invocation_evidence(conn, scoped)
+                PendingRefreshState(conn).mark(scoped, phases=("improvements",))
+            if migration.version == 65:
+                _backfill_template_invocations(conn)
             conn.execute(
                 "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
                 (migration.version, migration.name, datetime.now(UTC).isoformat()),

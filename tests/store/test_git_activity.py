@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from reflect.store.git_activity import git_activity, operation_for_tool, refresh_git_activity
+from reflect.store.invocations import refresh_invocations
 from reflect.store.migrate import migrate
 from reflect.store.sqlite import connect_sqlite
 
@@ -106,6 +107,22 @@ def add_call(conn, session, call_id, command, *, at="2026-11-01T12:00:00Z", resu
     conn.execute("INSERT INTO tool_calls(id,step_id,session_id,logical_call_id,tool_name,input_preview_redacted,output_preview_redacted,raw_attrs_json,created_at,updated_at) VALUES(?,?,?,?,'exec_command',?,?,?,?,?)", (call_id, call_id, session, call_id, json.dumps({"cmd": command}), json.dumps(result or {"exit_code": 0, "output": URL}), json.dumps(attrs or {}), at, at))
 
 
+def test_git_backfill_finds_calls_by_step_before_projecting_wrappers(tmp_path):
+    conn = connect_sqlite(tmp_path / "git.db")
+    try:
+        migrate(conn)
+        add_call(conn, "one", "call1", "git status")
+        statements = []
+        conn.set_trace_callback(statements.append)
+        refresh_git_activity(conn, session_ids={"one"})
+        conn.set_trace_callback(None)
+        query = next(sql for sql in statements if "source.logical_call_id" in sql)
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
+        assert any("idx_tool_calls_step (step_id=?)" in operation for operation in plan)
+    finally:
+        conn.close()
+
+
 def test_refresh_is_idempotent_scoped_and_artifact_counts_precede_pagination(tmp_path):
     conn = connect_sqlite(tmp_path / "test.db")
     migrate(conn)
@@ -186,12 +203,27 @@ def test_wrapped_git_operations_keep_separate_results_and_canonical_owner(tmp_pa
     results = '\n'.join(json.dumps(item) for item in [
         {'exit_code':0,'output':'clean'}, {'exit_code':1,'output':'commit failed'}])
     conn.execute("UPDATE tool_calls SET tool_name='exec',input_preview_redacted=?,output_preview_redacted=?", (code,results))
-    assert refresh_git_activity(conn)['operations'] == 2
+    assert refresh_git_activity(conn, legacy_tool_inputs=True)['operations'] == 2
     operations = git_activity(conn)['operations']
     assert {(o['operation'],o['state']) for o in operations} == {('status','confirmed'),('commit','failed')}
     assert {o['tool_call_id'] for o in operations} == {'call1'}
     assert git_activity(conn)['distinct_commits'] == 0
+    refresh_invocations(conn, {'s1'})
     assert refresh_git_activity(conn)['operations'] == 2
+    assert {o['evidence_id'] for o in git_activity(conn)['operations']} == {o['evidence_id'] for o in operations}
+    decoded_commit = next(o['evidence_id'] for o in operations if o['operation'] == 'commit')
+
+    conn.execute("UPDATE steps SET summary='code_mode.handler.execute',raw_attrs_json=? WHERE id='call1'",
+                 (json.dumps({'cell.id': 'cell', 'call_id': 'call1'}),))
+    add_call(conn, 's1', 'call2', 'git status', result={'exit_code': 0, 'output': 'clean'},
+             attrs={'cell.id': 'cell', 'runtime_tool_call_id': 'native-status'})
+    refresh_invocations(conn, {'s1'})
+    assert refresh_git_activity(conn, session_ids={'s1'})['operations'] == 2
+    operations = {op['operation']: op for op in git_activity(conn)['operations']}
+    assert operations['status']['tool_call_id'] == 'call2'
+    assert operations['status']['invocation_index'] is None
+    assert operations['commit']['evidence_id'] == decoded_commit
+    assert operations['commit']['invocation_index'] == 1
     conn.close()
 
 
