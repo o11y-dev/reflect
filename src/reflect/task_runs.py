@@ -358,6 +358,12 @@ class MCPTaskRunService:
                 session_id,
                 now=now,
             )
+        if session_id and self.conn.execute('SELECT 1 FROM sessions WHERE id=?',(session_id,)).fetchone():
+            from reflect.context_evidence import ContextEvidenceStore
+
+            ContextEvidenceStore(self.conn).record_offers(session_id=session_id,task_run_id=task_run_id,
+                observed_at=now,memories=[m.model_dump() for m in start.selected_memories],
+                skills=[skill.model_dump() for skill in start.selected_skills],workflow_id=start.workflow_id)
         if commit:
             self.conn.commit()
         return task_run_id
@@ -741,10 +747,10 @@ class TaskRunReconciler:
                     verification_passed=verification_passed,
                     now=now,
                 )
-                memory_count = self._record_memory_exposures(
+                memory_count = self._record_context_offers(
                     str(row[1]),
                     selected_memories,
-                    now=now,
+                    task_run_id=str(row[0]), now=now,
                 )
                 self.conn.execute(
                     """
@@ -879,45 +885,16 @@ class TaskRunReconciler:
             recorded += 1
         return recorded
 
-    def _record_memory_exposures(
-        self,
-        session_id: str,
-        selected_memories: list[MCPSelectedMemoryRef],
-        *,
-        now: str,
+    def _record_context_offers(
+        self, session_id: str, selected_memories: list[MCPSelectedMemoryRef],
+        *, task_run_id: str, now: str,
     ) -> int:
-        recorded = 0
-        seen: set[str] = set()
-        for memory in selected_memories:
-            if not memory.memory_id or memory.memory_id in seen:
-                continue
-            seen.add(memory.memory_id)
-            self.conn.execute(
-                """
-                INSERT INTO memory_exposures(
-                  memory_id, session_id, step_id, content_hash, source,
-                  observed_at, created_at, updated_at
-                ) VALUES (?, ?, NULL, NULLIF(?, ''), 'reflect_context', ?, ?, ?)
-                ON CONFLICT(memory_id, session_id) DO UPDATE SET
-                  content_hash = COALESCE(
-                    excluded.content_hash,
-                    memory_exposures.content_hash
-                  ),
-                  source = 'reflect_context',
-                  observed_at = excluded.observed_at,
-                  updated_at = excluded.updated_at
-                """,
-                (
-                    memory.memory_id,
-                    session_id,
-                    memory.content_hash,
-                    now,
-                    now,
-                    now,
-                ),
-            )
-            recorded += 1
-        return recorded
+        from reflect.context_evidence import ContextEvidenceStore
+
+        row = self.conn.execute('SELECT started_at,selected_skills_json,workflow_id FROM mcp_task_runs WHERE id=?', (task_run_id,)).fetchone()
+        return ContextEvidenceStore(self.conn).record_offers(session_id=session_id,task_run_id=task_run_id,
+            observed_at=row[0] if row else now,memories=[m.model_dump() for m in selected_memories],
+            skills=json.loads(row[1]) if row else [],workflow_id=row[2] if row else None)
 
 
 def _selected_skills(raw: str) -> list[MCPSelectedSkillRef]:

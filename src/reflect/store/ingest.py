@@ -47,6 +47,8 @@ IngestionResult = dict[str, int | str]
 
 
 def _source_decoder_version(source_id: str, source_type: str) -> int:
+    if source_type == "native_context":
+        return 3
     if source_type == "otlp_logs_json":
         return 3
     if source_type != "native_session":

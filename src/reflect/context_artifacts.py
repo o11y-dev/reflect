@@ -75,6 +75,9 @@ def codex_context_exposures(
 
     if not text:
         return ()
+    # Native envelopes can contain fenced instruction examples. Those are prose,
+    # not evidence of a delivered instruction artifact.
+    text = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1[^\n]*(?:\n|$)", "", text)
     home = (home_root or Path.home()).expanduser()
     exposures: list[ContextArtifactExposure] = []
 
@@ -98,7 +101,7 @@ def codex_context_exposures(
         )
 
     instruction_pattern = re.compile(
-        r"# AGENTS\.md instructions for ([^\r\n]+)\s*\n+<INSTRUCTIONS>\s*\n?(.*?)\n?</INSTRUCTIONS>",
+        r"(?:\A|\n)# AGENTS\.md instructions for ([^\r\n]+)\s*\n+<INSTRUCTIONS>\s*\n?(.*?)\n?</INSTRUCTIONS>",
         flags=re.DOTALL,
     )
     for match in instruction_pattern.finditer(text):

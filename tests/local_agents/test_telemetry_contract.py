@@ -197,7 +197,7 @@ def test_cross_agent_blog_contract_has_exact_idempotent_telemetry(
         assert conn.execute(
             "SELECT SUM(memory_exposure_recorded_count) FROM mcp_task_runs"
         ).fetchone()[0] == 12
-        assert conn.execute("SELECT COUNT(*) FROM memory_exposures").fetchone()[0] == 12
+        assert conn.execute("SELECT COUNT(*) FROM context_exposures").fetchone()[0] == 12
         assert conn.execute("SELECT COUNT(*) FROM mcp_calls").fetchone()[0] == 24
         assert conn.execute(
             """

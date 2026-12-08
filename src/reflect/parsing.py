@@ -8,7 +8,7 @@ import sqlite3
 import tomllib
 from collections import Counter
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -831,40 +831,58 @@ def read_codex_parent_thread(file_path: Path) -> tuple[str, str] | None:
     return None
 
 
-def _iter_codex_context_spans(file_path: Path, *, max_records: int = 64) -> Iterable[dict]:
-    """Read only the bounded Codex preamble that carries injected context."""
-
-    records: list[dict] = []
-    for index, record in enumerate(_load_json_lines(file_path)):
-        if index >= max_records:
-            break
-        records.append(record)
+def _iter_codex_context_spans(file_path: Path) -> Iterable[dict]:
+    """Stream every native context envelope and receipt its declared source scope."""
+    meta = next((r.get('payload') or {} for r in _load_json_lines(file_path)
+                 if r.get('type') == 'session_meta'), {})
+    _, trace_id, base_attrs = _codex_session_identity(meta, file_path)
+    workspace_root = Path(str(meta['cwd'])) if meta.get('cwd') else None
+    first_ts = last_ts = records = gaps = 0
+    checkpoint = hashlib.sha256()
+    with open_jsonl_bytes(file_path) as stream:
+        for index, line in enumerate(stream):
+            checkpoint.update(line)
+            if not line.strip():
+                continue
+            records += 1
+            try:
+                record = _json_loads(line)
+            except (ValueError, UnicodeDecodeError):
+                gaps += 1
+                continue
+            if not isinstance(record, dict):
+                gaps += 1
+                continue
+            ts = _codex_record_timestamp_ns(record)
+            if ts:
+                first_ts = min(first_ts, ts) if first_ts else ts
+                last_ts = max(last_ts, ts)
+            payload = record.get('payload')
+            if (record.get('type') != 'response_item' or not isinstance(payload, dict)
+                    or payload.get('type') != 'message' or payload.get('role') not in {'user','system','developer'}):
+                continue
+            for exposure_index, exposure in enumerate(codex_context_exposures(
+                    _codex_content_text(payload.get('content')), workspace_root=workspace_root)):
+                yield _make_flat_span('gen_ai.client.context.exposure', ts, ts,
+                    {**base_attrs, 'gen_ai.client.hook.event': 'ContextExposure',
+                     **exposure.as_memory_attributes()}, trace_id,
+                    f'{index}:context:{exposure_index}:{exposure.artifact_id}')
     if not records:
         return
-    meta = next((r.get("payload") or {} for r in records if r.get("type") == "session_meta"), {})
-    _, trace_id, base_attrs = _codex_session_identity(meta, file_path)
-    workspace_root = Path(str(meta.get("cwd"))) if meta.get("cwd") else None
-    for index, record in enumerate(records):
-        payload = record.get("payload") or {}
-        if record.get("type") != "response_item" or payload.get("type") != "message":
-            continue
-        text = _codex_content_text(payload.get("content"))
-        for exposure_index, exposure in enumerate(
-            codex_context_exposures(text, workspace_root=workspace_root)
-        ):
-            timestamp_ns = _codex_record_timestamp_ns(record)
-            yield _make_flat_span(
-                "gen_ai.client.context.exposure",
-                timestamp_ns,
-                timestamp_ns,
-                {
-                    **base_attrs,
-                    "gen_ai.client.hook.event": "ContextExposure",
-                    **exposure.as_memory_attributes(),
-                },
-                trace_id,
-                f"{index}:context:{exposure_index}:{exposure.artifact_id}",
-            )
+    def iso(ts: int) -> str | None:
+        return datetime.fromtimestamp(ts / 1e9, UTC).isoformat() if ts else None
+
+    yield _make_flat_span('gen_ai.client.context.coverage', last_ts, last_ts, {
+        **base_attrs, 'gen_ai.client.hook.event': 'ContextCoverage',
+        'reflect.context.coverage.scope': 'native_context_envelopes',
+        'reflect.context.coverage.decoder_version': 3,
+        'reflect.context.coverage.records': records,
+        'reflect.context.coverage.checkpoint': checkpoint.hexdigest(),
+        'reflect.context.coverage.state': 'partial' if gaps or not first_ts else 'complete_for_source',
+        'reflect.context.coverage.started_at': iso(first_ts),
+        'reflect.context.coverage.ended_at': iso(last_ts),
+        'reflect.context.coverage.reason': f'{gaps} malformed records; provider-hidden context is outside this scope.',
+    }, trace_id, 'context:coverage')
 
 
 def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:

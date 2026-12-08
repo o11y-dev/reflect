@@ -247,6 +247,8 @@ def _has_model_exchange_evidence(attrs: dict[str, Any]) -> bool:
 
 def _step_type(event_type: str, attrs: dict[str, Any]) -> str:
     event = _event_name(event_type, attrs).lower()
+    if attrs.get("reflect.context.coverage.scope"):
+        return "context_coverage"
     if attrs.get("gen_ai.memory.id"):
         return "memory_event"
     if DEFAULT_MCP_CLASSIFIER.is_explicit_event(event_type, attrs):
@@ -931,30 +933,18 @@ def _insert_memory_record(
             timestamp,
         ),
     )
-    conn.execute(
-        """
-        INSERT INTO memory_exposures(
-          memory_id, session_id, step_id, content_hash, source, observed_at,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(memory_id, session_id) DO UPDATE SET
-          step_id = excluded.step_id,
-          content_hash = excluded.content_hash,
-          source = excluded.source,
-          observed_at = excluded.observed_at,
-          updated_at = excluded.updated_at
-        """,
-        (
-            memory_id,
-            session_id,
-            step_id,
-            attrs.get("gen_ai.memory.content_hash"),
-            attrs.get("gen_ai.memory.source") or "opentelemetry_hook",
-            attrs.get("gen_ai.memory.last_seen_at") or raw_event["observed_at"],
-            timestamp,
-            timestamp,
-        ),
+    from reflect.context_evidence import ContextEvidenceStore
+
+    source_name = str(attrs.get("gen_ai.memory.source") or "opentelemetry_hook")
+    ContextEvidenceStore(conn).record(
+        source_event_id=step_id, source_key='canonical-memory', session_id=session_id,
+        step_id=step_id, memory_id=str(memory_id), artifact_id=str(memory_id),
+        kind='instruction' if attrs.get('gen_ai.memory.type') in {'agent_instruction', 'codex_instruction'} else 'memory',
+        source=source_name, content_hash=attrs.get('gen_ai.memory.content_hash'),
+        observed_at=str(attrs.get('gen_ai.memory.last_seen_at') or raw_event['observed_at']),
+        scope='session' if source_name == 'codex_session_context' else 'step',
     )
+
 
 
 def _insert_privacy_finding(
@@ -1211,6 +1201,9 @@ def _refresh_normalized_sessions(conn: sqlite3.Connection, session_ids: set[str]
         from reflect.store.invocations import refresh_invocations
 
         refresh_invocations(conn, session_ids)
+        from reflect.context_evidence import ContextEvidenceProjector
+
+        ContextEvidenceProjector(conn).refresh(session_ids)
         refresh_git_activity(conn, session_ids=session_ids)
         # Context/identity repair can record additional revisions in this same
         # transaction. They are also maintained; no other writer can intervene.
@@ -1313,6 +1306,19 @@ def _normalize_pending_batch(
                     step_id=step_id,
                     timestamp=timestamp,
                 )
+                if attrs.get('reflect.context.coverage.scope'):
+                    from reflect.context_evidence import ContextEvidenceStore
+
+                    ContextEvidenceStore(conn).record_coverage(
+                        session_id=session_id, source_key=str(row['source_id']),
+                        declared_scope=str(attrs['reflect.context.coverage.scope']),
+                        decoder_version=int(attrs['reflect.context.coverage.decoder_version']),
+                        checkpoint=str(attrs['reflect.context.coverage.checkpoint']),
+                        state=str(attrs['reflect.context.coverage.state']),
+                        started_at=attrs.get('reflect.context.coverage.started_at'),
+                        ended_at=attrs.get('reflect.context.coverage.ended_at'),
+                        reason=str(attrs.get('reflect.context.coverage.reason') or ''),
+                    )
                 _insert_privacy_finding(
                     conn,
                     raw_event=row,

@@ -243,7 +243,7 @@ def test_migrate_repairs_legacy_version_62_and_backfills_native_lineage(tmp_path
     parents = conn.execute("SELECT * FROM broker_invocation_parents").fetchall()
     calls = conn.execute("SELECT * FROM tool_calls ORDER BY id").fetchall()
 
-    assert migrate(conn) == [63, 64, 65]
+    assert migrate(conn) == [63, 64, 65, 66]
     assert conn.execute("SELECT * FROM wrapped_invocations").fetchall() == [(*wrappers[0], "call2")]
     assert conn.execute("SELECT * FROM broker_invocation_parents").fetchall() == parents
     assert conn.execute("SELECT * FROM tool_calls ORDER BY id").fetchall() == calls
