@@ -495,7 +495,7 @@ def test_bucket_coverage_distinguishes_observed_zero_from_missing_and_deduplicat
         "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
         "cache_creation_tokens": 0, "reasoning_tokens": 0, "estimated_cost_usd": 0,
     }
-    assert view.model_mix[0]["calls"] == 2
+    assert view.model_mix[0]["usage_observations"] == 2
     assert view.model_mix[0]["cost_observations"] == 0
 
 
@@ -512,9 +512,9 @@ def test_model_cost_observations_include_priced_zero_and_partial_but_not_unprice
         '$."reflect.model.provenance"','inferred') WHERE id='inferred' ''')
     view = build_measurements(conn, usage_only=True)
     models = {row["model"]: row for row in view.model_mix}
-    assert (models["alpha"]["calls"], models["alpha"]["cost_observations"]) == (3, 2)
-    assert (models["beta"]["calls"], models["beta"]["cost_observations"]) == (1, 1)
-    assert (models[None]["calls"], models[None]["cost_observations"]) == (1, 0)
+    assert (models["alpha"]["usage_observations"], models["alpha"]["cost_observations"]) == (3, 2)
+    assert (models["beta"]["usage_observations"], models["beta"]["cost_observations"]) == (1, 1)
+    assert (models[None]["usage_observations"], models[None]["cost_observations"]) == (1, 0)
     assert models["alpha"]["cost_usd"] == pytest.approx(0.002205)
     assert models["beta"]["cost_usd"] == pytest.approx(0.002205)
     assert models[None]["cost_usd"] == 0

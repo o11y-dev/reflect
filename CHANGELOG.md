@@ -46,6 +46,9 @@
 
 ### Changed
 
+- Backend API version 2 names request, aggregate and unclassified usage observations separately from model activity records. Model-mix counts are labelled usage observations.
+- Session quality evidence shares one versioned rule calculation, with coverage and unavailable scores kept explicit.
+
 - The Skills table puts pending suggestions first, opens their review directly, and supports filtering by suggestion or installation, searching, and sorting.
 
 - Dashboard tabs load their workflow, impact, skill, and finding data on demand. Switching tabs reuses data from the current publication.

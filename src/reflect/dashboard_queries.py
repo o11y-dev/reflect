@@ -12,6 +12,7 @@ from reflect.dashboard_query_common import (
     sql_insight_payload,
 )
 from reflect.graph import _compute_weekly_trends
+from reflect.session_quality import read_session_quality
 from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
 from reflect.store.sqlite import consistent_snapshot
 from reflect.utils import _json_loads, _safe_ratio
@@ -685,6 +686,7 @@ def build_dashboard_payload(
         measurement_view = build_measurements(conn, session_ids=scoped_session_ids,
             date_from=date_from, date_to=date_to)
         measurement = measurement_view.model_dump()
+        quality_evidence = read_session_quality(conn, {str(row['session_id']) for row in session_rows})
         git_operations = git_activity(conn, session_ids=scoped_session_ids, date_from=date_from, date_to=date_to)
         insights = read_session_insights(conn, session_ids=scoped_session_ids) if analysis_ready else {}
         publication = conn.execute(
@@ -706,6 +708,7 @@ def build_dashboard_payload(
     finally:
         conn.close()
     sessions = [session_card_from_row(dict(row), first_prompt=first_prompts.get(str(row["session_id"]), ""),
+        quality_evidence=quality_evidence.get(str(row['session_id'])),
         measurement=measurement["sessions"].get(str(row["session_id"])),
         cost_scope=measurement["scope"]["kind"] if str(row["session_id"]) in measurement["sessions"] else "session_lifetime") for row in session_rows]
     for session in sessions[len(page.rows):]:
