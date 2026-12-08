@@ -41,7 +41,7 @@ def _memory_exposure_rows(conn: sqlite3.Connection, memory_id: str) -> list[sqli
         """
         SELECT session_id, MIN(created_at) AS first_seen_at,
                MAX(updated_at) AS last_seen_at
-        FROM memory_exposures
+        FROM context_exposures
         WHERE memory_id = ?
         GROUP BY session_id
         UNION ALL
@@ -50,7 +50,7 @@ def _memory_exposure_rows(conn: sqlite3.Connection, memory_id: str) -> list[sqli
         WHERE id = ?
           AND COALESCE(session_id, '') <> ''
           AND NOT EXISTS (
-            SELECT 1 FROM memory_exposures me
+            SELECT 1 FROM context_exposures me
             WHERE me.memory_id = memories.id
               AND me.session_id = memories.session_id
           )
@@ -1566,7 +1566,7 @@ def refresh_graph(
           WHERE edge.kind='spawned_session'
           UNION
           SELECT exposure.session_id, memory.session_id
-          FROM main.memory_exposures exposure
+          FROM main.context_exposures exposure
           JOIN main.memories memory ON memory.id=exposure.memory_id
           WHERE COALESCE(memory.session_id,'')<>''
           UNION
