@@ -93,12 +93,6 @@ function renderSqlTabPayloads(){
 }
 renderSqlTabPayloads();
 
-function formatSignedDelta(delta, suffix = ''){
-  const value = Number(delta || 0);
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(1)}${suffix}`;
-}
-
 document.addEventListener('dashboard-filters-changed', event => {
   dashboardSelectedSessionId = event.detail?.selectedSessionId || dashboardSelectedSessionId || '';
   buildCohortComparison();
