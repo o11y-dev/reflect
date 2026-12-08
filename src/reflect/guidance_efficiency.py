@@ -20,7 +20,35 @@ class GuidanceEfficiencyService:
         if not all((repo_id.strip(), task_archetype_id.strip(), model.strip())):
             raise ValueError("repo_id, task_archetype_id, and model are required")
         usage_query = f"""
-            WITH unit_usage AS (
+            WITH scoped_units AS (
+              SELECT eu.* FROM execution_units eu
+              JOIN execution_unit_archetypes eua ON eua.execution_unit_id = eu.id
+              WHERE eu.repo_id = ? AND eua.task_archetype_id = ?
+                AND eua.mixed = 0 AND eua.confidence >= 0.65 AND eu.eligible = 1
+            ), observed_usage AS (
+              SELECT l.*, eus.execution_unit_id,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY eus.execution_unit_id, l.session_id, l.provider,
+                         CASE WHEN COALESCE(NULLIF(json_extract(l.raw_attrs_json, '$."gen_ai.request.id"'), ''),
+                                            NULLIF(json_extract(l.raw_attrs_json, '$."reflect.usage.identity"'), ''))
+                                   IS NOT NULL THEN 'request' ELSE 'record' END,
+                         COALESCE(NULLIF(json_extract(l.raw_attrs_json, '$."gen_ai.request.id"'), ''),
+                                  NULLIF(json_extract(l.raw_attrs_json, '$."reflect.usage.identity"'), ''), l.id)
+                       ORDER BY st.started_at, l.id
+                     ) AS usage_rank
+              FROM scoped_units eu
+              JOIN execution_unit_steps eus ON eus.execution_unit_id = eu.id
+              JOIN llm_calls l ON l.step_id = eus.step_id
+              JOIN steps st ON st.id = l.step_id
+              WHERE json_type(l.raw_attrs_json, '$."gen_ai.usage.input_tokens"') IN ('integer','real')
+                OR json_type(l.raw_attrs_json, '$."gen_ai.usage.output_tokens"') IN ('integer','real')
+                OR json_type(l.raw_attrs_json, '$."gen_ai.usage.cache_read.input_tokens"') IN ('integer','real')
+                OR json_type(l.raw_attrs_json, '$."gen_ai.usage.cache_creation.input_tokens"') IN ('integer','real')
+                OR json_type(l.raw_attrs_json, '$."hook.cache_read_tokens"') IN ('integer','real')
+                OR json_type(l.raw_attrs_json, '$."hook.cache_write_tokens"') IN ('integer','real')
+                OR l.input_tokens + l.output_tokens + l.cache_read_input_tokens
+                   + l.cache_creation_input_tokens + l.reasoning_output_tokens > 0
+            ), unit_usage AS (
             SELECT eu.id, eu.outcome, eu.verification_passed, tr.id AS task_run_id,
                    COALESCE(tr.skill_usage_recorded_count, 0),
                    COUNT(l.id) AS model_calls, COALESCE(SUM(CASE
@@ -42,9 +70,10 @@ class GuidanceEfficiencyService:
                     WHERE eus.execution_unit_id = eu.id),
                    COALESCE(SUM(l.reasoning_output_tokens), 0),
                    COALESCE(SUM(CASE WHEN l.id IS NOT NULL AND
-                     COALESCE(NULLIF(TRIM(l.response_model), ''),
-                              NULLIF(TRIM(l.request_model), '')) IS NULL
+                     (COALESCE(NULLIF(TRIM(l.response_model), ''),
+                               NULLIF(TRIM(l.request_model), '')) IS NULL
                      OR json_extract(l.raw_attrs_json, '$."gen_ai.request.model_source"') = 'codex_config_default'
+                     OR json_extract(l.raw_attrs_json, '$."reflect.model.provenance"') IN ('inferred', 'config_default'))
                      THEN 1 ELSE 0 END), 0) AS missing_model_calls,
                    eu.started_at, eu.boundary_json,
                    SUM(CASE WHEN json_type(l.raw_attrs_json, '$."gen_ai.usage.input_tokens"') IN ('integer','real')
@@ -58,14 +87,9 @@ class GuidanceEfficiencyService:
                           OR l.input_tokens >= l.cache_read_input_tokens + l.cache_creation_input_tokens)
                      THEN 1 ELSE 0 END) AS complete_usage_calls,
                    ({EXECUTION_EVIDENCE_CURRENT_SQL}) AS evidence_current
-            FROM execution_units eu
-            JOIN execution_unit_archetypes eua ON eua.execution_unit_id = eu.id
+            FROM scoped_units eu
             LEFT JOIN mcp_task_runs tr ON tr.id = eu.mcp_task_run_id
-            LEFT JOIN execution_unit_steps eus ON eus.execution_unit_id = eu.id
-            LEFT JOIN llm_calls l ON l.step_id = eus.step_id
-            WHERE eu.repo_id = ? AND eua.task_archetype_id = ?
-              AND eua.mixed = 0 AND eua.confidence >= 0.65
-              AND eu.eligible = 1
+            LEFT JOIN observed_usage l ON l.execution_unit_id = eu.id AND l.usage_rank = 1
             GROUP BY eu.id
             )
             """
