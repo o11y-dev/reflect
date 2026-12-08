@@ -6,6 +6,30 @@ import pytest
 from reflect.store.user_state import UserStateConflict, UserStateStore
 
 
+def test_writable_evidence_reopens_after_cutover_with_read_only_user_state(tmp_path):
+    from reflect.store.migrate import migrate
+    from reflect.store.sqlite import connect_sqlite, mark_snapshot
+    from reflect.store.user_state_migration import UserStateMigration
+
+    path = tmp_path / 'evidence #1?.db'
+    state = UserStateStore(tmp_path / 'user state #1?.db')
+    with closing(connect_sqlite(path)) as conn:
+        migrate(conn)
+        mark_snapshot(conn, ready=True)
+    UserStateMigration(path, state).run()
+    state.dismiss('reviewed-contract')
+
+    with closing(connect_sqlite(path)) as conn:
+        assert conn.execute(
+            'SELECT contract_signature FROM user_state.workflow_dismissals WHERE dismissed=1'
+        ).fetchall() == [('reviewed-contract',)]
+        conn.execute("INSERT INTO store_metadata VALUES ('regression-check', 'ok', '2026-12-08')")
+        conn.commit()
+        with pytest.raises(sqlite3.OperationalError, match='readonly'):
+            conn.execute('DELETE FROM user_state.workflow_dismissals')
+    assert state.is_dismissed('reviewed-contract')
+
+
 def test_review_is_independent_of_long_analysis_transaction(tmp_path):
     working = sqlite3.connect(tmp_path / 'reflect.db')
     working.execute('CREATE TABLE analysis(value INTEGER)')

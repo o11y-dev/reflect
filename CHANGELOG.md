@@ -61,6 +61,12 @@
 
 ### Fixed
 
+- Restore direct pytest collection of repository test helpers and scripts, explicitly share the backend fixture for registry parity tests, and remove an obsolete landing-page keyword gate from CI.
+
+- Guidance efficiency counts each observed request once, ignores model-only conversation records, and excludes inferred model identities from exact-model cohorts.
+
+- Enable SQLite URI handling on writable connections so refresh and dashboard publication can reopen migrated user-state databases on Python builds without default URI support.
+
 - Show the saved session name in Sessions and CLI usage. Codex child sessions use their assigned task names, and unnamed sessions keep their IDs as secondary details.
 
 - Scoped Explore usage reads now look up activity for the selected session without scanning every session’s tool calls.
