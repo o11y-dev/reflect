@@ -565,6 +565,8 @@ def build_session_payload(db_path: Path, session_id: str) -> dict[str, object]:
 
         measurements = build_measurements(conn, session_ids={session_id}).model_dump()
         navigation_page = list_sessions(conn, limit=100, offset=0).model_dump()
+        from reflect.session_quality import read_session_quality
+        quality_evidence = read_session_quality(conn, {session_id, *(str(row['session_id']) for row in navigation_page['rows'])})
     finally:
         conn.close()
 
@@ -588,8 +590,9 @@ def build_session_payload(db_path: Path, session_id: str) -> dict[str, object]:
         primary_model=primary_model,
         tools=tools_by_count,
         measurement=measurements["sessions"].get(session_id),
+        quality_evidence=quality_evidence.get(session_id),
     )
-    quality_score = float(session_card["quality_score"])
+    quality_score = float(session_card["quality_score"] or 0)
     reported_quality_score = quality_score if session_card["quality_available"] else 0.0
     total_tokens = int(session_card["total_tokens"])
     navigation_cards = [
@@ -597,6 +600,7 @@ def build_session_payload(db_path: Path, session_id: str) -> dict[str, object]:
         if str(navigation_row["session_id"]) == session_id
         else session_card_from_row(
             dict(navigation_row),
+            quality_evidence=quality_evidence.get(str(navigation_row['session_id'])),
             first_prompt=navigation_first_prompts.get(str(navigation_row["session_id"]), ""),
         )
         for navigation_row in navigation_page["rows"]

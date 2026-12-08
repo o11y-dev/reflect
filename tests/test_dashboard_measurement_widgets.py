@@ -45,7 +45,7 @@ function complete(){return {
       mean_tool_calls_per_turn:8/3,max_tool_calls_per_turn:5,mean_session_elapsed_ms:3600000,p95_session_elapsed_ms:7200000,
       mean_turn_elapsed_ms:1000,p95_turn_elapsed_ms:3000,idle_total_ms:400000,idle_max_ms:300001,
       idle_over_five_minutes:1,model_switches:2},
-    model_mix:[{model:'model-a',calls:6,cost_usd:8,cost_observations:6},{model:'model-b',calls:4,cost_usd:4.34,cost_observations:4}]},
+    model_mix:[{model:'model-a',usage_observations:6,cost_usd:8,cost_observations:6},{model:'model-b',usage_observations:4,cost_usd:4.34,cost_observations:4}]},
   git_activity:{distinct_commits:3,created_pull_requests:1,merged_pull_requests:0,created_merge_requests:2,
     merged_merge_requests:1,total_operations:7,states:{confirmed:6,unresolved:1},undated_operations:0,operations:[]},
 };}

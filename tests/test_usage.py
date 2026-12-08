@@ -202,7 +202,10 @@ def test_current_session_usage_uses_runtime_session_id(tmp_path, monkeypatch):
     assert report.totals.model_dump() == {
         "sessions": 1,
         "prompts": 2,
-        "llm_calls": 1,
+        "model_activity_records": 1,
+        "request_usage_observations": 0,
+        "aggregate_usage_observations": 0,
+        "unclassified_usage_observations": 1,
         "tool_calls": 1,
         "mcp_calls": 1,
         "subagent_launches": 1,
@@ -915,7 +918,7 @@ def test_period_activity_counts_events_not_lifetime_session_rollups(tmp_path, mo
         conn.execute("UPDATE tool_calls SET input_hash='same-command' WHERE id='recent-tool'")
         conn.commit()
         report = UsageService(conn, now=NOW).report(global_scope=True, period="day")
-        assert report.totals.sessions == report.totals.prompts == report.totals.llm_calls == 1
+        assert report.totals.sessions == report.totals.prompts == report.totals.model_activity_records == 1
         assert report.totals.tool_calls == 2
         assert report.totals.mcp_calls == report.totals.subagent_launches == 1
         assert report.totals.failures == report.totals.recovered_failures == 0
@@ -981,7 +984,7 @@ def test_window_activity_covering_migration_preserves_deduplicated_facts(tmp_pat
             assert not any(row.startswith(f"SCAN {alias}") for row in plan)
         assert [getattr(before, key) for key in (
             "sessions", "prompts", "tool_calls", "failures", "recovered_failures",
-            "duration_ms", "llm_calls", "mcp_calls", "subagent_launches",
+            "duration_ms", "model_activity_records", "mcp_calls", "subagent_launches",
         )] == [1, 1, 3, 0, 0, 300_000, 1, 1, 1]
         retained = conn.execute("SELECT * FROM steps ORDER BY id").fetchall()
         scope_sql = service._scope_cte("s.id=?", **window, materialize=True) + "SELECT * FROM scoped_steps ORDER BY id"

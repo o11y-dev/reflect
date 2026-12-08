@@ -814,7 +814,8 @@ def _render_usage_report(console: Console, report) -> None:
     summary.add_column(style="bold")
     summary.add_column(justify="right", style="orange3")
     summary.add_row("Sessions", f"{totals.sessions:,}", "Prompts", f"{totals.prompts:,}")
-    summary.add_row("LLM calls", f"{totals.llm_calls:,}", "Tool calls", f"{totals.tool_calls:,}")
+    summary.add_row("Request usage observations", f"{totals.request_usage_observations:,}", "Tool calls", f"{totals.tool_calls:,}")
+    summary.add_row("Aggregate usage observations", f"{totals.aggregate_usage_observations:,}", "Unclassified usage", f"{totals.unclassified_usage_observations:,}")
     summary.add_row("MCP calls", f"{totals.mcp_calls:,}", "Subagents", f"{totals.subagent_launches:,}")
     summary.add_row("Failures", f"{totals.failures:,}", "Recovered", f"{totals.recovered_failures:,}")
     cost = "Unavailable" if coverage.get("cost_status") == "unavailable" else f"${totals.estimated_cost_usd:,.2f}"

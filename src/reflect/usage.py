@@ -8,16 +8,17 @@ from pathlib import Path
 
 from reflect.native_session_titles import read_native_session_titles
 from reflect.schema.base import ReflectModel
+from reflect.session_quality import SessionQualityEvidence, read_session_quality
 from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
 from reflect.store.sqlite import snapshot_incomplete
+from reflect.usage_facts import UsageCounts
 from reflect.views.measurements import MeasurementView, build_measurements
 from reflect.views.sessions import session_first_prompts
 
 
-class UsageTotals(ReflectModel):
+class UsageTotals(UsageCounts):
     sessions: int = 0
     prompts: int = 0
-    llm_calls: int = 0
     tool_calls: int = 0
     mcp_calls: int = 0
     subagent_launches: int = 0
@@ -78,6 +79,7 @@ class UsageReport(ReflectModel):
     insights: dict
     analysis_state: str
     analysis_coverage: dict[str, dict[str, int]]
+    quality: dict[str, SessionQualityEvidence]
 
 
 class RuntimeSessionHint(ReflectModel):
@@ -153,6 +155,8 @@ class UsageService:
             limitations.append("Activity counts include observed events in the selected UTC window. Duration is summed session wall time clipped to that window; recovered failures count matching observed failure-to-success tool sequences.")
         measurements = build_measurements(self.conn, session_ids=ids,
             date_from=date_from, date_to=date_to)
+        for key, value in measurements.counts.model_dump().items():
+            setattr(totals, key, value)
         coverage = analysis_coverage(self.conn, ids)
         analysis_state = derived_analysis_state(coverage, snapshot_ready=not snapshot_incomplete(self.conn))
         if analysis_state == "historical_pending":
@@ -194,7 +198,7 @@ class UsageService:
             session=selected_session,
             totals=totals,
             agents=self._agent_breakdown(measurements),
-            models=[UsageBreakdown(name=row["model"] or "unknown", count=row["calls"],
+            models=[UsageBreakdown(name=row["model"] or "unknown", count=row["usage_observations"],
                 input_tokens=row["input_tokens"],output_tokens=row["output_tokens"],
                 estimated_cost_usd=row["cost_usd"]) for row in measurements.model_mix],
             tools=self._tool_breakdown(where_sql, params, date_from=date_from, date_to=date_to),
@@ -206,6 +210,7 @@ class UsageService:
             insights=read_session_insights(self.conn, session_ids=ids) if analysis_state == "ready" else {},
             analysis_state=analysis_state,
             analysis_coverage=coverage,
+            quality=read_session_quality(self.conn, ids),
         )
 
     def _resolve_session(self, explicit_session_id: str | None) -> tuple[str, str, str | None]:
@@ -357,7 +362,12 @@ class UsageService:
         """Share windowed activity across CLI/MCP and dashboard overview."""
         ids = sorted(session_ids)
         where = f"s.id IN ({','.join('?' for _ in ids)})" if ids else "0=1"
-        return self._totals(where, ids, date_from=date_from, date_to=date_to)
+        measured = build_measurements(self.conn, session_ids=session_ids, date_from=date_from,
+                                      date_to=date_to, usage_only=True)
+        result = self._totals(where, ids, date_from=date_from, date_to=date_to)
+        for key, value in measured.counts.model_dump().items():
+            setattr(result, key, value)
+        return result
 
     def _totals(self, where_sql: str, params: list[object], *, date_from: str | None = None,
                 date_to: str | None = None) -> UsageTotals:
@@ -395,7 +405,7 @@ class UsageService:
             """, [*params, date_from, date_to, date_to, date_to, date_from]).fetchone()
             return UsageTotals(sessions=int(row[0]), prompts=int(row[1]), tool_calls=int(row[2]),
                 failures=int(row[3]), recovered_failures=int(row[4]), duration_ms=round(row[5]),
-                llm_calls=int(row[6]), mcp_calls=int(row[7]), subagent_launches=int(row[8]))
+                model_activity_records=int(row[6]), mcp_calls=int(row[7]), subagent_launches=int(row[8]))
         cte = self._scope_cte(where_sql)
         row = self.conn.execute(
             cte
@@ -419,13 +429,13 @@ class UsageService:
             """,
             params,
         ).fetchone()
-        llm_calls = self._scoped_count("llm_calls", where_sql, params)
+        model_records = self._scoped_count("llm_calls", where_sql, params)
         mcp_calls = self._scoped_count("mcp_calls", where_sql, params)
         subagents = self._subagent_count(where_sql, params)
         return UsageTotals(
             sessions=int(row[0]),
             prompts=int(row[1]),
-            llm_calls=llm_calls,
+            model_activity_records=model_records,
             tool_calls=int(row[2]),
             failures=int(row[3]),
             recovered_failures=int(row[4]),

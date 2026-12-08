@@ -5,6 +5,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from reflect.schema.base import ReflectModel
+
+
+class UsageCounts(ReflectModel):
+    """Storage activity is diagnostic; accepted usage observations have a grain."""
+
+    model_activity_records: int = 0
+    request_usage_observations: int = 0
+    aggregate_usage_observations: int = 0
+    unclassified_usage_observations: int = 0
+
+    def observe(self, grain: str) -> None:
+        if grain == 'request':
+            self.request_usage_observations += 1
+        elif grain in {'interval', 'session', 'turn', 'session_estimate'}:
+            self.aggregate_usage_observations += 1
+        else:
+            self.unclassified_usage_observations += 1
+
 
 def token_count(value: object) -> int:
     if value in (None, ""):

@@ -3,9 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from reflect.session_quality import (
+    MIN_QUALITY_COVERAGE_PCT,
+    SessionQualityEvidence,
+    quality_from_summary,
+)
 from reflect.session_rules import DEFAULT_SESSION_RULE_SCORER, context_from_summary
-
-MIN_QUALITY_COVERAGE_PCT = 50.0
 
 
 def quality_rules_payload() -> list[dict[str, object]]:
@@ -21,14 +24,16 @@ def session_card_from_row(
     tools: dict[str, int] | None = None,
     measurement: dict[str, object] | None = None,
     cost_scope: str = "session_lifetime",
+    quality_evidence: SessionQualityEvidence | None = None,
 ) -> dict[str, object]:
     """Shape one canonical session summary for dashboard navigation."""
     session_id = str(row.get("session_id") or row.get("id") or "")
     status = str(row.get("status") or "")
     quality_context = context_from_summary(row)
-    quality_breakdown = DEFAULT_SESSION_RULE_SCORER.breakdown(quality_context)
-    quality_score = DEFAULT_SESSION_RULE_SCORER.score_from_breakdown(quality_breakdown)
-    quality_coverage = DEFAULT_SESSION_RULE_SCORER.coverage_from_breakdown(quality_breakdown)
+    quality = quality_evidence or quality_from_summary(row)
+    quality_breakdown = quality.breakdown
+    quality_score = quality.score
+    quality_coverage = quality.coverage_pct
     quality_available = quality_coverage >= MIN_QUALITY_COVERAGE_PCT
     quality_missing_reason = (
         ""
@@ -105,6 +110,8 @@ def session_card_from_row(
         "quality_coverage_pct": quality_coverage,
         "quality_missing_reason": quality_missing_reason,
         "quality_breakdown": quality_breakdown,
+        "quality_rules_fingerprint": quality.rules_fingerprint,
+        "quality_rule_versions": quality.rule_versions,
         "is_completed": status in {"ok", "completed", "success"},
         "recovered_failures": 0,
         "input_tokens": input_tokens,
