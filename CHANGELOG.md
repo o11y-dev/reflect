@@ -14,6 +14,8 @@
 
 ### Added
 
+- Compare session resources and versioned heuristic quality through Sessions A/B, matched Explore cohorts, `reflect compare`, and read-only MCP tools. Shared backend responses include complete-history membership, distributions, context profiles, coverage and paginated source evidence.
+
 - Expand session tool calls in Execution to inspect each child command, its captured result, and its exit code.
 
 - Discover skills from the Skills tab or CLI with project-scoped evidence, a shared authoring harness picker, reviewable drafts, and citations to captured actions.
@@ -63,6 +65,9 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Keep missing quality and timing unavailable, retain paired result times through late invocation events, and separate artifact creation from observed context delivery.
+- Exclude unresolved child lineage and mixed observed models from automatic comparisons; bound large history scopes without SQLite parameter-limit failures.
 - Retain event-level context deliveries, including late native instructions, and distinguish observed replies from offers and failed reads. Record declared-source coverage and migrate coalesced history without inventing missing timing.
 
 - Restore direct pytest collection of repository test helpers and scripts, explicitly share the backend fixture for registry parity tests, and remove an obsolete landing-page keyword gate from CI.

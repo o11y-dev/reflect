@@ -831,7 +831,10 @@ def read_codex_parent_thread(file_path: Path) -> tuple[str, str] | None:
     return None
 
 
-def _iter_codex_context_spans(file_path: Path) -> Iterable[dict]:
+CONTEXT_DECODER_VERSION = 4
+
+
+def _iter_codex_context_spans(file_path: Path, *, start_offset: int = 0, end_offset: int | None = None, incomplete_tail: bool = False) -> Iterable[dict]:
     """Stream every native context envelope and receipt its declared source scope."""
     meta = next((r.get('payload') or {} for r in _load_json_lines(file_path)
                  if r.get('type') == 'session_meta'), {})
@@ -840,7 +843,12 @@ def _iter_codex_context_spans(file_path: Path) -> Iterable[dict]:
     first_ts = last_ts = records = gaps = 0
     checkpoint = hashlib.sha256()
     with open_jsonl_bytes(file_path) as stream:
-        for index, line in enumerate(stream):
+        stream.seek(start_offset)
+        while end_offset is None or stream.tell()<end_offset:
+            index = stream.tell()
+            line = stream.readline()
+            if not line:
+                break
             checkpoint.update(line)
             if not line.strip():
                 continue
@@ -865,6 +873,7 @@ def _iter_codex_context_spans(file_path: Path) -> Iterable[dict]:
                     _codex_content_text(payload.get('content')), workspace_root=workspace_root)):
                 yield _make_flat_span('gen_ai.client.context.exposure', ts, ts,
                     {**base_attrs, 'gen_ai.client.hook.event': 'ContextExposure',
+                     'reflect.time.provenance':'observed' if ts else 'unavailable',
                      **exposure.as_memory_attributes()}, trace_id,
                     f'{index}:context:{exposure_index}:{exposure.artifact_id}')
     if not records:
@@ -875,14 +884,15 @@ def _iter_codex_context_spans(file_path: Path) -> Iterable[dict]:
     yield _make_flat_span('gen_ai.client.context.coverage', last_ts, last_ts, {
         **base_attrs, 'gen_ai.client.hook.event': 'ContextCoverage',
         'reflect.context.coverage.scope': 'native_context_envelopes',
-        'reflect.context.coverage.decoder_version': 3,
+        'reflect.context.coverage.decoder_version': CONTEXT_DECODER_VERSION,
         'reflect.context.coverage.records': records,
         'reflect.context.coverage.checkpoint': checkpoint.hexdigest(),
-        'reflect.context.coverage.state': 'partial' if gaps or not first_ts else 'complete_for_source',
+        'reflect.context.coverage.state': 'partial' if gaps or incomplete_tail or not first_ts else 'complete_for_source',
+        'reflect.context.coverage.source_suffix': f':bytes:{start_offset}',
         'reflect.context.coverage.started_at': iso(first_ts),
         'reflect.context.coverage.ended_at': iso(last_ts),
-        'reflect.context.coverage.reason': f'{gaps} malformed records; provider-hidden context is outside this scope.',
-    }, trace_id, 'context:coverage')
+        'reflect.context.coverage.reason': f'Byte interval {start_offset}..{end_offset}; {gaps} malformed records; incomplete tail: {incomplete_tail}. Provider-hidden context is outside this scope.',
+    }, trace_id, f'context:coverage:{start_offset}')
 
 
 def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:

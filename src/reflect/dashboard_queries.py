@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from reflect.dashboard_query_common import (
-    dict_rows,
     empty_sql_lazy_tabs,
     quality_rules_payload,
     session_card_from_row,
@@ -15,21 +14,8 @@ from reflect.graph import _compute_weekly_trends
 from reflect.session_quality import read_session_quality
 from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
 from reflect.store.sqlite import consistent_snapshot
-from reflect.utils import _json_loads, _safe_ratio
+from reflect.utils import _json_loads
 from reflect.views.measurements import MeasurementView
-
-
-def _comparison_delta(primary: float | int, baseline: float | int) -> dict:
-    primary_value = float(primary or 0)
-    baseline_value = float(baseline or 0)
-    absolute = primary_value - baseline_value
-    pct = round(100 * _safe_ratio(absolute, baseline_value), 1) if baseline_value else None
-    return {
-        "primary": primary_value,
-        "baseline": baseline_value,
-        "absolute": round(absolute, 1),
-        "pct": pct,
-    }
 
 
 def _sql_report_payload(
@@ -88,74 +74,6 @@ def _sql_report_payload(
         conn.close()
 
 
-def _filter_sql_session_rows(
-    rows: list[dict[str, object]],
-    *,
-    q: str = "",
-    session_id: str = "",
-    agents: set[str] | None = None,
-    model: str = "all",
-    status: str = "all",
-    range_name: str = "all",
-) -> list[dict[str, object]]:
-    search_text = q.lower().strip()
-    agents = agents or set()
-    range_days = {"24h": 1, "7d": 7, "30d": 30}.get(range_name)
-    range_anchor = datetime.now(tz=UTC)
-    if range_days is not None:
-        parsed_dates: list[datetime] = []
-        for row in rows:
-            try:
-                started_at = datetime.fromisoformat(
-                    str(row.get("started_at") or row.get("created_at") or "")
-                )
-            except ValueError:
-                continue
-            if started_at.tzinfo is None:
-                started_at = started_at.replace(tzinfo=UTC)
-            parsed_dates.append(started_at)
-        if parsed_dates:
-            range_anchor = max(parsed_dates)
-    filtered: list[dict[str, object]] = []
-    for row in rows:
-        if session_id and str(row.get("id") or row.get("session_id") or "") != session_id:
-            continue
-        agent = str(row.get("agent") or "")
-        if agents and agent not in agents:
-            continue
-        if model != "all" and str(row.get("primary_model") or "") != model:
-            continue
-        row_status = str(row.get("status") or "")
-        failures = int(row.get("failure_count") or row.get("failures") or 0)
-        if status == "completed" and row_status not in {"ok", "completed", "success"}:
-            continue
-        if status == "active" and row_status in {"ok", "completed", "success"}:
-            continue
-        if status == "failing" and failures <= 0:
-            continue
-        if status == "recovered":
-            continue
-        if range_days is not None:
-            try:
-                started_at = datetime.fromisoformat(
-                    str(row.get("started_at") or row.get("created_at") or "")
-                )
-            except ValueError:
-                continue
-            if started_at.tzinfo is None:
-                started_at = started_at.replace(tzinfo=UTC)
-            if (range_anchor - started_at).total_seconds() > range_days * 86400:
-                continue
-        if search_text:
-            haystack = " ".join(
-                str(row.get(key) or "")
-                for key in ("session_id", "id", "title", "agent", "primary_model", "status")
-            ).lower()
-            if search_text not in haystack:
-                continue
-        filtered.append(row)
-    return filtered
-
 
 def _sql_dashboard_metrics(
     db_path: Path,
@@ -165,6 +83,7 @@ def _sql_dashboard_metrics(
     include_base: bool = True,
     base_tab_names: set[str] | None = None,
     measurement: MeasurementView | None = None,
+    quality_evidence=None,
 ) -> dict[str, object]:
     from reflect.store.sqlite import connect_sqlite_read_only
     from reflect.views import (
@@ -184,7 +103,7 @@ def _sql_dashboard_metrics(
             source_provenance = []
         elif include_heavy:
             tab_views = build_report_tabs(
-                conn, session_ids=selected_session_ids, measurement=measurement,
+                conn, session_ids=selected_session_ids, measurement=measurement, quality_evidence=quality_evidence,
             ).model_dump()
             source_provenance = list_source_provenance(
                 conn,
@@ -202,7 +121,7 @@ def _sql_dashboard_metrics(
                     conn,
                     tab_name,
                     session_ids=selected_session_ids,
-                    measurement=measurement,
+                    measurement=measurement, quality_evidence=quality_evidence,
                 )
                 if tab_name == "usage_tools":
                     tab_views["agents"] = {
@@ -286,274 +205,6 @@ def _sql_dashboard_metrics(
 
 
 
-def _session_token_total(session: dict[str, object]) -> int:
-    component_total = sum(
-        int(session.get(field) or 0)
-        for field in (
-            "input_tokens",
-            "output_tokens",
-            "cache_creation_tokens",
-            "cache_read_tokens",
-        )
-    )
-    return component_total or int(session.get("total_tokens") or 0)
-
-
-def _sql_cohort_summary(
-    sessions: list[dict[str, object]],
-    metrics: dict[str, object],
-    *,
-    label: str,
-    agent_names: list[str] | None = None,
-) -> dict[str, object]:
-    prompt_count = sum(int(session.get("prompt_count") or 0) for session in sessions)
-    tool_calls = sum(
-        int(session.get("tool_calls") or session.get("tool_call_count") or 0)
-        for session in sessions
-    )
-    failures = sum(
-        int(session.get("failure_count") or session.get("failures") or 0) for session in sessions
-    )
-    quality_values = [
-        float(session.get("quality_score") or 0)
-        for session in sessions
-        if session.get("quality_available") is True
-    ]
-    tools = metrics.get("tools_by_count") or {}
-    commands = metrics.get("top_commands") or []
-    return {
-        "label": label,
-        "agents": list(
-            agent_names or sorted({str(session.get("agent") or "unknown") for session in sessions})
-        ),
-        "sessions": len(sessions),
-        "prompts": prompt_count,
-        "tool_calls": tool_calls,
-        "avg_quality": (sum(quality_values) / len(quality_values)) if quality_values else 0.0,
-        "failure_rate_pct": round(100 * failures / tool_calls, 1) if tool_calls else 0.0,
-        "tokens": sum(_session_token_total(session) for session in sessions),
-        "shell_runs": int(metrics.get("shell_executions") or 0),
-        "mcp_calls": int(metrics.get("mcp_calls") or 0),
-        "subagent_launches": int(
-            metrics.get("subagent_launches") or metrics.get("subagent_total_starts") or 0
-        ),
-        "top_tools": [
-            {"tool": str(tool), "count": int(count)} for tool, count in list(tools.items())[:5]
-        ],
-        "top_commands": [
-            {"command": str(entry.get("command") or ""), "count": int(entry.get("count") or 0)}
-            for entry in commands[:5]
-            if entry.get("command")
-        ],
-    }
-
-
-def _sql_comparison_payload(
-    db_path: Path,
-    all_sessions: list[dict[str, object]],
-    primary_sessions: list[dict[str, object]],
-    *,
-    agents: set[str] | None,
-    q: str = "",
-    model: str = "all",
-    status: str = "all",
-    range_name: str = "all",
-) -> dict[str, object] | None:
-    primary_agent_names = sorted({agent.lower() for agent in (agents or set()) if agent})
-    if not primary_agent_names:
-        return None
-    baseline_scope = _filter_sql_session_rows(
-        all_sessions,
-        q=q,
-        model=model,
-        status=status,
-        range_name=range_name,
-    )
-    baseline_sessions = [
-        session
-        for session in baseline_scope
-        if str(session.get("agent") or "").lower() not in set(primary_agent_names)
-    ]
-    if not primary_sessions or not baseline_sessions:
-        return None
-    primary_ids = {str(session["id"]) for session in primary_sessions}
-    baseline_ids = {str(session["id"]) for session in baseline_sessions}
-    primary_metrics = _sql_cohort_metrics(db_path, primary_ids)
-    baseline_metrics = _sql_cohort_metrics(db_path, baseline_ids)
-    primary_summary = _sql_cohort_summary(
-        primary_sessions,
-        primary_metrics,
-        label=" + ".join(primary_agent_names),
-        agent_names=primary_agent_names,
-    )
-    baseline_summary = _sql_cohort_summary(
-        baseline_sessions,
-        baseline_metrics,
-        label="All other agents in scope",
-    )
-    baseline_agents = sorted(
-        _cohort_agent_comparison(baseline_sessions),
-        key=lambda item: (-int(item.get("sessions") or 0), str(item.get("name") or "")),
-    )
-    quality_by_agent: dict[str, list[float]] = {}
-    for session in baseline_sessions:
-        if session.get("quality_available") is not True:
-            continue
-        quality_by_agent.setdefault(str(session.get("agent") or "unknown"), []).append(
-            float(session.get("quality_score") or 0)
-        )
-    for agent in baseline_agents:
-        values = quality_by_agent.get(str(agent.get("name") or "unknown"), [])
-        if values:
-            agent["avg_quality"] = sum(values) / len(values)
-    return {
-        "mode": "cohort-vs-rest",
-        "primary": primary_summary,
-        "baseline": baseline_summary,
-        "baseline_agents": baseline_agents,
-        "deltas": {
-            "sessions": _comparison_delta(
-                primary_summary["sessions"], baseline_summary["sessions"]
-            ),
-            "prompts": _comparison_delta(primary_summary["prompts"], baseline_summary["prompts"]),
-            "tool_calls": _comparison_delta(
-                primary_summary["tool_calls"], baseline_summary["tool_calls"]
-            ),
-            "avg_quality": _comparison_delta(
-                primary_summary["avg_quality"], baseline_summary["avg_quality"]
-            ),
-            "failure_rate_pct": _comparison_delta(
-                primary_summary["failure_rate_pct"], baseline_summary["failure_rate_pct"]
-            ),
-            "tokens": _comparison_delta(primary_summary["tokens"], baseline_summary["tokens"]),
-            "shell_runs": _comparison_delta(
-                primary_summary["shell_runs"], baseline_summary["shell_runs"]
-            ),
-            "mcp_calls": _comparison_delta(
-                primary_summary["mcp_calls"], baseline_summary["mcp_calls"]
-            ),
-            "subagent_launches": _comparison_delta(
-                primary_summary["subagent_launches"], baseline_summary["subagent_launches"]
-            ),
-        },
-    }
-
-
-def _sql_cohort_metrics(
-    db_path: Path,
-    session_ids: set[str],
-) -> dict[str, object]:
-    """Load only the aggregates rendered by cohort comparison cards."""
-    from reflect.store.sqlite import connect_sqlite_read_only
-
-    if not session_ids:
-        return {
-            "tools_by_count": {},
-            "top_commands": [],
-            "shell_executions": 0,
-            "mcp_calls": 0,
-            "subagent_launches": 0,
-        }
-    ordered_ids = sorted(session_ids)
-    placeholders = ", ".join("?" for _ in ordered_ids)
-    conn = connect_sqlite_read_only(db_path)
-    try:
-        tool_rows = dict_rows(
-            conn.execute(
-                f"""
-            SELECT tool_name, COUNT(*) AS call_count
-            FROM tool_calls
-            WHERE session_id IN ({placeholders})
-            GROUP BY tool_name
-            ORDER BY call_count DESC, tool_name ASC
-            LIMIT 5
-            """,
-                ordered_ids,
-            )
-        )
-        shell_runs = conn.execute(
-            f"""
-            SELECT COUNT(*)
-            FROM tool_calls
-            WHERE session_id IN ({placeholders})
-              AND LOWER(tool_name) IN ('shell', 'bash', 'exec_command')
-            """,
-            ordered_ids,
-        ).fetchone()[0]
-        mcp_calls = conn.execute(
-            f"""
-            SELECT COUNT(*)
-            FROM mcp_calls AS mc
-            JOIN tool_calls AS tc ON tc.id = mc.tool_call_id
-            WHERE tc.session_id IN ({placeholders})
-            """,
-            ordered_ids,
-        ).fetchone()[0]
-        subagent_launches = conn.execute(
-            f"""
-            SELECT COUNT(*)
-            FROM steps st
-            LEFT JOIN agent_events ae ON ae.step_id = st.id
-            WHERE st.session_id IN ({placeholders})
-              AND (
-                ae.event_name = 'SubagentStart'
-                OR st.type = 'subagent_start'
-                OR st.summary = 'SubagentStart'
-                OR st.summary LIKE '%.SubagentStart'
-              )
-            """,
-            ordered_ids,
-        ).fetchone()[0]
-    finally:
-        conn.close()
-    return {
-        "tools_by_count": {
-            str(row["tool_name"]): int(row["call_count"] or 0)
-            for row in tool_rows
-            if row.get("tool_name")
-        },
-        "top_commands": [],
-        "shell_executions": int(shell_runs or 0),
-        "mcp_calls": int(mcp_calls or 0),
-        "subagent_launches": int(subagent_launches or 0),
-    }
-
-
-def _cohort_agent_comparison(
-    sessions: list[dict[str, object]],
-) -> list[dict[str, object]]:
-    grouped: dict[str, list[dict[str, object]]] = {}
-    for session in sessions:
-        grouped.setdefault(str(session.get("agent") or "unknown"), []).append(session)
-    rows = []
-    for name, agent_sessions in grouped.items():
-        quality = [
-            float(item.get("quality_score") or 0)
-            for item in agent_sessions
-            if item.get("quality_available") is True
-        ]
-        rows.append(
-            {
-                "name": name,
-                "sessions": len(agent_sessions),
-                "prompts": sum(int(item.get("prompt_count") or 0) for item in agent_sessions),
-                "tools": sum(int(item.get("tool_calls") or 0) for item in agent_sessions),
-                "failures": sum(int(item.get("failure_count") or 0) for item in agent_sessions),
-                "tokens": sum(_session_token_total(item) for item in agent_sessions),
-                "total_cost": sum(
-                    float(item.get("total_cost_usd") or 0) for item in agent_sessions
-                ),
-                "total_cost_usd": sum(
-                    float(item.get("total_cost_usd") or 0) for item in agent_sessions
-                ),
-                "avg_quality": sum(quality) / len(quality) if quality else 0.0,
-            }
-        )
-    return rows
-
-
-
-
 @consistent_snapshot
 def finalize_dashboard_analysis(
     db_path: Path, payload: dict[str, object], *,
@@ -617,11 +268,9 @@ def build_dashboard_payload(
     range_name: str = "all",
     lazy_heavy_tabs: bool = False,
     lazy_all_tabs: bool = False,
-    include_comparison: bool = True,
     base_tab_names: set[str] | None = None,
 ) -> dict[str, object]:
     from reflect.improvements.session_insights import read_session_insights
-    from reflect.session_rules import DEFAULT_SESSION_RULE_SCORER, context_from_summary
     from reflect.store.git_activity import git_activity
     from reflect.store.sqlite import connect_sqlite_read_only, snapshot_incomplete
     from reflect.views.measurements import build_measurements
@@ -651,21 +300,16 @@ def build_dashboard_payload(
             all_sessions = select_session_scope(conn, session_id=session_id) if session_id in nav_ids else []
             scoped_sessions = all_sessions
         else:
-            all_sessions = select_session_scope(conn, q=q, model=model, status=status,
+            all_sessions = select_session_scope(conn, q=q, agents=agents, model=model, status=status,
                 date_from=date_from, date_to=date_to)
             scoped_sessions = [row for row in all_sessions if not agents or row["agent"] in agents]
             nav_ids = {row["id"] for row in scoped_sessions}
-        for row in all_sessions:
-            breakdown = DEFAULT_SESSION_RULE_SCORER.breakdown(context_from_summary(row))
-            row["quality_score"] = DEFAULT_SESSION_RULE_SCORER.score_from_breakdown(breakdown)
-            row["quality_available"] = DEFAULT_SESSION_RULE_SCORER.coverage_from_breakdown(breakdown) >= 50
         scoped_session_ids = {row["id"] for row in scoped_sessions}
         coverage = analysis_coverage(conn, scoped_session_ids)
         analysis_state = derived_analysis_state(coverage, snapshot_ready=not snapshot_incomplete(conn))
         analysis_ready = analysis_state == "ready"
         if not analysis_ready:
             lazy_heavy_tabs = True
-            include_comparison = False
             base_tab_names = (base_tab_names if base_tab_names is not None else {"activity", "models", "costs", "usage_tools", "mcp"}) & {
                 "activity", "models", "costs", "usage_tools", "mcp",
             }
@@ -686,7 +330,15 @@ def build_dashboard_payload(
         measurement_view = build_measurements(conn, session_ids=scoped_session_ids,
             date_from=date_from, date_to=date_to)
         measurement = measurement_view.model_dump()
-        quality_evidence = read_session_quality(conn, {str(row['session_id']) for row in session_rows})
+        lifetime_measurement = measurement_view if measurement_view.scope['kind']=='session_lifetime' else build_measurements(conn,session_ids=scoped_session_ids,usage_only=True)
+        quality_evidence = read_session_quality(conn,scoped_session_ids,measurements=lifetime_measurement)
+        for row in all_sessions:
+            evidence = quality_evidence[row['id']]
+            row['quality_score'] = evidence.score
+            row['quality_available'] = evidence.score is not None
+        navigation_only = {str(row['session_id']) for row in session_rows}-scoped_session_ids
+        if navigation_only:
+            quality_evidence.update(read_session_quality(conn,navigation_only))
         git_operations = git_activity(conn, session_ids=scoped_session_ids, date_from=date_from, date_to=date_to)
         insights = read_session_insights(conn, session_ids=scoped_session_ids) if analysis_ready else {}
         publication = conn.execute(
@@ -727,7 +379,7 @@ def build_dashboard_payload(
         include_heavy=not (lazy_heavy_tabs or lazy_all_tabs),
         include_base=not lazy_all_tabs,
         base_tab_names=base_tab_names,
-        measurement=measurement_view,
+        measurement=measurement_view, quality_evidence=quality_evidence,
     )
     if period_activity is not None:
         metrics["mcp_calls"] = period_activity.mcp_calls
@@ -759,7 +411,7 @@ def build_dashboard_payload(
     sqlite_payload["tabs"] = {
         **dict(sqlite_payload.get("tabs") or {}),
         "usage": {
-            "avg_quality_score": sum(quality_values) / len(quality_values) if quality_values else 0,
+            "avg_quality_score": sum(quality_values) / len(quality_values) if quality_values else None,
             "unique_sessions": scoped_overview["session_count"],
             "first_event_ts": first_event_ts,
             "prompt_submits": prompt_count,
@@ -873,22 +525,6 @@ def build_dashboard_payload(
         "practical_examples": insight_payload["practical_examples"],
         "achievements": insight_payload["achievements"],
         "token_economy": insight_payload["token_economy"],
-    }
-    comparison_payload = None
-    if include_comparison and agents and not session_id:
-        comparison_payload = _sql_comparison_payload(
-            db_path,
-            all_sessions,
-            scoped_sessions,
-            agents=agents,
-            q=q,
-            model=model,
-            status=status,
-            range_name="all",
-        )
-    sqlite_payload["tabs"]["cohort_comparison"] = {
-        "comparison": comparison_payload,
-        "agent_comparison": metrics["agent_comparison"],
     }
     payload = {
         "sql_backed": True,

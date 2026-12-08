@@ -660,8 +660,9 @@ def test_dashboard_api_uses_sql_when_db_is_configured(tmp_path):
     assert payload["sessions"][0]["title"] == "SQL session"
     assert payload["sessions"][0]["first_prompt"].startswith("Fix the failing SQL dashboard tests")
     assert payload["sessions"][0]["duration_ms"] == 120000
-    assert payload["sessions"][0]["quality_score"] > 0
-    assert tabs["usage"]["avg_quality_score"] > 0
+    assert payload["sessions"][0]["quality_score"] is None
+    assert payload["sessions"][0]["quality_available"] is False
+    assert tabs["usage"]["avg_quality_score"] is None
     assert tabs["activity"]["activity_by_day"]["2026-05-01"] == 3
     assert tabs["activity"]["activity_by_hour"]["10"] == 4
     assert tabs["usage"]["total_cost_usd"] == 0.42
@@ -1089,12 +1090,12 @@ def test_dashboard_totals_and_search_include_sessions_beyond_navigation_page(tmp
         conn.commit()
     finally:
         conn.close()
-    payload = build_dashboard_payload(db_path, limit=10, lazy_all_tabs=True, include_comparison=False)
+    payload = build_dashboard_payload(db_path, limit=10, lazy_all_tabs=True)
     assert len(payload["sessions"]) == 10
     assert payload["sqlite"]["overview"]["session_count"] == 506
     assert payload["measurements"]["totals"]["input_tokens"] == 5170
     assert payload["measurements"]["totals"]["estimated_cost_usd"] == pytest.approx(5.47)
-    older = build_dashboard_payload(db_path, q="Older population 504", lazy_all_tabs=True, include_comparison=False)
+    older = build_dashboard_payload(db_path, q="Older population 504", lazy_all_tabs=True)
     assert older["sqlite"]["overview"]["session_count"] == 1
     assert older["sessions"][0]["id"] == "population-504"
 
@@ -1120,7 +1121,7 @@ def test_dashboard_keeps_parents_with_children_across_page_and_search_boundaries
 
     for term, total in (("", 4), ("review leaf", 1)):
         payload = build_dashboard_payload(db_path, limit=1, q=term, lazy_all_tabs=True,
-                                          include_comparison=False)
+                                          )
         assert payload["session_list_total"] == payload["sqlite"]["overview"]["session_count"] == total
         assert [row["session_id"] for row in payload["sqlite"]["sessions"]["rows"]] == ["review"]
         cards = {row["id"]: row for row in payload["sessions"]}
@@ -1177,7 +1178,7 @@ def test_pending_navigation_preserves_explicit_empty_tab_selection(tmp_path, mon
     monkeypatch.setattr("reflect.views.build_report_tabs", fail_if_built)
     payload = build_dashboard_payload(
         db_path, q="sess-sql", lazy_heavy_tabs=True,
-        include_comparison=False, base_tab_names=set(),
+        base_tab_names=set(),
     )
 
     assert payload["analysis_state"] == "preparing"
@@ -1261,11 +1262,10 @@ def test_dashboard_filtered_bootstrap_skips_heavy_tabs(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     assert calls[-1]["lazy_heavy_tabs"] is True
-    assert calls[-1]["include_comparison"] is False
     assert calls[-1]["base_tab_names"] == set()
     response_tabs = response.json()["sqlite"]["tabs"]
     assert response_tabs["graph"]["graph_tool_transitions"] == []
-    assert response_tabs["cohort_comparison"]["comparison"] is None
+    assert "cohort_comparison" not in response_tabs
 
     def reject_full_tools_tab(*_args, **_kwargs):
         raise AssertionError("Usage bootstrap must not build full tool percentiles and inventories")
@@ -1281,7 +1281,6 @@ def test_dashboard_filtered_bootstrap_skips_heavy_tabs(tmp_path, monkeypatch):
     assert calls[-1]["base_tab_names"] == {
         "activity", "models", "costs", "usage_tools", "mcp",
     }
-    assert calls[-1]["include_comparison"] is True
     payload = usage.json()
     tabs = payload["sqlite"]["tabs"]
     assert tabs["usage"]["shell_executions"] == 1
@@ -1891,15 +1890,12 @@ def test_dashboard_api_applies_sql_filters_and_comparison(tmp_path, monkeypatch)
     tabs = payload["sqlite"]["tabs"]
     assert tabs["usage"]["unique_sessions"] == 1
     assert [session["id"] for session in payload["sessions"]] == ["sess-sql"]
-    comparison = tabs["cohort_comparison"]["comparison"]
-    assert comparison["primary"]["avg_quality"] == 96.25
-    assert round(comparison["baseline"]["avg_quality"], 2) == 78.57
-    assert payload["sessions"][0]["quality_coverage_pct"] == 80.0
-    assert comparison["primary"]["tokens"] == 250
-    assert comparison["baseline"]["tokens"] == 100
-    assert round(comparison["baseline_agents"][0]["avg_quality"], 2) == 78.57
-    assert tabs["cohort_comparison"]["agent_comparison"] == tabs["agents"]["agent_comparison"]
-    assert tabs["cohort_comparison"]["agent_comparison"][0]["tokens"] == 250
+    assert 'cohort_comparison' not in tabs
+    from reflect.session_quality import read_session_quality
+    with connect_sqlite(db_path) as conn:
+        expected_quality = read_session_quality(conn,{'sess-sql'})['sess-sql']
+    assert payload['sessions'][0]['quality_score'] == expected_quality.score
+    assert payload['sessions'][0]['quality_rules_fingerprint'] == expected_quality.rules_fingerprint
     assert {item["name"] for item in payload["sessions"][0]["quality_breakdown"]} >= {"Completion", "Efficiency"}
     assert payload["sessions"][0]["quality_breakdown"][0]["inputs"]
     assert len(metrics_calls) == 1
@@ -1926,7 +1922,7 @@ def test_dashboard_api_session_scope_wins_with_agent_filter(tmp_path):
     assert payload["session_list_total"] == 2
     assert [session["id"] for session in payload["sessions"]] == ["sess-codex-2", "sess-sql"]
     assert tabs["activity"]["activity_by_day"] == {"2026-05-01": 3}
-    assert tabs["cohort_comparison"]["comparison"] is None
+    assert "cohort_comparison" not in tabs
 
 
 def test_selected_usage_builds_only_one_full_session_within_window(tmp_path, monkeypatch):

@@ -68,6 +68,7 @@ from reflect.agent_capabilities import (
 )
 from reflect.cli.backend import inspect_segment_preparation
 from reflect.cli.common import REFLECT_HOME, echo_json
+from reflect.cli.compare import compare as compare_commands
 from reflect.cli.database import db as database_commands
 from reflect.cli.database import ingest as ingest_command
 from reflect.cli.impact import impact as impact_command
@@ -704,6 +705,7 @@ def main(
     )
 
 
+main.add_command(compare_commands)
 main.add_command(database_commands)
 main.add_command(ingest_command)
 main.add_command(impact_command)
@@ -854,6 +856,15 @@ def _render_usage_report(console: Console, report) -> None:
     idle = metrics.get("idle_total_ms")
     measured.add_row("Observed idle", "Unavailable" if idle is None else _format_usage_duration(int(idle)))
     console.print(measured)
+    quality_table = Table(title='Heuristic quality · session lifetime',border_style='grey37')
+    quality_table.add_column('Session')
+    quality_table.add_column('Score',justify='right')
+    quality_table.add_column('Coverage',justify='right')
+    quality_table.add_column('Rules')
+    for sid,evidence in report.quality.items():
+        quality_table.add_row(sid,'Unavailable' if evidence.score is None else f'{evidence.score:.1f}',
+            f'{evidence.coverage_pct:.0f}%',evidence.rules_fingerprint[:12])
+    console.print(quality_table)
     git = report.git_activity
     console.print(
         "Captured Git activity: "

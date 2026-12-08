@@ -141,7 +141,7 @@ def test_usage_matches_dashboard_tabs_without_overview_work(db, monkeypatch, sco
     monkeypatch.setattr(dashboard, "datetime", FixedDateTime)
     with SnapshotReadContext(db):
         expected = dashboard.build_dashboard_payload(
-            db, lazy_heavy_tabs=True, include_comparison=False,
+            db, lazy_heavy_tabs=True,
             base_tab_names=set(explore.EXPLORE_VIEW_TABS["usage"]), **scope,
         )
         combined = {key: expected[key] for key in (

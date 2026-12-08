@@ -4,7 +4,7 @@
 function renderUsageSummary(){
   const usageTab = sqlTab('usage');
   const statDefs = [
-    { label:'Avg Quality',   value:Number(usageTab.avg_quality_score || 0).toFixed(1)+'%', sub:'current selection',              c:Number(usageTab.avg_quality_score || 0) > 70 ? 'var(--green)' : 'var(--yellow)' },
+    { label:'Avg Quality',   value:usageTab.avg_quality_score == null ? '<span class="stat-value-unavailable">Unavailable</span>' : Number(usageTab.avg_quality_score).toFixed(1)+'%', sub:'current selection',              c:Number(usageTab.avg_quality_score || 0) > 70 ? 'var(--green)' : 'var(--yellow)' },
     { label:'Sessions',      value:fmt(usageTab.unique_sessions || 0),  sub:isStaticDemo() ? 'Full illustrative sample' : D.measurements?.scope?.kind === 'event_window' ? String(D.measurements.scope.date_from || '').slice(0,10)+' — '+String(D.measurements.scope.date_to || '').slice(0,10) : String(usageTab.first_event_ts || '').slice(0,10)+' - now',   c:'var(--purple)' },
     { label:'Prompts',       value:fmt(usageTab.prompt_submits || 0),   sub:'user prompt submits',                   c:'var(--teal)' },
     { label:'Tool Calls',    value:fmt(usageTab.tool_calls || 0),       sub:String(usageTab.tool_to_prompt_ratio || '0.0')+':1 per prompt',  c:'var(--blue)' },
@@ -99,105 +99,6 @@ function formatSignedDelta(delta, suffix = ''){
   return `${sign}${value.toFixed(1)}${suffix}`;
 }
 
-function buildCohortComparison(){
-  const costUnit = String(sqlTab('usage').pricing_unit || 'usd').toUpperCase();
-  const summaryEl = document.getElementById('cohort-comparison-summary');
-  const detailsEl = document.getElementById('cohort-comparison-details');
-  const baselineEl = document.getElementById('cohort-baseline-agents');
-  if (!summaryEl || !detailsEl || !baselineEl) return;
-
-  const cohortTab = sqlTab('cohort_comparison');
-  const comparison = cohortTab.comparison;
-  const comparisonScopeCaption = `<caption style="caption-side:top;text-align:left;color:var(--text-2);font-size:12px;padding-bottom:10px"><strong>Full lifetime of matching sessions</strong>${D.measurements?.scope?.kind === 'event_window' ? ' · Includes activity outside the selected period; period totals count only events within it.' : ''}</caption>`;
-  if (comparison && comparison.primary && comparison.baseline) {
-    const primary = comparison.primary;
-    const baseline = comparison.baseline;
-    const deltas = comparison.deltas || {};
-    const metricRows = [
-      ['Sessions', fmt(primary.sessions), fmt(baseline.sessions), deltas.sessions],
-      ['Prompts', fmt(primary.prompts), fmt(baseline.prompts), deltas.prompts],
-      ['Tool Calls', fmt(primary.tool_calls), fmt(baseline.tool_calls), deltas.tool_calls],
-      ['Avg Quality', `${primary.avg_quality.toFixed(1)}%`, `${baseline.avg_quality.toFixed(1)}%`, deltas.avg_quality],
-      ['Failure Rate', `${primary.failure_rate_pct.toFixed(1)}%`, `${baseline.failure_rate_pct.toFixed(1)}%`, deltas.failure_rate_pct],
-      ['Tokens', fmt(primary.tokens), fmt(baseline.tokens), deltas.tokens],
-      ['Shell Runs', fmt(primary.shell_runs), fmt(baseline.shell_runs), deltas.shell_runs],
-      ['MCP Calls', fmt(primary.mcp_calls), fmt(baseline.mcp_calls), deltas.mcp_calls],
-    ];
-
-    summaryEl.innerHTML = `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">
-        <div class="compare-card compare-card-strong">
-          <div class="compare-kicker">Primary cohort</div>
-          <div class="compare-value">${escHtml(primary.label)}</div>
-          <div class="compare-copy">${fmt(primary.sessions)} sessions across ${fmt(primary.agents.length)} agent type${primary.agents.length === 1 ? '' : 's'}</div>
-        </div>
-        <div class="compare-card">
-          <div class="compare-kicker">Baseline</div>
-          <div class="compare-value">${escHtml(baseline.label)}</div>
-          <div class="compare-copy">${fmt(baseline.sessions)} sessions across ${fmt(baseline.agents.length)} agent type${baseline.agents.length === 1 ? '' : 's'}</div>
-        </div>
-        <div class="compare-card">
-          <div class="compare-kicker">Headline</div>
-          <div class="compare-value" style="color:${(deltas.avg_quality?.absolute || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${formatSignedDelta(deltas.avg_quality?.absolute || 0, ' pts')}</div>
-          <div class="compare-copy">quality delta, ${formatSignedDelta(deltas.failure_rate_pct?.absolute || 0, ' pts')} failure-rate delta</div>
-        </div>
-      </div>
-    `;
-    detailsEl.innerHTML = `<table class="tbl">${comparisonScopeCaption}<thead><tr><th>Metric</th><th style="text-align:right">${escHtml(primary.label)}</th><th style="text-align:right">${escHtml(baseline.label)}</th><th style="text-align:right">Delta</th></tr></thead><tbody>${
-      metricRows.map(([label, a, b, delta]) => `
-        <tr>
-          <td style="font-weight:600">${label}</td>
-          <td style="text-align:right">${a}</td>
-          <td style="text-align:right">${b}</td>
-          <td style="text-align:right;color:${(delta?.absolute || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${delta?.pct == null ? formatSignedDelta(delta?.absolute || 0) : `${formatSignedDelta(delta?.absolute || 0)} (${delta.pct > 0 ? '+' : ''}${delta.pct}%)`}</td>
-        </tr>
-      `).join('')
-    }</tbody></table>`;
-    baselineEl.innerHTML = (comparison.baseline_agents || []).length
-      ? `<table class="data-table">${comparisonScopeCaption}<thead><tr><th>Agent</th><th style="text-align:right">Sessions</th><th style="text-align:right">Tools</th><th style="text-align:right">Cost</th><th style="text-align:right">Quality</th></tr></thead><tbody>${
-          comparison.baseline_agents.map(agent => `
-            <tr>
-              <td style="font-weight:600">${escHtml(agent.name || 'unknown')}</td>
-              <td style="text-align:right">${fmt(agent.sessions || 0)}</td>
-              <td style="text-align:right">${fmt(agent.tools || 0)}</td>
-              <td style="text-align:right">${fmtCost(agent.total_cost_usd || agent.total_cost || 0)} ${escHtml(costUnit)}</td>
-              <td style="text-align:right">${Number(agent.avg_quality || 0).toFixed(1)}%</td>
-            </tr>
-          `).join('')
-        }</tbody></table>`
-      : `<div style="color:var(--text-3)">No baseline agent mix available.</div>`;
-    return;
-  }
-
-  const ranking = (cohortTab.agent_comparison || currentAgentComparison())
-    .slice()
-    .sort((a, b) => Number(b.sessions || 0) - Number(a.sessions || 0));
-  summaryEl.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
-      <div>
-        <div style="font-size:24px;font-weight:800;color:var(--signal-2)">Cross-agent comparison</div>
-        <div style="color:var(--text-2);margin-top:4px">Filter to one agent to compare that cohort against all other agents still in scope.</div>
-      </div>
-      <div style="font-size:13px;color:var(--text-3)">Current filters select the sessions; comparison totals cover their full lifetimes.</div>
-    </div>
-  `;
-  detailsEl.innerHTML = ranking.length
-    ? `<table class="tbl">${comparisonScopeCaption}<thead><tr><th>Agent</th><th style="text-align:right">Sessions</th><th style="text-align:right">Prompts</th><th style="text-align:right">Tools</th><th style="text-align:right">Cost</th><th style="text-align:right">Failures</th><th style="text-align:right">Quality</th></tr></thead><tbody>${
-        ranking.map(agent => `
-          <tr>
-            <td style="font-weight:600">${escHtml(agent.name || 'unknown')}</td>
-            <td style="text-align:right">${fmt(agent.sessions || 0)}</td>
-            <td style="text-align:right">${fmt(agent.prompts || 0)}</td>
-            <td style="text-align:right">${fmt(agent.tools || 0)}</td>
-            <td style="text-align:right">${fmtCost(agent.total_cost_usd || agent.total_cost || 0)} ${escHtml(costUnit)}</td>
-            <td style="text-align:right">${fmt(agent.failures || 0)}</td>
-            <td style="text-align:right">${Number(agent.avg_quality || 0).toFixed(1)}%</td>
-          </tr>
-        `).join('')
-      }</tbody></table>`
-    : `<div style="color:var(--text-3)">No comparison data available for the current report.</div>`;
-  baselineEl.innerHTML = `<div style="color:var(--text-3)">Apply an agent filter to unlock primary-vs-baseline comparison and keep session A/B below for drill-down.</div>`;
-}
 document.addEventListener('dashboard-filters-changed', event => {
   dashboardSelectedSessionId = event.detail?.selectedSessionId || dashboardSelectedSessionId || '';
   buildCohortComparison();

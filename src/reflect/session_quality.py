@@ -11,6 +11,7 @@ from pydantic import Field
 
 from reflect.schema.base import ReflectModel
 from reflect.session_rules import DEFAULT_SESSION_RULE_SCORER, context_from_summary
+from reflect.store.sqlite import id_scope
 
 MIN_QUALITY_COVERAGE_PCT = 50.0
 
@@ -33,18 +34,20 @@ def quality_from_summary(row: Mapping[str, object]) -> SessionQualityEvidence:
     breakdown = scorer.breakdown(context)
     for item, definition in zip(breakdown, scorer.rules_payload(), strict=True):
         item.update(id=definition['id'], version=definition['version'])
+    tools_available = bool(row.get('_tool_evidence_available',int(row.get('tool_call_count') or row.get('tool_calls') or 0)>0))
+    complete_usage = row.get('_usage_complete',all(key in row for key in ('input_tokens','output_tokens','cache_read_tokens')) and any(key in row for key in ('cache_creation_tokens','cache_write_tokens')))
     inputs = {
-        'completion': any(row.get(key) for key in ('status', 'has_stop', 'has_subagent_stop')),
-        'efficiency': any(key in row for key in ('input_tokens', 'output_tokens', 'total_tokens', 'token_provenance')),
-        'tool_reliability': any(key in row for key in ('tool_call_count', 'tool_calls', 'failure_count', 'failures')),
-        'duration_health': 'duration_ms' in row,
-        'error_recovery': any(key in row for key in ('failure_count', 'failures', 'recovered_failure_count')),
+        'completion': str(row.get('status') or 'unknown') not in {'','unknown','unavailable'} or bool(row.get('has_stop') or row.get('has_subagent_stop')),
+        'efficiency': bool(complete_usage),
+        'tool_reliability': tools_available,
+        'duration_health': row.get('duration_ms') is not None and float(row.get('duration_ms') or 0)>0,
+        'error_recovery': bool(row.get('_recovery_evidence_available',tools_available and ('recovered_failure_count' in row or not int(row.get('failure_count') or row.get('failures') or 0)))),
     }
     for item in breakdown:
         if item['id'] in inputs and not inputs[item['id']]:
-            item['available'] = False
+            item.update(available=False,earned=0,inputs={'evidence_available':False},summary='Observed evidence for this dimension is unavailable.')
     versions = {str(rule['id']): int(rule['version']) for rule in scorer.rules_payload()}
-    fingerprint = hashlib.sha256(json.dumps(scorer.rules_payload(), sort_keys=True).encode()).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps({'rules':scorer.rules_payload(),'evidence_policy_version':1}, sort_keys=True).encode()).hexdigest()
     coverage = scorer.coverage_from_breakdown(breakdown)
     available = coverage >= MIN_QUALITY_COVERAGE_PCT
     return SessionQualityEvidence(
@@ -57,28 +60,56 @@ def quality_from_summary(row: Mapping[str, object]) -> SessionQualityEvidence:
 
 
 def read_session_quality(
-    conn: sqlite3.Connection, session_ids: set[str] | None = None, *, measurements=None,
+    conn: sqlite3.Connection, session_ids: set[str] | None = None, *, measurements=None, tool_results=None,
 ) -> dict[str, SessionQualityEvidence]:
-    """Read bounded canonical session inputs, independently of presentation cards."""
+    """Read canonical evidence; SQL defaults and partial totals are not observations."""
+    from collections import defaultdict
+
+    from reflect.telemetry_facts import event_time
     from reflect.views.measurements import build_measurements
+    from reflect.views.tool_results import read_tool_results
 
     if session_ids == set():
         return {}
-    clause = '1=1' if session_ids is None else f"s.id IN ({','.join('?' for _ in session_ids)})"
-    params = sorted(session_ids) if session_ids is not None else []
-    cursor = conn.execute(f"""SELECT s.id,s.status,s.started_at,s.ended_at,s.token_provenance,
-        s.failure_count,s.recovered_failure_count,
-        COALESCE(sr.tool_call_count, (SELECT COUNT(*) FROM tool_calls tc WHERE tc.session_id=s.id)) AS tool_call_count,
-        COALESCE(sr.duration_ms, MAX(0, (julianday(s.ended_at)-julianday(s.started_at))*86400000)) AS duration_ms
-        FROM sessions s LEFT JOIN session_rollups sr ON sr.session_id=s.id WHERE {clause}""", params)
+    clause,params = id_scope('s.id',session_ids)
+    cursor = conn.execute(f"SELECT s.id,s.status,s.started_at,s.ended_at FROM sessions s WHERE {clause}",params)
     names = [column[0] for column in cursor.description]
-    rows: list[dict[str, Any]] = [dict(zip(names, row, strict=True)) for row in cursor]
-    measurement = measurements or build_measurements(conn, session_ids={row['id'] for row in rows}, usage_only=True)
+    rows: list[dict[str, Any]] = [dict(zip(names,row,strict=True)) for row in cursor]
+    ids = {row['id'] for row in rows}
+    measurement = measurements if measurements is not None else build_measurements(conn,session_ids=ids,usage_only=True)
+    if measurement.scope.get('kind') != 'session_lifetime':
+        raise ValueError('Quality requires lifetime measurements')
+    tools = defaultdict(list)
+    for tool in tool_results if tool_results is not None else read_tool_results(conn,ids):
+        tools[tool['session_id']].append(tool)
+    pending = defaultdict(list)
+    if ids:
+        pending_scope,pending_params = id_scope('session_id',ids)
+        for sid,phase in conn.execute(f"SELECT session_id,phase FROM pending_refresh WHERE {pending_scope} AND phase IN ('canonical','cost','rollup','improvements')",pending_params):
+            pending[sid].append(phase)
     result = {}
     for row in rows:
-        usage = measurement.sessions.get(row['id'], {})
-        for key in ('input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_creation_tokens'):
-            if usage.get('observed_usage'):
-                row[key] = usage[key]
-        result[row['id']] = quality_from_summary(row)
+        sid = row['id']
+        usage = measurement.sessions.get(sid,{})
+        observed = usage.get('observed_usage',0)
+        row['_usage_complete'] = bool(observed and not usage.get('estimated_usage') and all(usage['token_bucket_records'][key]==observed for key in ('input_tokens','output_tokens','cache_read_tokens','cache_creation_tokens')))
+        row['token_provenance'] = 'local_telemetry' if row['_usage_complete'] else 'unavailable'
+        if row['_usage_complete']:
+            row.update({key:usage[key] for key in ('input_tokens','output_tokens','cache_read_tokens','cache_creation_tokens')})
+        all_tools = tools[sid]
+        known = [tool for tool in all_tools if tool['known']]
+        row['_tool_evidence_available'] = bool(known and len(known)==len(all_tools))
+        row['tool_call_count'] = len(known)
+        row['failure_count'] = sum(tool['failed'] for tool in known)
+        times = [tool['result_at'] for tool in known]
+        row['_recovery_evidence_available'] = row['_tool_evidence_available'] and (not row['failure_count'] or all(times) and len(set(times))==len(times))
+        if row['_recovery_evidence_available']:
+            row['recovered_failure_count'] = sum(a['failed'] and not b['failed'] for a,b in zip(known,known[1:],strict=False))
+        start,end = event_time(row['started_at']),event_time(row['ended_at'])
+        if start and end and start.year>=2000 and end.year>=2000 and end>start:
+            row['duration_ms'] = (end-start).total_seconds()*1000
+        evidence = quality_from_summary(row)
+        if pending[sid]:
+            evidence = evidence.model_copy(update={'score':None,'reason':'Quality inputs are pending refresh: '+', '.join(sorted(pending[sid]))})
+        result[sid] = evidence
     return result

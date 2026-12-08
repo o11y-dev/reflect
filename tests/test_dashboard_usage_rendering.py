@@ -114,7 +114,7 @@ const sidebar=[{id:'unrelated-sidebar-session',agent:'wrong',total_cost_usd:9999
 const today=new Date().toISOString().slice(0,10);
 const empty=()=>({sql_backed:true,sessions:sidebar,sqlite:{tabs:{}},measurements:{}});
 const context={
-  D:empty(), Chart, COLORS:['orange'], P:{blue:'orange'},
+  buildCohortComparison:()=>{}, D:empty(), Chart, COLORS:['orange'], P:{blue:'orange'},
   document:{getElementById:element, createElement:()=>new Element(), addEventListener:()=>{}},
   window:{innerWidth:800}, navigator:{language:'en-US'},
   fmt:value=>String(value), fmtCost:value=>String(value), fmtDur:value=>String(value),
@@ -170,7 +170,7 @@ for (const [label,n] of [['first',11],['second',22]]) {
   assert.ok(element('metric-row').innerHTML.includes(label));
   assert.equal(element('stat-input-tok').textContent,String(n));
   assert.ok(element('measurement-summary').innerHTML.includes(`>${n}</strong>`));
-  for (const id of ['cohort-comparison-details','source-provenance','model-cost-share',
+  for (const id of ['source-provenance','model-cost-share',
                     'subagent-effectiveness','weekly-trends-table','obs-badges']) {
     assert.ok(element(id).innerHTML.includes(label), `${id} did not refresh`);
     if (label==='second') assert.ok(!element(id).innerHTML.includes('first'), `${id} retained old scope`);

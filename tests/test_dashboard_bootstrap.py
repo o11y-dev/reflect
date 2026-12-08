@@ -334,7 +334,7 @@ def _run_complete_bootstrap_contract(initial_tab):
     frontend = Path("src/reflect/frontend")
     bundle = "\n".join((frontend / name).read_text() for name in (
         "js_demo.js", "js_bootstrap.js", "js_ledger.js", "js_skill_usage.js", "js_navigation.js", "js_sessions.js",
-        "js_impact.js", "js_explore.js", "js_graphs.js",
+        "js_comparisons.js", "js_impact.js", "js_explore.js", "js_graphs.js",
     ))
     # Surface initialization errors instead of the packaged top-level catch.
     bundle = bundle[:bundle.rindex("initApp().catch(")] + "globalThis.appReady = initApp();"

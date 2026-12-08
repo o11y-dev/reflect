@@ -279,6 +279,35 @@ async def reflect_usage(
 
 
 @mcp.tool(annotations=READ_ONLY_TOOL)
+async def reflect_comparison_options(agent: str = '', repo: str = '', workspace: str = '',
+        model: str = '', archetype: str = '', date_from: str = '', date_to: str = '',
+        offset: int = 0, limit: int = 50) -> dict[str, Any]:
+    """Discover matched closed root cohorts, captured context profiles, exclusions and paged session IDs.
+
+    Dates select session starts in a UTC half-open window; metrics are lifetime.
+    Unknown captured context never means unguided.
+    """
+    arguments = {key:value for key,value in locals().items() if value not in ('',None)}
+    return await _request('GET','/api/session-comparison-cohorts',arguments)
+
+
+@mcp.tool(annotations=READ_ONLY_TOOL)
+async def reflect_compare(mode: str = 'sessions', session_a: str = '', session_b: str = '',
+        cohort_key: str = '', reference_profile_id: str = '', candidate_profile_id: str = '',
+        filters: dict[str, str] | None = None, offset: int = 0, limit: int = 25,
+        context_offset: int = 0) -> dict[str, Any]:
+    """Compare two full session IDs or two context profiles within a discovered matched cohort.
+
+    Returns canonical lifetime resources, nullable heuristic quality with rule versions,
+    coverage and paginated member/context evidence from one generation. Deltas compare
+    per-session medians, not cohort totals. This cannot establish causal savings or
+    semantic task success; use reflect_guidance_efficiency for strict verified outcomes.
+    """
+    arguments = {key:value for key,value in locals().items() if value not in ('',None)}
+    return await _request('POST','/api/session-comparisons',arguments)
+
+
+@mcp.tool(annotations=READ_ONLY_TOOL)
 async def reflect_jobs(job_id: str = "", limit: int = 20) -> dict[str, Any]:
     """Inspect durable asynchronous work without resubmitting it."""
     if job_id:

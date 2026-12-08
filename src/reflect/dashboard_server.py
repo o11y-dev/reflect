@@ -560,7 +560,7 @@ def build_dashboard_app(
             filters = {
                 "limit": 50, "offset": 0, "q": q, "session_id": session_id, "agents": agents,
                 "model": model, "status": status, "range_name": range_name, "lazy_heavy_tabs": True,
-                "include_comparison": usage_view, "base_tab_names": filtered_base_tabs,
+                "base_tab_names": filtered_base_tabs,
             }
             if read_executor is not None:
                 return await prepared_response(request, "dashboard", **filters)
