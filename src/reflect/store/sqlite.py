@@ -138,7 +138,9 @@ def connect_sqlite(
     timeout = busy_timeout_ms(timeout_ms)
     with _CONNECTION_INIT_LOCK:
         # Every implicit write transaction reserves SQLite's single writer up front.
-        conn = sqlite3.connect(path, timeout=timeout / 1000, isolation_level="IMMEDIATE")
+        # ATTACH uses read-only file URIs even when the main database is writable.
+        # Do not depend on SQLite being compiled with URI support enabled by default.
+        conn = sqlite3.connect(path, uri=True, timeout=timeout / 1000, isolation_level="IMMEDIATE")
         try:
             _apply_runtime_pragmas(conn, strict_durability=strict_durability, timeout_ms=timeout)
             if attach_user_state:

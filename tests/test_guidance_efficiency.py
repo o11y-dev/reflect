@@ -57,6 +57,12 @@ def _guidance_connection():
             'gen_ai.usage.cache_creation.input_tokens', cache_creation_input_tokens);
         UPDATE execution_units SET boundary_json = '{"assessment":{"version":1,"exposure":"observed"}}' WHERE id='guided';
         UPDATE execution_units SET boundary_json = '{"assessment":{"version":1,"exposure":"observed_absent"}}' WHERE id='baseline';
+        ALTER TABLE llm_calls ADD COLUMN session_id TEXT;
+        ALTER TABLE llm_calls ADD COLUMN provider TEXT;
+        UPDATE llm_calls SET session_id=(SELECT eu.session_id FROM execution_unit_steps eus
+            JOIN execution_units eu ON eu.id=eus.execution_unit_id WHERE eus.step_id=llm_calls.step_id);
+        CREATE TABLE steps(id TEXT, started_at TEXT);
+        INSERT INTO steps SELECT DISTINCT step_id, '2026-01-01' FROM llm_calls;
     """)
     return conn
 
@@ -90,7 +96,9 @@ def test_guidance_comparison_keeps_model_and_usage_evidence_separate():
             ('failed', 'repo', 'run', 'failure', 0, 1, 'completed', '2026-01-06', '{"assessment":{"version":1,"exposure":"observed"}}', 'failed');
         INSERT INTO execution_unit_archetypes VALUES ('failed', 'review', 0, 0.9);
         INSERT INTO execution_unit_steps VALUES ('failed', 'f');
-        INSERT INTO llm_calls VALUES
+        INSERT INTO steps VALUES ('f', '2026-01-06');
+        INSERT INTO llm_calls(id,step_id,request_model,response_model,input_tokens,output_tokens,
+            cache_read_input_tokens,cache_creation_input_tokens,estimated_cost_usd,reasoning_output_tokens,raw_attrs_json) VALUES
             ('f1', 'f', 'model-a', 'model-a', 20, 10, 0, 0, 0.2, 0, '{"reflect.cost.source":"fallback","gen_ai.usage.input_tokens":20,"gen_ai.usage.output_tokens":10,"gen_ai.usage.cache_read.input_tokens":0,"gen_ai.usage.cache_creation.input_tokens":0}');
     """)
     with_failure = GuidanceEfficiencyService(conn).compare(
@@ -170,4 +178,54 @@ def test_graph_only_pending_does_not_invalidate_independent_guidance_assessment(
     result = GuidanceEfficiencyService(conn).compare(repo_id="repo", task_archetype_id="review", model="model-a")
     assert result["guided"]["verified_success_count"] == 1
     assert result["guided"]["evidence_coverage"]["pending_execution_units"] == 0
+    conn.close()
+
+
+@pytest.mark.parametrize("model", ["model-a", None, "model-b"])
+def test_model_only_conversation_rows_do_not_change_guidance_usage(model):
+    conn = _guidance_connection()
+    conn.execute(
+        """INSERT INTO llm_calls(id,step_id,request_model,response_model,input_tokens,output_tokens,
+           cache_read_input_tokens,cache_creation_input_tokens,estimated_cost_usd,reasoning_output_tokens,raw_attrs_json) VALUES
+           ('assistant', 'g', ?, ?, 0, 0, 0, 0, 0, 0, '{}')""", (model, model),
+    )
+    result = GuidanceEfficiencyService(conn).compare(
+        repo_id="repo", task_archetype_id="review", model="model-a",
+    )
+    guided = result["guided"]
+    assert guided["count"] == 1
+    assert guided["mean_model_calls"] == 1
+    assert guided["mean_input_tokens_per_model_call"] == 250
+    assert guided["mean_estimated_cost_usd"] == 0.5
+    conn.close()
+
+
+@pytest.mark.parametrize("provenance", ["inferred", "config_default"])
+def test_guidance_excludes_inferred_model_identity(provenance):
+    conn = _guidance_connection()
+    conn.execute(
+        "UPDATE llm_calls SET raw_attrs_json=json_set(raw_attrs_json, '$.\"reflect.model.provenance\"', ?) WHERE id='g1'",
+        (provenance,),
+    )
+    result = GuidanceEfficiencyService(conn).compare(
+        repo_id="repo", task_archetype_id="review", model="model-a",
+    )
+    assert result["guided"]["count"] == 0
+    assert result["excluded"]["mixed_or_other_model"] == 3
+    conn.close()
+
+
+def test_repeated_request_evidence_is_counted_once_in_guidance_comparison():
+    conn = _guidance_connection()
+    conn.execute("UPDATE llm_calls SET raw_attrs_json=json_set(raw_attrs_json, '$.\"gen_ai.request.id\"', 'request-1') WHERE id='g1'")
+    conn.execute("""INSERT INTO llm_calls SELECT 'g2',step_id,request_model,response_model,
+        input_tokens,output_tokens,cache_read_input_tokens,cache_creation_input_tokens,
+        estimated_cost_usd,reasoning_output_tokens,raw_attrs_json,session_id,provider
+        FROM llm_calls WHERE id='g1'""")
+    guided = GuidanceEfficiencyService(conn).compare(
+        repo_id="repo", task_archetype_id="review", model="model-a",
+    )["guided"]
+    assert guided["mean_model_calls"] == 1
+    assert guided["mean_observed_tokens"] == 260
+    assert guided["mean_estimated_cost_usd"] == 0.5
     conn.close()

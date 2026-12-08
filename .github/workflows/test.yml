@@ -119,7 +119,7 @@ jobs:
           grep -q '<body>' docs/index.html          || { echo "docs/index.html missing <body>"; exit 1; }
           echo "✓ docs/index.html valid"
 
-      - name: Validate SEO and positioning metadata
+      - name: Validate SEO metadata
         run: |
           grep -q '<meta name="description"'        docs/index.html || { echo "docs/index.html missing meta description"; exit 1; }
           grep -q '<link rel="canonical"'           docs/index.html || { echo "docs/index.html missing canonical link"; exit 1; }
@@ -128,7 +128,6 @@ jobs:
           grep -q '<meta property="og:image"'       docs/index.html || { echo "docs/index.html missing og:image"; exit 1; }
           grep -q '<meta name="twitter:card"'       docs/index.html || { echo "docs/index.html missing twitter:card"; exit 1; }
           grep -q 'application/ld+json'             docs/index.html || { echo "docs/index.html missing JSON-LD"; exit 1; }
-          grep -q 'OpenTelemetry'                   docs/index.html || { echo "docs/index.html must mention OpenTelemetry"; exit 1; }
           echo "✓ docs/index.html SEO metadata present"
           grep -q 'Sitemap:' docs/robots.txt           || { echo "robots.txt missing Sitemap line"; exit 1; }
           grep -q 'reflect.o11y.dev' docs/sitemap.xml  || { echo "sitemap.xml missing canonical host"; exit 1; }

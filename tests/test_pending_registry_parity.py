@@ -4,6 +4,7 @@ import json
 from contextlib import closing
 
 from click.testing import CliRunner
+from test_backend_product_clients import product_backend as product_backend
 
 from reflect.core import main
 from reflect.mcp import reflect_patterns, reflect_skills
@@ -35,5 +36,3 @@ def test_working_schema_changes_do_not_poison_completed_publication(product_back
         conn.commit()
     result = CliRunner().invoke(main, ['skills', '--json', '--db-path', str(db)])
     assert result.exit_code == 0, result.output
-
-pytest_plugins = ["test_backend_product_clients"]

@@ -60,6 +60,7 @@ omega = ["omega-memory>=1.5,<2"]
 
 [tool.pytest.ini_options]
 addopts = "--cov=reflect --cov-report=term-missing --cov-fail-under=65"
+pythonpath = ["."]
 testpaths = ["tests"]
 markers = [
     "local_agent_e2e: opt-in tests that invoke authenticated agent CLIs and never run in CI",
