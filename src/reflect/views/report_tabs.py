@@ -800,10 +800,8 @@ def _build_agents(
             + COALESCE(SUM(sr.output_tokens), 0)
             + COALESCE(SUM(sr.cache_write_tokens), 0)
             + COALESCE(SUM(sr.cache_read_tokens), 0) AS tokens,
-          COALESCE(SUM(sr.total_cost), 0) AS total_cost,
-          NULL AS avg_quality
+          COALESCE(SUM(sr.total_cost), 0) AS total_cost
         FROM session_rollups sr
-        LEFT JOIN sessions s ON s.id = sr.session_id
         {scope}
         GROUP BY COALESCE(NULLIF(sr.agent, ''), 'unknown')
         ORDER BY sessions DESC, tools DESC, name ASC

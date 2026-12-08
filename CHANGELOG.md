@@ -50,6 +50,7 @@
 
 - Backend API version 2 names request, aggregate and unclassified usage observations separately from model activity records. Model-mix counts are labelled usage observations.
 - Session quality evidence shares one versioned rule calculation, with coverage and unavailable scores kept explicit.
+- Remove obsolete comparison styling, an unused delta formatter, and the redundant agent-summary join after consolidating comparison metrics.
 
 - The Skills table puts pending suggestions first, opens their review directly, and supports filtering by suggestion or installation, searching, and sorting.
 
