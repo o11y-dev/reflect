@@ -201,7 +201,7 @@ def test_context_service_reconciles_selected_memory_exposure(tmp_path, monkeypat
             conn.execute(
                 """
                 SELECT memory_id, session_id, source
-                FROM memory_exposures
+                FROM context_exposures
                 """
             ).fetchone()
         ) == (memory_id, "memory-session", "reflect_context")

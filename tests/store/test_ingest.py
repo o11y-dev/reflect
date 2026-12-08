@@ -771,9 +771,9 @@ def test_normalize_codex_context_records_one_artifact_with_session_exposure(tmp_
         assert ingest_codex_context_file(
             conn,
             file_path=session_file,
-        ) == {"inserted": 1, "skipped": 0, "unchanged": 0}
+        ) == {"inserted": 2, "skipped": 0, "unchanged": 0}
         assert normalize_pending_raw_events(conn) == {
-            "processed": 1,
+            "processed": 2,
             "failed": 0,
             "skipped": 0,
         }
@@ -782,7 +782,7 @@ def test_normalize_codex_context_records_one_artifact_with_session_exposure(tmp_
             "SELECT id, type, source, content_preview_redacted FROM memories"
         ).fetchone()
         exposure = conn.execute(
-            "SELECT memory_id, session_id, source, content_hash FROM memory_exposures"
+            "SELECT memory_id, session_id, source, content_hash FROM context_exposures"
         ).fetchone()
         assert memory[1:] == (
             "codex_memory_summary",
@@ -848,10 +848,10 @@ def test_ingest_keeps_codex_context_when_otlp_owns_the_session(tmp_path):
         assert ingest_codex_context_file(
             conn,
             file_path=session_file,
-        ) == {"inserted": 1, "skipped": 0, "unchanged": 0}
+        ) == {"inserted": 2, "skipped": 0, "unchanged": 0}
         normalize_pending_raw_events(conn)
 
-        assert conn.execute("SELECT COUNT(*) FROM memory_exposures").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM context_exposures").fetchone()[0] == 1
         assert conn.execute(
             "SELECT source_kind FROM sessions WHERE id = 'codex-native-sess-1'"
         ).fetchone()[0] == "otlp_logs_json"

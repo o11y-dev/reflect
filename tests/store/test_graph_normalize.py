@@ -97,12 +97,12 @@ def test_refresh_preserves_or_retracts_cross_session_memory_edges(tmp_path, retr
         _seed_refresh_graph(conn)
         now = "2026-05-01T00:00:00Z"
         conn.execute("INSERT INTO memories(id,scope,type,session_id,content_hash,source,last_seen_at,raw_attrs_json,created_at,updated_at) VALUES('m','project','instruction','s1','hash','fixture',?,'{}',?,?)", (now, now, now))
-        conn.execute("INSERT INTO memory_exposures(memory_id,session_id,source,observed_at,created_at,updated_at) VALUES('m','s2','fixture',?,?,?)", (now, now, now))
+        conn.execute("INSERT INTO context_exposures(memory_id,session_id,source,observed_at,created_at,updated_at) VALUES('m','s2','fixture',?,?,?)", (now, now, now))
         rebuild_graph(conn)
         if retract == "memory":
             conn.execute("DELETE FROM memories WHERE id='m'")
         elif retract == "exposure":
-            conn.execute("DELETE FROM memory_exposures WHERE memory_id='m' AND session_id='s2'")
+            conn.execute("DELETE FROM context_exposures WHERE memory_id='m' AND session_id='s2'")
         refresh_graph(conn, {"s1"})
         incremental = _graph_content(conn)
         assert conn.execute("SELECT COUNT(*) FROM graph_edges WHERE session_id='s2' AND kind='recorded_memory'").fetchone()[0] == (0 if retract else 1)
@@ -121,10 +121,10 @@ def test_refresh_of_memory_recipient_preserves_owner_and_exposure_history(tmp_pa
         _seed_refresh_graph(conn)
         now = "2026-05-01T00:00:00Z"
         conn.execute("INSERT INTO memories(id,scope,type,session_id,content_hash,source,last_seen_at,raw_attrs_json,created_at,updated_at) VALUES('m','project','instruction',?,'hash','fixture',?,'{}',?,?)", (owner, now, now, now))
-        conn.execute("INSERT INTO memory_exposures(memory_id,session_id,source,observed_at,created_at,updated_at) VALUES('m','s2','fixture',?,?,?)", (now, now, now))
+        conn.execute("INSERT INTO context_exposures(memory_id,session_id,source,observed_at,created_at,updated_at) VALUES('m','s2','fixture',?,?,?)", (now, now, now))
         rebuild_graph(conn)
         if remove_exposure:
-            conn.execute("DELETE FROM memory_exposures WHERE memory_id='m' AND session_id='s2'")
+            conn.execute("DELETE FROM context_exposures WHERE memory_id='m' AND session_id='s2'")
         refresh_graph(conn, {"s2"})
         incremental = _graph_content(conn)
         assert conn.execute("SELECT COUNT(*) FROM graph_edges WHERE session_id='s2' AND kind='recorded_memory'").fetchone()[0] == (0 if remove_exposure else 1)

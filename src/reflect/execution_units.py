@@ -987,25 +987,9 @@ class ExecutionUnitService:
                 assessment["reasons"] = ["approved_contract_observed", "scoped_terminal_checks"]
                 supported += 1
                 break
-            exposure = self.conn.execute(
-                """SELECT 1 FROM memory_exposures me
-                   JOIN execution_unit_steps eus ON eus.step_id = me.step_id
-                   WHERE eus.execution_unit_id = ? LIMIT 1""", (unit_id,),
-            ).fetchone()
-            if exposure:
-                assessment["exposure"] = "observed"
-            # A server-selected skill plus a paired context result is observed
-            # delivery, unlike an empty reflect_context/start call by itself.
-            delivered = self.conn.execute(
-                """SELECT 1 FROM mcp_task_runs tr
-                   WHERE tr.execution_unit_id = ? AND json_array_length(tr.selected_skills_json) > 0
-                     AND EXISTS(SELECT 1 FROM tool_calls tc
-                                JOIN execution_unit_steps eus ON eus.step_id = tc.step_id
-                                WHERE eus.execution_unit_id = tr.execution_unit_id
-                                  AND tc.tool_name LIKE '%reflect_context' AND tc.status='ok'
-                                  AND NULLIF(tc.output_hash, '') IS NOT NULL) LIMIT 1""", (unit_id,),
-            ).fetchone()
-            if delivered:
+            from reflect.context_evidence import ContextEvidenceStore
+
+            if ContextEvidenceStore(self.conn).observed_for_execution(str(unit_id)):
                 assessment["exposure"] = "observed"
             assessment["input_digest"] = hashlib.sha256(json.dumps([
                 assessment.get("evidence_digest", assessment.get("input_digest")),

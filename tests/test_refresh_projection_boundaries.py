@@ -151,7 +151,7 @@ def test_existing_memory_exposure_append_matches_full_graph_repair(projection_st
     _append(traces, "MemoryRead", {**attrs, "gen_ai.client.session_id": "other"}, span=3)
     prepare_sql_report_db(db, otlp_traces=traces)
     with closing(connect_sqlite(db)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM memory_exposures").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM context_exposures").fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM graph_edges WHERE kind='recorded_memory'").fetchone()[0] == 2
         incremental = _graph_content(conn)
         rebuild_graph(conn)
@@ -169,7 +169,11 @@ def test_upgrade_heals_previously_acknowledged_git_and_memory_projections(projec
         # capture. Removing only the migration checkpoint exercises upgrade.
         conn.execute("DELETE FROM evidence WHERE kind='vcs_operation'")
         conn.execute("DELETE FROM graph_nodes WHERE kind='Memory'")
-        conn.execute("DELETE FROM schema_migrations WHERE version=49")
+        # Recreate the pre-ledger exposure table before replaying the old
+        # invalidation migration; a current schema cannot replay dropped tables.
+        conn.execute("ALTER TABLE context_exposures RENAME TO memory_exposures")
+        conn.execute("DROP TABLE context_capture_receipts")
+        conn.execute("DELETE FROM schema_migrations WHERE version IN (49,66)")
         assert git_activity(conn)["created_merge_requests"] == 0
         assert conn.execute("SELECT COUNT(*) FROM graph_nodes WHERE kind='Memory'").fetchone()[0] == 0
         conn.commit()

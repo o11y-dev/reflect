@@ -248,7 +248,7 @@ def _artifact_memory_scope_clause(
           AND (
             memories.session_id IN ({placeholders})
             OR EXISTS (
-              SELECT 1 FROM memory_exposures me
+              SELECT 1 FROM context_exposures me
               WHERE me.memory_id = memories.id
                 AND me.session_id IN ({placeholders})
             )
@@ -1605,7 +1605,7 @@ def _scoped_spec_filter(scoped_ids: list[str] | None) -> tuple[str, list[str]]:
             AND (
               m.session_id IN ({placeholders})
               OR EXISTS (
-                SELECT 1 FROM memory_exposures me
+                SELECT 1 FROM context_exposures me
                 WHERE me.memory_id = m.id
                   AND me.session_id IN ({placeholders})
               )
@@ -1762,8 +1762,8 @@ def _build_memory(conn: sqlite3.Connection, scoped_ids: list[str] | None) -> Mem
                content_preview_redacted, last_seen_at, session_id,
                (
                  SELECT COUNT(*)
-                 FROM memory_exposures me
-                 WHERE me.memory_id = memories.id
+                 FROM context_exposures me
+                 WHERE me.memory_id = memories.id AND me.state='observed'
                ) AS exposure_count
         FROM memories
         {scope}

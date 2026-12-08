@@ -620,7 +620,7 @@ def test_context_tabs_scope_artifacts_through_exposure_and_task_contract(tmp_pat
         )
         conn.execute(
             """
-            INSERT INTO memory_exposures(
+            INSERT INTO context_exposures(
               memory_id, session_id, content_hash, source, observed_at,
               created_at, updated_at
             ) VALUES (
