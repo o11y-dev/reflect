@@ -17,7 +17,8 @@ def test_local_authorization_and_job_bootstrap_before_evidence(tmp_path):
         assert client.get('/api/jobs', headers={'Authorization': 'Bearer secret'}).json() == {'jobs': []}
         assert client.get('/api/jobs', headers={'Host': 'evil.example:8765'}).status_code == 403
         assert client.get('/').status_code == 200
-        assert client.get('/api/backend').json()['api_version'] == 1
+        assert client.get('/api/backend').json()['api_version'] == 2
+        assert client.get('/api/jobs', headers={'X-Reflect-API-Version': '1'}).status_code == 409
         assert client.get('/api/jobs', headers={'Origin': 'https://evil.example'}).status_code == 403
         assert client.get('/api/jobs', headers={'X-Reflect-API-Version': '999'}).status_code == 409
         assert client.get('/api/jobs/unknown').status_code == 404

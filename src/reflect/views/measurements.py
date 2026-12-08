@@ -16,7 +16,7 @@ from pydantic import Field
 
 from reflect.schema.base import ReflectModel
 from reflect.telemetry_facts import TURN_TERMINAL_KEYS, event_time, observed_turn_terminal
-from reflect.usage_facts import usage_facts
+from reflect.usage_facts import UsageCounts, usage_facts
 from reflect.utils import _json_loads
 
 
@@ -50,6 +50,7 @@ class MeasurementView(ReflectModel):
     agent_cost_over_time: list[dict[str, Any]] = Field(default_factory=list)
     sessions: dict[str, dict[str, Any]] = Field(default_factory=dict)
     turns: list[TurnMeasurement] = Field(default_factory=list)
+    counts: UsageCounts = Field(default_factory=UsageCounts)
 
 
 def _attrs(value: object, keys: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -148,6 +149,8 @@ def build_measurements(
     agent_daily_costs: dict[tuple[str, str], float] = defaultdict(float)
     price_coverage_keys = ("observed_usage", "priced_usage", "complete_priced_usage", "partially_priced_usage", "legacy_cost_usage")
     per_session = {sid: {**dict.fromkeys(totals, 0), **dict.fromkeys(price_coverage_keys, 0), "known_cost_usd": 0.0} for sid in ids}
+    counts = UsageCounts()
+    session_counts = {sid: UsageCounts() for sid in ids}
     usage_by_turn: dict[tuple[str, str], list] = defaultdict(list)
     sessions_with_usage: set[str] = set()
     seen: set[tuple] = set()
@@ -155,6 +158,9 @@ def build_measurements(
     watermark = max((r["ended_at"] or r["started_at"] or "" for r in session_rows), default="")
     for row in calls:
         attrs = _attrs(row["raw_attrs_json"], _USAGE_KEYS)
+        if not (start or end) or (_observed_time(attrs) and inside(row['event_at'])):
+            counts.model_activity_records += 1
+            session_counts[row['session_id']].model_activity_records += 1
         facts = usage_facts(row, attrs)
         bucket, present = facts.buckets, facts.present
         if not present and not float(row["estimated_cost_usd"] or 0):
@@ -176,6 +182,8 @@ def build_measurements(
             continue
         grain = str(attrs.get("reflect.usage.grain") or "unknown")
         grains[grain] += 1
+        counts.observe(grain)
+        session_counts[row['session_id']].observe(grain)
         coverage["observed_usage"] += 1
         for name in bucket_records:
             bucket_name = "cache_write_tokens" if name == "cache_creation_tokens" else name
@@ -226,8 +234,8 @@ def build_measurements(
         if attrs.get("reflect.model.provenance") in {"inferred", "config_default"}:
             model = None
         coverage["known_model_usage"] += int(bool(model))
-        mix = by_model.setdefault(model or "unknown", {"model": model, "calls": 0, "tokens": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "cost_observations": 0})
-        mix["calls"] += 1
+        mix = by_model.setdefault(model or "unknown", {"model": model, "usage_observations": 0, "tokens": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "cost_observations": 0})
+        mix["usage_observations"] += 1
         mix["cost_observations"] += int(amount is not None)
         mix["input_tokens"] += facts.tokens["input_tokens"]
         mix["output_tokens"] += facts.tokens["output_tokens"]
@@ -252,6 +260,8 @@ def build_measurements(
         for key in retained_buckets:
             retained_buckets[key] += int((row.get(key) or 0) > 0)
         grains["session_estimate" if estimated else "session"] += 1
+        counts.observe('session_estimate' if estimated else 'session')
+        session_counts[row['id']].observe('session_estimate' if estimated else 'session')
         coverage["observed_usage"] += 1
         info = per_session[row["id"]]
         info["observed_usage"] += 1
@@ -265,20 +275,23 @@ def build_measurements(
             info["known_cost_usd"] += amount
             costs["total_cost_usd"] += amount
             coverage["undated_cost_usd"] += amount
-        mix = by_model.setdefault("unknown", {"model": None, "calls": 0, "tokens": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "cost_observations": 0})
-        mix["calls"] += 1
+        mix = by_model.setdefault("unknown", {"model": None, "usage_observations": 0, "tokens": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "cost_observations": 0})
+        mix["usage_observations"] += 1
         mix["cost_observations"] += int(amount > 0)
         mix["input_tokens"] += int(row["input_tokens"] or 0)
         mix["output_tokens"] += int(row["output_tokens"] or 0)
         mix["tokens"] += sum(int(row.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"))
         mix["cost_usd"] += amount
     coverage["usage_grains"] = dict(grains)
+    for sid, observed_counts in session_counts.items():
+        per_session[sid]['usage_counts'] = observed_counts.model_dump()
     for price_coverage in (coverage, *per_session.values()):
         observed = price_coverage["observed_usage"]
         price_coverage["cost_status"] = "complete" if observed and observed == price_coverage["complete_priced_usage"] else "partial" if price_coverage["priced_usage"] or price_coverage["partially_priced_usage"] or price_coverage["legacy_cost_usage"] else "unavailable"
     metrics: dict[str, Any] = {"completed_turns": 0, "mean_input_tokens": None, "max_tool_calls_per_turn": None, "cache_read_ratio": read_total/inclusive_total if inclusive_total else None, "inclusive_input_tokens": inclusive_total, "idle_total_ms": None, "idle_max_ms": None, "idle_over_five_minutes": None, "model_switches": None, "session_duration_ms": None}
     metrics.update(dict.fromkeys(("completed_tool_calls", "mean_tool_calls_per_turn", "mean_session_elapsed_ms", "p95_session_elapsed_ms", "mean_turn_elapsed_ms", "p95_turn_elapsed_ms")))
     view = MeasurementView(scope={"kind": "event_window" if start or end else "session_lifetime", "date_from": date_from, "date_to": date_to, "watermark": watermark}, totals=totals, coverage=coverage, metrics=metrics, model_mix=list(by_model.values()), cost_breakdown=costs, cost_by_day=dict(sorted(daily_costs.items())), agent_cost_over_time=[{"day": day, "agent": agent, "total_cost": amount} for (day, agent), amount in sorted(agent_daily_costs.items())], sessions=per_session)
+    view.counts = counts
     if usage_only or not ids:
         return view
 

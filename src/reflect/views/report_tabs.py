@@ -348,7 +348,7 @@ def _build_models_and_costs(
     measurement = measurement if measurement is not None else build_measurements(
         conn, session_ids=set(scoped_ids) if scoped_ids is not None else None, usage_only=True,
     )
-    model_counts = {str(row["model"] or "unknown"): row["calls"] for row in measurement.model_mix}
+    model_counts = {str(row["model"] or "unknown"): row["usage_observations"] for row in measurement.model_mix}
     model_costs = {str(row["model"] or "unknown"): row["cost_usd"] for row in measurement.model_mix}
     # Bound presentation history only after exact event-scoped aggregation.
     recent_days = set(sorted(measurement.cost_by_day)[-180:])
