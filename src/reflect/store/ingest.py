@@ -13,6 +13,7 @@ from pathlib import Path
 
 from reflect.opencode_store import OpenCodeSessionStore
 from reflect.parsing import (
+    CONTEXT_DECODER_VERSION,
     _iter_claude_log_spans,
     _iter_claude_session_spans,
     _iter_codex_context_spans,
@@ -48,7 +49,7 @@ IngestionResult = dict[str, int | str]
 
 def _source_decoder_version(source_id: str, source_type: str) -> int:
     if source_type == "native_context":
-        return 3
+        return CONTEXT_DECODER_VERSION
     if source_type == "otlp_logs_json":
         return 3
     if source_type != "native_session":
@@ -462,7 +463,7 @@ def _insert_raw_span(
             created_at,
         ),
     )
-    if not cursor.rowcount and source_type == "native_session":
+    if not cursor.rowcount and source_type in {"native_session","native_context"}:
         cursor = db_conn.execute(
             "UPDATE raw_events SET normalized_status = 'pending', normalization_error = NULL "
             "WHERE id = ? AND normalized_status = 'superseded'",
@@ -604,6 +605,7 @@ def _ingest_file_spans(
     skip_existing_session: bool = False,
     respect_session_ownership: bool = False,
     decoded_fingerprint: SourceFingerprint | None = None,
+    before_checkpoint: Callable[[], None] | None = None,
 ) -> IngestionResult:
     # Already-decoded native projections must checkpoint the version they read,
     # not a later append that was never included in the projection.
@@ -726,6 +728,8 @@ def _ingest_file_spans(
         source_type=source_type,
         respect_session_ownership=respect_session_ownership,
     )
+    if before_checkpoint is not None:
+        before_checkpoint()
     processed_offset = end_offset if end_offset is not None else fingerprint.size_bytes
     state.record(
         source,
@@ -1012,6 +1016,7 @@ def ingest_opencode_session_store(
 
 def _retire_native_projection(
     conn: sqlite3.Connection, source: str, *, keep_event_ids: set[str] | None = None,
+    source_type: str = "native_session",
 ) -> int:
     """Retire changed evidence while keeping exact retained raw/canonical identities."""
     from reflect.store.normalize import (
@@ -1024,8 +1029,8 @@ def _retire_native_projection(
     from reflect.tool_outcomes import with_tool_outcome
 
     rows = conn.execute(
-        "SELECT id, session_id, attrs_json FROM raw_events WHERE source_id = ? AND source_type = 'native_session' "
-        "AND normalized_status <> 'superseded'", (source,),
+        "SELECT id, session_id, attrs_json FROM raw_events WHERE source_id = ? AND source_type = ? "
+        "AND normalized_status <> 'superseded'", (source,source_type),
     ).fetchall()
     if keep_event_ids is not None:
         rows = [row for row in rows if row[0] not in keep_event_ids]
@@ -1062,16 +1067,21 @@ def _retire_native_projection(
         batch = step_ids[offset:offset + 400]
         placeholders = ",".join("?" for _ in batch)
         conn.execute(f"UPDATE steps SET parent_step_id = NULL WHERE parent_step_id IN ({placeholders})", batch)
+        if source_type == 'native_context':
+            # Keep superseded/lost context as uncertain historical evidence,
+            # without counting a decoder replacement as another delivery.
+            conn.execute(f"UPDATE context_exposures SET state='mentioned',legacy_coalesced=1,step_id=NULL WHERE step_id IN ({placeholders})",batch)
         conn.execute(f"DELETE FROM steps WHERE id IN ({placeholders})", batch)
     for batch_start in range(0, len(rows), 400):
         ids = [row[0] for row in rows[batch_start:batch_start + 400]]
         placeholders = ",".join("?" for _ in ids)
         conn.execute(
             "UPDATE raw_events SET normalized_status = 'superseded', normalization_error = ? "
-            f"WHERE id IN ({placeholders})", (f"native_decoder:{_source_decoder_version(source, 'native_session')}", *ids),
+            f"WHERE id IN ({placeholders})", (f"native_decoder:{_source_decoder_version(source, source_type)}", *ids),
         )
     affected_session_ids = {str(row[1]) for row in rows if row[1]}
-    refresh_session_usage(conn, affected_session_ids)
+    if source_type != 'native_context':
+        refresh_session_usage(conn, affected_session_ids)
     PendingRefreshState(conn).mark(affected_session_ids)
     return len(rows)
 
@@ -1183,13 +1193,30 @@ def ingest_codex_context_file(
     file_path: Path,
     skip_unchanged: bool = True,
 ) -> IngestionResult:
-    """Ingest only the bounded, privacy-safe context preamble from a Codex session."""
+    """Checkpoint appended context, reconciling full decoder/source replacements."""
+    source = f'native_context:codex:{jsonl_source_path(file_path)}'
+    plain_jsonl = file_path.suffix == '.jsonl'
+    captured: set[str] = set()
+    full = False
 
-    return _ingest_file_spans(
-        db_conn,
-        file_path=file_path,
-        source=f"native_context:codex:{jsonl_source_path(file_path)}",
-        source_type="native_context",
-        spans_factory=lambda _start, _end: _iter_codex_context_spans(file_path),
-        skip_unchanged=skip_unchanged,
-    )
+    def spans(start: int, end: int | None):
+        nonlocal full
+        full = start==0
+        for span in _iter_codex_context_spans(file_path,start_offset=start,end_offset=end,
+                incomplete_tail=end is not None and end<file_path.stat().st_size):
+            captured.add(_prepare_raw_span(span,source,'native_context').event_id)
+            yield span
+
+    def reconcile():
+        if not full or not captured:
+            return
+        _retire_native_projection(db_conn,source,keep_event_ids=captured,source_type='native_context')
+        db_conn.execute("DELETE FROM context_capture_receipts WHERE source_key=? OR substr(source_key,1,?)=?",
+            (source,len(source+':bytes:'),source+':bytes:'))
+        # A metadata-only replay must still restore its coverage receipt.
+        db_conn.execute("""UPDATE raw_events SET normalized_status='pending' WHERE source_id=?
+            AND normalized_status='ok' AND json_extract(attrs_json,'$."reflect.context.coverage.scope"') IS NOT NULL""",(source,))
+
+    result = _ingest_file_spans(db_conn,file_path=file_path,source=source,source_type='native_context',
+        spans_factory=spans,skip_unchanged=skip_unchanged,append_only_jsonl=plain_jsonl,before_checkpoint=reconcile)
+    return {key:result[key] for key in ('inserted','skipped','unchanged') if key in result}

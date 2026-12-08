@@ -15,6 +15,7 @@ from typing import Any
 from pydantic import Field
 
 from reflect.schema.base import ReflectModel
+from reflect.store.sqlite import id_scope
 from reflect.telemetry_facts import TURN_TERMINAL_KEYS, event_time, observed_turn_terminal
 from reflect.usage_facts import UsageCounts, usage_facts
 from reflect.utils import _json_loads
@@ -73,8 +74,8 @@ _TURN_KEYS = ("gen_ai.client.turn_id", "turn.id", "turn_id", "generation.id", "g
 _USAGE_KEYS = (
     "reflect.time.provenance", "reflect.usage.time_provenance", "gen_ai.request.id", "reflect.usage.identity",
     "reflect.usage.input_semantics", "reflect.usage.grain", "reflect.token.source",
-    "reflect.cost.source", "reflect.cost.breakdown", "reflect.model.provenance",
-    "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens",
+    "reflect.cost.source", "reflect.cost.breakdown", "reflect.model.provenance", "gen_ai.request.model_source",
+    "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.reasoning_output_tokens",
     "gen_ai.usage.cache_read.input_tokens", "hook.cache_read_tokens",
     "gen_ai.usage.cache_creation.input_tokens", "hook.cache_write_tokens",
     "gen_ai.request.mode", "gen_ai.client.requested_mode", *_TURN_KEYS,
@@ -92,19 +93,13 @@ def _rows(conn: sqlite3.Connection, sql: str, params: list | None = None) -> lis
     return [dict(zip(names, row, strict=True)) for row in cursor]
 
 
-def _scope(column: str, session_ids: set[str] | None) -> tuple[str, list]:
-    if session_ids is None:
-        return "1=1", []
-    ids = sorted(session_ids)
-    return (f"{column} IN ({','.join('?' for _ in ids)})", ids) if ids else ("0=1", [])
-
 
 def _turn_id(attrs: dict) -> str:
     return str(next((attrs[k] for k in _TURN_KEYS if attrs.get(k)), ""))
 
 
 def _observed_time(attrs: dict) -> bool:
-    return attrs.get("reflect.time.provenance") not in {"inferred", "synthetic"}
+    return attrs.get("reflect.time.provenance") not in {"inferred", "synthetic", "unavailable", "unknown"}
 
 
 def build_measurements(
@@ -124,10 +119,10 @@ def build_measurements(
         timestamp = event_time(value)
         return bool(timestamp and (start is None or timestamp >= start) and (end is None or timestamp < end))
 
-    clause, params = _scope("s.id", session_ids)
+    clause, params = id_scope("s.id", session_ids)
     session_rows = _rows(conn, f"SELECT s.id,s.started_at,s.ended_at,s.parent_session_id,s.token_provenance,s.input_tokens,s.output_tokens,s.cache_creation_tokens,s.cache_read_tokens,s.reasoning_tokens,s.estimated_cost_usd,COALESCE(a.name,'unknown') AS agent FROM sessions s LEFT JOIN agents a ON a.id=s.agent_id WHERE {clause}", params)
     ids = {r["id"] for r in session_rows}
-    clause, params = _scope("lc.session_id", ids)
+    clause, params = id_scope("lc.session_id", ids)
     # No joins to tools: each usage observation is counted at its own grain.
     calls = _rows(conn, f"""SELECT lc.id,lc.session_id,lc.provider,lc.request_model,lc.response_model,
         lc.input_tokens,lc.output_tokens,lc.cache_read_input_tokens,lc.cache_creation_input_tokens,
@@ -149,6 +144,9 @@ def build_measurements(
     agent_daily_costs: dict[tuple[str, str], float] = defaultdict(float)
     price_coverage_keys = ("observed_usage", "priced_usage", "complete_priced_usage", "partially_priced_usage", "legacy_cost_usage")
     per_session = {sid: {**dict.fromkeys(totals, 0), **dict.fromkeys(price_coverage_keys, 0), "known_cost_usd": 0.0} for sid in ids}
+    for info in per_session.values():
+        info.update(token_bucket_records=dict.fromkeys(bucket_records,0), estimated_usage=0,
+            observed_models=[], unknown_model_usage=0, request_tokens=0, complete_request_usage=0)
     counts = UsageCounts()
     session_counts = {sid: UsageCounts() for sid in ids}
     usage_by_turn: dict[tuple[str, str], list] = defaultdict(list)
@@ -161,6 +159,12 @@ def build_measurements(
         if not (start or end) or (_observed_time(attrs) and inside(row['event_at'])):
             counts.model_activity_records += 1
             session_counts[row['session_id']].model_activity_records += 1
+        activity_model = row['response_model'] or row['request_model']
+        if (activity_model and attrs.get('reflect.model.provenance') not in {'inferred','config_default'}
+                and attrs.get('gen_ai.request.model_source')!='codex_config_default'):
+            observed_models = per_session[row['session_id']]['observed_models']
+            if str(activity_model) not in observed_models:
+                observed_models.append(str(activity_model))
         facts = usage_facts(row, attrs)
         bucket, present = facts.buckets, facts.present
         if not present and not float(row["estimated_cost_usd"] or 0):
@@ -190,8 +194,14 @@ def build_measurements(
             bucket_records[name] += int(bucket.get(bucket_name) is not None)
         info = per_session[row["session_id"]]
         info["observed_usage"] += 1
+        for name in bucket_records:
+            info['token_bucket_records'][name] += int(bucket.get('cache_write_tokens' if name == 'cache_creation_tokens' else name) is not None)
         estimated = attrs.get("reflect.token.source", "").startswith("estimated")
         coverage["estimated_usage"] += int(estimated)
+        info['estimated_usage'] += int(estimated)
+        if grain == 'request' and all(v is not None for v in bucket.values()) and not estimated:
+            info['request_tokens'] += sum(bucket.values())
+            info['complete_request_usage'] += 1
         for target, column in (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"), ("cache_read_tokens", "cache_read_input_tokens"), ("cache_creation_tokens", "cache_creation_input_tokens"), ("reasoning_tokens", "reasoning_output_tokens")):
             totals[target] += facts.tokens[column]
             info[target] += facts.tokens[column]
@@ -231,8 +241,11 @@ def build_measurements(
                 if key != "total_cost_usd":
                     costs[key] += float(breakdown.get(key) or 0)
         model = row["response_model"] or row["request_model"]
-        if attrs.get("reflect.model.provenance") in {"inferred", "config_default"}:
+        if attrs.get("reflect.model.provenance") in {"inferred", "config_default"} or attrs.get("gen_ai.request.model_source") == "codex_config_default":
             model = None
+        if model and str(model) not in info['observed_models']:
+            info['observed_models'].append(str(model))
+        info['unknown_model_usage'] += int(not model)
         coverage["known_model_usage"] += int(bool(model))
         mix = by_model.setdefault(model or "unknown", {"model": model, "usage_observations": 0, "tokens": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "cost_observations": 0})
         mix["usage_observations"] += 1
@@ -265,6 +278,8 @@ def build_measurements(
         coverage["observed_usage"] += 1
         info = per_session[row["id"]]
         info["observed_usage"] += 1
+        info['estimated_usage'] += int(estimated)
+        info['unknown_model_usage'] += 1
         for key in totals:
             totals[key] += row.get(key) or 0
             info[key] += row.get(key) or 0
@@ -303,7 +318,7 @@ def build_measurements(
     context_terminals: dict[tuple[str, str], datetime] = {}
 
     def collect_boundaries(boundary_ids: set[str]) -> None:
-        clause, params = _scope("session_id", boundary_ids)
+        clause, params = id_scope("session_id", boundary_ids)
         boundaries = _rows(conn, f"""SELECT id,session_id,started_at,ended_at,summary,
             {_projection('raw_attrs_json', _BOUNDARY_KEYS)} AS raw_attrs_json
             FROM steps WHERE {clause} AND type IN ('conversation_event','lifecycle','llm_call')
@@ -336,7 +351,7 @@ def build_measurements(
     collect_boundaries(ids)
     # Session duration includes observed tool/lifecycle events as well as turn
     # boundaries. Aggregate timestamps in SQL instead of decoding every step.
-    clause, params = _scope("session_id", ids)
+    clause, params = id_scope("session_id", ids)
     time_filter = ""
     if date_from:
         time_filter += " AND at>=julianday(?)"
@@ -356,7 +371,7 @@ def build_measurements(
     """, params).fetchall()
     session_duration_ms = sum(round((r[2] - r[1]) * 86_400_000) for r in durations) if durations else None
 
-    clause, params = _scope("tc.session_id", ids)
+    clause, params = id_scope("tc.session_id", ids)
     tools = _rows(conn, f"""SELECT tc.session_id,tc.logical_call_id,tc.status,tc.output_hash,
         {_projection('tc.raw_attrs_json', _TOOL_KEYS)} AS raw_attrs_json
         FROM tool_calls tc WHERE {clause}""", params)
@@ -440,7 +455,7 @@ def build_measurements(
         # outside it. Keep whole overlapping sessions for that pairing.
         first_end = min(a for a, _, _ in idle_gaps)
         last_prompt = max(b for _, b, _ in idle_gaps)
-        clause, params = _scope("session_id", ids)
+        clause, params = id_scope("session_id", ids)
         context_ids = {row[0] for row in conn.execute(f"""
             SELECT session_id FROM steps INDEXED BY idx_steps_measurement_times
             WHERE NOT ({clause}) AND type IN ('conversation_event','lifecycle','llm_call')

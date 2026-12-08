@@ -10,10 +10,13 @@ CREATE TABLE context_exposures (
   step_id TEXT REFERENCES steps(id) ON DELETE CASCADE,
   task_run_id TEXT,
   content_hash TEXT,
+  version_hash TEXT,
+  capture_state TEXT NOT NULL DEFAULT 'complete',
   source TEXT NOT NULL,
   source_key TEXT NOT NULL DEFAULT '',
   source_event_id TEXT,
   observed_at TEXT NOT NULL,
+  time_provenance TEXT NOT NULL DEFAULT 'observed',
   valid_until TEXT,
   legacy_coalesced INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -23,8 +26,8 @@ CREATE TABLE context_exposures (
 INSERT INTO context_exposures(id,memory_id,artifact_id,kind,state,scope,session_id,step_id,
   content_hash,source,observed_at,legacy_coalesced,created_at,updated_at)
 SELECT 'legacy:'||hex(me.memory_id)||':'||hex(me.session_id),me.memory_id,me.memory_id,
-  CASE WHEN m.type IN ('agent_instruction','codex_instruction') THEN 'instruction' ELSE 'memory' END,
-  CASE WHEN me.source='reflect_context' THEN 'offered' ELSE 'observed' END,
+  CASE WHEN m.type IN ('agent_instruction','codex_instruction','instruction') THEN 'instruction' ELSE 'memory' END,
+  CASE WHEN me.source='reflect_context' THEN 'offered' ELSE 'mentioned' END,
   CASE WHEN me.source='codex_session_context' THEN 'session' ELSE 'step' END,
   me.session_id,me.step_id,me.content_hash,me.source,me.observed_at,1,me.created_at,me.updated_at
 FROM memory_exposures me LEFT JOIN memories m ON m.id=me.memory_id;
@@ -49,8 +52,8 @@ CREATE TABLE context_capture_receipts (
 );
 CREATE INDEX idx_context_receipts_session ON context_capture_receipts(session_id);
 INSERT INTO pending_refresh(phase,session_id,revision,deferred)
-SELECT 'improvements',id,'context-evidence-v1',0 FROM sessions WHERE 1
+SELECT 'improvements',session_id,'context-evidence-v1',0 FROM context_exposures WHERE 1 GROUP BY session_id
 ON CONFLICT(phase,session_id) DO UPDATE SET revision=excluded.revision,deferred=0;
 INSERT INTO pending_refresh(phase,session_id,revision,deferred)
-SELECT 'graph',id,'context-evidence-v1',0 FROM sessions WHERE 1
+SELECT 'graph',session_id,'context-evidence-v1',0 FROM context_exposures WHERE 1 GROUP BY session_id
 ON CONFLICT(phase,session_id) DO UPDATE SET revision=excluded.revision,deferred=0;

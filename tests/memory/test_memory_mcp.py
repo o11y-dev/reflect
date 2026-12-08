@@ -553,7 +553,7 @@ def test_reflect_mcp_supports_initialize_list_and_call(tmp_path):
         "reflect_review_change",
         "reflect_skills",
         "reflect_task_status",
-        "reflect_usage",
+        "reflect_usage", "reflect_compare", "reflect_comparison_options",
         "reflect_jobs",
     }
     assert not result.isError

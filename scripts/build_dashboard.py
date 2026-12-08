@@ -29,6 +29,7 @@ JS_SOURCES = (
     "js_skill_usage.js",
     "js_navigation.js",
     "js_sessions.js",
+    "js_comparisons.js",
     "js_impact.js",
     "js_explore.js",
     "js_graphs.js",

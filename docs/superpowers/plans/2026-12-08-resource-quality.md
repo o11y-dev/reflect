@@ -53,3 +53,28 @@ Approved implementation scope (2026-12-08), starting at 6116f82.
 Three implementation commits in task order. Update changelog and generated frontend;
 run full pytest, Ruff, generated parity and installed Chromium tests. Final independent
 review covers the complete implementation and its evidence boundaries.
+
+## Implementation decisions and verification
+
+- Used the existing clean `verify-pr-75` task checkout, avoiding a second checkout
+  that would split the installed development environment.
+- Kept a durable local execution ledger because the cloud skill's shell helpers
+  were unavailable; exact test evidence remains in the task's verification logs.
+- Canonical SQL readers own the new lifetime counters and quality evidence. They
+  are not duplicated in bounded `TelemetryStats` analysis, which would risk a
+  second accounting path with different scopes.
+- Finalized migration 66, introduced and unreleased on this branch, with the full
+  event schema and retained-evidence repair. Intermediate test stores were rebuilt;
+  released version-65 stores upgrade in one direction without schema fallbacks.
+- The final full suite passed **2,300 tests**, with **22 authenticated live-agent
+  tests skipped**. A coverage run passed at **89.85%** before the final scope guards.
+- The final installed wheel passed **6 Chromium scenarios**, including session A/B,
+  matched cohorts, evidence pagination, URL restoration, back/forward, initial
+  model filters, and publication refresh. Final browser/read-model contracts passed
+  **95 tests**. Ruff and byte-identical generated dashboard checks passed.
+- One independent whole-branch review was completed. Its important findings were
+  corrected and covered by regressions: empty quality, observed model changes,
+  replay/retraction, retained deliveries, terminal/result timing, excerpt hashes,
+  scope and browser races, retry support and explicit-zero reasoning usage.
+- Historical missing/coalesced context stays uncertain. Captured source coverage
+  does not establish absence of hidden provider context or semantic task success.

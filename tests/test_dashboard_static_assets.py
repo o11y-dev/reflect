@@ -196,9 +196,10 @@ def test_dashboard_session_filters_use_server_scoped_sql_payloads(path: Path):
     assert "function sortedCounter(" not in text
     assert "let dashboardSelectedSessionId = currentParams().get('session') || '';" in text
     assert "selectedSessionId: dashboardSelectedSessionId" in text
-    assert "const cohortTab = sqlTab('cohort_comparison');" in text
-    assert "const comparison = cohortTab.comparison;" in text
-    assert "cohortTab.agent_comparison || currentAgentComparison()" in text
+    assert "'/api/session-comparisons'" in text
+    assert "'/api/session-comparison-cohorts?'" in text
+    assert 'renderResourceComparison(data)' in text
+    assert 'In/Event' not in text
     assert "const usageTab = sqlTab('usage');" in text
     assert "usageTab.models_by_count || sqlTab('models').models_by_count || {}" in text
     assert "usageTab.events_by_type || sqlTab('activity').events_by_type || {}" in text

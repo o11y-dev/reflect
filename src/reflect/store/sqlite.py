@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import threading
@@ -15,6 +16,15 @@ DEFAULT_BUSY_TIMEOUT_MS = 30000
 DEFAULT_WAL_AUTOCHECKPOINT = 1000
 DEFAULT_BACKUP_PAGES_PER_STEP = 2048
 _CONNECTION_INIT_LOCK = threading.Lock()
+
+
+def id_scope(column: str, ids: set[str] | list[str] | None) -> tuple[str,list[str]]:
+    """Bound an arbitrary population without one SQL variable per member."""
+    if ids is None:
+        return '1=1',[]
+    if not ids:
+        return '0=1',[]
+    return f'{column} IN (SELECT value FROM json_each(?))',[json.dumps(sorted(ids))]
 
 
 def busy_timeout_ms(override: int | None = None) -> int:

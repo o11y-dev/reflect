@@ -181,8 +181,8 @@ class UsageService:
         if token_provenance.unavailable_sessions:
             limitations.append(
                 "Exact or adapter-estimated token counts are unavailable for "
-                f"{token_provenance.unavailable_sessions} session(s) with LLM activity. "
-                "Use output size when captured, then LLM calls, tool calls, and duration "
+                f"{token_provenance.unavailable_sessions} session(s) with model activity. "
+                "Use output size when captured, then model activity records, tool results, and duration "
                 "as inference-only proxies."
             )
         if measurements.coverage["cost_status"] != "complete":
@@ -210,7 +210,7 @@ class UsageService:
             insights=read_session_insights(self.conn, session_ids=ids) if analysis_state == "ready" else {},
             analysis_state=analysis_state,
             analysis_coverage=coverage,
-            quality=read_session_quality(self.conn, ids),
+            quality=read_session_quality(self.conn, ids, measurements=measurements if measurements.scope['kind']=='session_lifetime' else None),
         )
 
     def _resolve_session(self, explicit_session_id: str | None) -> tuple[str, str, str | None]:

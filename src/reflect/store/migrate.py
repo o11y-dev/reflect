@@ -383,25 +383,31 @@ def _backfill_template_invocations(conn: sqlite3.Connection) -> None:
 
 def _repair_context_events(conn: sqlite3.Connection) -> None:
     """Recover retained event timing without replaying accounting or user decisions."""
-    from reflect.context_evidence import ContextEvidenceStore
+    from reflect.context_evidence import ContextEvidenceStore, context_event_state
     from reflect.execution_assessment import attrs_dict
 
     store = ContextEvidenceStore(conn)
-    rows = conn.execute("""SELECT st.id,st.session_id,st.started_at,st.raw_attrs_json
+    for sid in [row[0] for row in conn.execute('SELECT DISTINCT session_id FROM context_exposures WHERE legacy_coalesced=1')]:
+        store.record_coverage(session_id=sid,source_key='migration:66',declared_scope='legacy_context_history',
+            decoder_version=1,checkpoint='66',state='partial',started_at=None,ended_at=None,
+            reason='Historical context was coalesced; retained rows cannot prove older pruned deliveries never existed.')
+    rows = conn.execute("""SELECT st.id,st.session_id,st.started_at,st.raw_attrs_json,st.summary
         FROM steps st WHERE json_extract(st.raw_attrs_json,'$."gen_ai.memory.id"') IS NOT NULL""")
     repaired = set()
-    for step_id, session_id, at, raw in rows:
+    for step_id, session_id, at, raw, event in rows:
         attrs = attrs_dict(raw)
         memory_id = str(attrs['gen_ai.memory.id'])
         if not conn.execute('SELECT 1 FROM memories WHERE id=?', (memory_id,)).fetchone():
             continue
         source = str(attrs.get('gen_ai.memory.source') or 'opentelemetry_hook')
         store.record(source_event_id=step_id,source_key='canonical-memory',session_id=session_id,
+            state=context_event_state(attrs,str(event or '')),
             step_id=step_id,artifact_id=memory_id,memory_id=memory_id,
-            kind='instruction' if attrs.get('gen_ai.memory.type') in {'agent_instruction','codex_instruction'} else 'memory',
+            kind='instruction' if attrs.get('gen_ai.memory.type') in {'agent_instruction','codex_instruction','instruction'} else 'memory',
             source=source,content_hash=attrs.get('gen_ai.memory.content_hash'),
             observed_at=attrs.get('gen_ai.memory.last_seen_at') or at,
-            scope='session' if source == 'codex_session_context' else 'step')
+            scope='session' if source == 'codex_session_context' else 'step',
+            time_provenance=str(attrs.get('reflect.time.provenance') or 'observed'))
         repaired.add((memory_id,session_id))
     # Avoid counting a recovered event twice, but retain the coalescing warning:
     # earlier events may have been pruned even when the last event survived.
@@ -580,9 +586,21 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
             if migration.version == 65:
                 _backfill_template_invocations(conn)
             if migration.version == 66:
+                from reflect.context_evidence import ContextEvidenceProjector
                 from reflect.store.evidence_revision import install_evidence_revision_tracking
+                from reflect.views.tool_results import backfill_tool_result_times
 
                 _repair_context_events(conn)
+                backfill_tool_result_times(conn)
+                tool_sessions = sorted({row[0] for row in conn.execute('SELECT DISTINCT session_id FROM tool_calls')})
+                for offset in range(0,len(tool_sessions),200):
+                    ContextEvidenceProjector(conn).refresh(set(tool_sessions[offset:offset+200]))
+                affected = {row[0] for row in conn.execute("""SELECT DISTINCT session_id FROM context_exposures
+                    UNION SELECT runtime_session_id FROM mcp_task_runs WHERE runtime_session_id IS NOT NULL
+                    AND (json_array_length(selected_skills_json)>0 OR json_array_length(selected_memories_json)>0)""")}
+                from reflect.store.pending_refresh import PendingRefreshState
+
+                PendingRefreshState(conn).mark(affected,phases=('graph','improvements'))
                 install_evidence_revision_tracking(conn)
             conn.execute(
                 "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
