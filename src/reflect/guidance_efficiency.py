@@ -41,6 +41,7 @@ class GuidanceEfficiencyService:
               JOIN llm_calls l ON l.step_id = eus.step_id
               JOIN steps st ON st.id = l.step_id
               WHERE json_type(l.raw_attrs_json, '$."gen_ai.usage.input_tokens"') IN ('integer','real')
+                OR json_type(l.raw_attrs_json, '$."gen_ai.usage.reasoning_output_tokens"') IN ('integer','real')
                 OR json_type(l.raw_attrs_json, '$."gen_ai.usage.output_tokens"') IN ('integer','real')
                 OR json_type(l.raw_attrs_json, '$."gen_ai.usage.cache_read.input_tokens"') IN ('integer','real')
                 OR json_type(l.raw_attrs_json, '$."gen_ai.usage.cache_creation.input_tokens"') IN ('integer','real')
@@ -51,7 +52,7 @@ class GuidanceEfficiencyService:
             ), unit_usage AS (
             SELECT eu.id, eu.outcome, eu.verification_passed, tr.id AS task_run_id,
                    COALESCE(tr.skill_usage_recorded_count, 0),
-                   COUNT(l.id) AS model_calls, COALESCE(SUM(CASE
+                   COUNT(l.id) AS usage_observations, COALESCE(SUM(CASE
                      WHEN json_extract(l.raw_attrs_json, '$."reflect.usage.input_semantics"') = 'inclusive'
                      THEN MAX(0, l.input_tokens - l.cache_read_input_tokens - l.cache_creation_input_tokens)
                      ELSE l.input_tokens END), 0),
@@ -74,7 +75,7 @@ class GuidanceEfficiencyService:
                                NULLIF(TRIM(l.request_model), '')) IS NULL
                      OR json_extract(l.raw_attrs_json, '$."gen_ai.request.model_source"') = 'codex_config_default'
                      OR json_extract(l.raw_attrs_json, '$."reflect.model.provenance"') IN ('inferred', 'config_default'))
-                     THEN 1 ELSE 0 END), 0) AS missing_model_calls,
+                     THEN 1 ELSE 0 END), 0) AS missing_model_usage,
                    eu.started_at, eu.boundary_json,
                    SUM(CASE WHEN json_type(l.raw_attrs_json, '$."gen_ai.usage.input_tokens"') IN ('integer','real')
                      AND json_type(l.raw_attrs_json, '$."gen_ai.usage.output_tokens"') IN ('integer','real')
@@ -85,7 +86,7 @@ class GuidanceEfficiencyService:
                      AND COALESCE(json_extract(l.raw_attrs_json, '$."reflect.token.source"'), '') NOT LIKE 'estimated%'
                      AND (COALESCE(json_extract(l.raw_attrs_json, '$."reflect.usage.input_semantics"'), '') != 'inclusive'
                           OR l.input_tokens >= l.cache_read_input_tokens + l.cache_creation_input_tokens)
-                     THEN 1 ELSE 0 END) AS complete_usage_calls,
+                     THEN 1 ELSE 0 END) AS complete_usage_observations,
                    ({EXECUTION_EVIDENCE_CURRENT_SQL}) AS evidence_current
             FROM scoped_units eu
             LEFT JOIN mcp_task_runs tr ON tr.id = eu.mcp_task_run_id
@@ -97,9 +98,9 @@ class GuidanceEfficiencyService:
         excluded = self.conn.execute(
             usage_query
             + """
-            SELECT COALESCE(SUM(CASE WHEN model_calls = 0 THEN 1 ELSE 0 END), 0),
-                   COALESCE(SUM(CASE WHEN model_calls > 0 AND
-                     (missing_model_calls > 0 OR model_count != 1 OR model_name != ?)
+            SELECT COALESCE(SUM(CASE WHEN usage_observations = 0 THEN 1 ELSE 0 END), 0),
+                   COALESCE(SUM(CASE WHEN usage_observations > 0 AND
+                     (missing_model_usage > 0 OR model_count != 1 OR model_name != ?)
                      THEN 1 ELSE 0 END), 0),
                    COUNT(*)
             FROM unit_usage
@@ -110,7 +111,7 @@ class GuidanceEfficiencyService:
             usage_query
             + """
             SELECT * FROM unit_usage
-            WHERE model_calls > 0 AND missing_model_calls = 0
+            WHERE usage_observations > 0 AND missing_model_usage = 0
               AND model_count = 1 AND model_name = ?
             ORDER BY started_at DESC, id DESC
             LIMIT ?
@@ -133,15 +134,15 @@ class GuidanceEfficiencyService:
                     "verified_success": assessed and row[1] == "success" and bool(row[2]),
                     "assessed_outcome": assessed,
                     "selected_skill_outcome_recorded": bool(row[4]),
-                    "model_calls": row[5],
+                    "usage_observations": row[5],
                     "input_tokens": row[6],
                     "output_tokens": row[7],
                     "cache_read_tokens": row[8],
                     "cache_creation_tokens": row[9],
                     "reasoning_tokens": row[15],
                     "estimated_cost_usd": row[10],
-                    "priced_calls": row[11],
-                    "complete_usage_calls": row[19],
+                    "priced_usage_observations": row[11],
+                    "complete_usage_observations": row[19],
                     "tool_calls": row[14],
                 }
             )
@@ -152,9 +153,9 @@ class GuidanceEfficiencyService:
             assessed = [item for item in items if item["assessed_outcome"]]
             assessed_cost = sum(item["estimated_cost_usd"] for item in assessed)
             assessed_priced = bool(assessed) and all(
-                item["priced_calls"] == item["model_calls"] == item["complete_usage_calls"] for item in assessed
+                item["priced_usage_observations"] == item["usage_observations"] == item["complete_usage_observations"] for item in assessed
             )
-            model_calls = sum(item["model_calls"] for item in items)
+            usage_observations = sum(item["usage_observations"] for item in items)
             input_tokens = sum(item["input_tokens"] for item in items)
             output_tokens = sum(item["output_tokens"] for item in items)
             cache_read_tokens = sum(item["cache_read_tokens"] for item in items)
@@ -162,7 +163,7 @@ class GuidanceEfficiencyService:
             reasoning_tokens = sum(item["reasoning_tokens"] for item in items)
             input_total = input_tokens + cache_read_tokens + cache_creation_tokens
             priced = count > 0 and all(
-                item["evidence_current"] and item["priced_calls"] == item["model_calls"] == item["complete_usage_calls"] for item in items
+                item["evidence_current"] and item["priced_usage_observations"] == item["usage_observations"] == item["complete_usage_observations"] for item in items
             )
             total_cost = sum(item["estimated_cost_usd"] for item in items)
             return {
@@ -176,13 +177,13 @@ class GuidanceEfficiencyService:
                     "pending_execution_units": sum(not item["evidence_current"] for item in items),
                 },
                 "observed_estimated_cost_usd": total_cost,
-                "cost_coverage": {"priced_calls": sum(item["priced_calls"] for item in items),
-                                  "observed_calls": model_calls,
-                                  "complete_usage_calls": sum(item["complete_usage_calls"] for item in items)},
+                "cost_coverage": {"priced_usage_observations": sum(item["priced_usage_observations"] for item in items),
+                                  "usage_observations": usage_observations,
+                                  "complete_usage_observations": sum(item["complete_usage_observations"] for item in items)},
                 "reported_selected_skill_count": sum(
                     item["selected_skill_outcome_recorded"] for item in items
                 ),
-                "mean_model_calls": model_calls / count if count else None,
+                "mean_usage_observations": usage_observations / count if count else None,
                 "mean_tool_calls": sum(item["tool_calls"] for item in items) / count
                 if count
                 else None,
@@ -201,15 +202,15 @@ class GuidanceEfficiencyService:
                         cache_read_tokens / input_total if input_total else None
                     ),
                 },
-                "mean_input_tokens_per_model_call": input_total / model_calls
-                if model_calls
+                "mean_input_tokens_per_usage_observation": input_total / usage_observations
+                if usage_observations
                 else None,
                 "mean_estimated_cost_usd": total_cost / count if priced else None,
                 "estimated_cost_per_verified_success_usd": (
                     assessed_cost / successes if assessed_priced and successes else None
                 ),
-                "unpriced_model_calls": model_calls - sum(
-                    item["priced_calls"] for item in items
+                "unpriced_usage_observations": usage_observations - sum(
+                    item["priced_usage_observations"] for item in items
                 ),
                 "execution_unit_ids": [item["execution_unit_id"] for item in items],
             }
@@ -222,7 +223,7 @@ class GuidanceEfficiencyService:
             "unguided": summarize(cohorts["unguided"]),
             "unknown_exposure": summarize(cohorts["unknown_exposure"]),
             "excluded": {
-                "no_llm_calls": excluded[0],
+                "no_usage_observations": excluded[0],
                 "mixed_or_other_model": excluded[1],
             },
             "scanned": excluded[2],

@@ -148,7 +148,7 @@ class ReportTabsViewModel(ReflectModel):
 
 def build_report_tabs(
     conn: sqlite3.Connection, *, session_ids: set[str] | None = None,
-    measurement: MeasurementView | None = None,
+    measurement: MeasurementView | None = None, quality_evidence=None,
 ) -> ReportTabsViewModel:
     """Build SQL-backed view models for browser report tabs beyond Overview/Sessions."""
     scoped_ids = sorted(session_ids or [])
@@ -158,7 +158,7 @@ def build_report_tabs(
     models, costs = _build_models_and_costs(conn, scoped, measurement=measurement)
     tools = _build_tools(conn, scoped, skill_subagent)
     mcp = _build_mcp(conn, scoped)
-    agents = _build_agents(conn, scoped, skill_subagent)
+    agents = _build_agents(conn, scoped, skill_subagent, quality_evidence=quality_evidence)
     graph = _build_graph(conn, scoped, tools.tools_by_count, mcp.mcp_servers_by_count)
     specs = _build_specs(conn, scoped)
     memory = _build_memory(conn, scoped)
@@ -184,7 +184,7 @@ def build_report_tab(
     tab_name: str,
     *,
     session_ids: set[str] | None = None,
-    measurement: MeasurementView | None = None,
+    measurement: MeasurementView | None = None, quality_evidence=None,
 ) -> dict[str, Any]:
     """Build one SQL-backed report tab for lazy dashboard loading."""
     scoped_ids = sorted(session_ids or [])
@@ -202,9 +202,9 @@ def build_report_tab(
         return _build_mcp(conn, scoped).model_dump()
     if normalized == "agents":
         skill_subagent = _skill_subagent_counts(conn, scoped)
-        return _build_agents(conn, scoped, skill_subagent).model_dump()
+        return _build_agents(conn, scoped, skill_subagent, quality_evidence=quality_evidence).model_dump()
     if normalized == "usage_tools":
-        return _build_usage_tool_summary(conn, scoped).model_dump()
+        return _build_usage_tool_summary(conn, scoped, quality_evidence=quality_evidence).model_dump()
     if normalized == "graph":
         return _build_graph(
             conn,
@@ -446,14 +446,14 @@ def period_tool_activity(
 
 def _build_usage_tool_summary(
     conn: sqlite3.Connection,
-    scoped_ids: list[str] | None,
+    scoped_ids: list[str] | None, *, quality_evidence=None,
 ) -> UsageToolSummaryViewModel:
     skill_subagent = _usage_subagent_counts(conn, scoped_ids)
     commands, shell_executions = _command_summary(conn, scoped_ids)
     top_commands = [{"command": command, "count": count} for command, count in commands.most_common(25)]
     signature = top_commands[0] if top_commands else {"command": "", "count": 0}
     file_counts = _usage_file_counts(conn, scoped_ids)
-    agents = _build_agents(conn, scoped_ids, skill_subagent)
+    agents = _build_agents(conn, scoped_ids, skill_subagent, quality_evidence=quality_evidence)
     starts = skill_subagent["subagent_starts"]
     stops = skill_subagent["subagent_stops"]
     return UsageToolSummaryViewModel(
@@ -781,7 +781,7 @@ def display_mcp_server_name(value: object) -> str:
 def _build_agents(
     conn: sqlite3.Connection,
     scoped_ids: list[str] | None,
-    skill_subagent: dict[str, Any],
+    skill_subagent: dict[str, Any], *, quality_evidence=None,
 ) -> AgentsViewModel:
     scope, params = _scope_clause("sr.session_id", scoped_ids)
     rows = _dict_rows(conn.execute(
@@ -801,15 +801,7 @@ def _build_agents(
             + COALESCE(SUM(sr.cache_write_tokens), 0)
             + COALESCE(SUM(sr.cache_read_tokens), 0) AS tokens,
           COALESCE(SUM(sr.total_cost), 0) AS total_cost,
-          COALESCE(AVG(
-            MAX(0, MIN(100,
-              CASE
-                WHEN COALESCE(NULLIF(s.status, ''), 'unknown') IN ('ok', 'completed', 'success') THEN 90
-                WHEN COALESCE(NULLIF(s.status, ''), 'unknown') = 'unknown' THEN 80
-                ELSE 65
-              END - COALESCE(sr.error_count, 0) * 12
-            ))
-          ), 0) AS avg_quality
+          NULL AS avg_quality
         FROM session_rollups sr
         LEFT JOIN sessions s ON s.id = sr.session_id
         {scope}
@@ -845,6 +837,15 @@ def _build_agents(
         scoped_ids or [],
     ))
     mcp_by_agent = {str(row["agent"]): int(row["count"] or 0) for row in mcp_rows}
+    from reflect.session_quality import read_session_quality
+
+    quality = quality_evidence if quality_evidence is not None else read_session_quality(conn,set(scoped_ids) if scoped_ids is not None else None)
+    quality_by_agent = {}
+    session_scope,session_params = _scope_clause('s.id',scoped_ids)
+    for sid,name in conn.execute(f"SELECT s.id,COALESCE(a.name,'unknown') FROM sessions s LEFT JOIN agents a ON a.id=s.agent_id {session_scope}",session_params):
+        evidence = quality.get(sid)
+        if evidence and evidence.score is not None:
+            quality_by_agent.setdefault(name,[]).append(evidence.score)
     comparison = []
     agents: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -857,7 +858,7 @@ def _build_agents(
             "name": name,
             "events": prompts + tools,
             "sessions": int(row["sessions"] or 0),
-            "avg_quality": float(row["avg_quality"] or 0),
+            "avg_quality": sum(quality_by_agent[name])/len(quality_by_agent[name]) if quality_by_agent.get(name) else None,
             "completed": 0,
             "recovered": 0,
             "prompts": prompts,

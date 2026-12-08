@@ -15,6 +15,11 @@ from reflect.improvements.contracts import WorkflowMilestoneEvidence
 from reflect.improvements.milestones import WorkflowMilestoneState
 from reflect.improvements.models import LoopKind, LoopStatus, SkillLifecycleState, WorkflowStatus
 from reflect.inspection import PatternType, SkillAvailability
+from reflect.session_comparisons import (
+    ComparisonFilters,
+    ComparisonRequest,
+    SessionComparisonService,
+)
 from reflect.task_inbox import TaskEventInbox
 from reflect.task_runs import MCPTaskOutcome
 
@@ -214,6 +219,33 @@ def install_product_resources(app, runner):
     def explain(entity_id: str):
         with resources.context() as service:
             return service.explain(entity_id)
+
+    @contextmanager
+    def comparisons():
+        from reflect.store.snapshots import active_publication
+
+        with application.read() as reader:
+            publication = active_publication(reader.conn)
+            if not reader.conn.execute('SELECT 1 FROM schema_migrations WHERE version=66').fetchone():
+                from reflect.store.sqlite import SnapshotNotReadyError
+
+                raise SnapshotNotReadyError('Context evidence upgrade is preparing; run reflect refresh and retry comparisons.')
+            yield SessionComparisonService(reader.conn,generation=publication.generation)
+
+    @app.get('/api/session-comparison-cohorts')
+    def comparison_options(agent: str | None = None, repo: str | None = None, workspace: str | None = None,
+                           model: str | None = None, archetype: str | None = None,
+                           date_from: str | None = None, date_to: str | None = None,
+                           offset: int = 0, limit: int = 50):
+        filters = ComparisonFilters(agent=agent,repo=repo,workspace=workspace,model=model,
+            archetype=archetype,date_from=date_from,date_to=date_to)
+        with comparisons() as service:
+            return service.options(filters,offset=offset,limit=limit).model_dump(mode='json')
+
+    @app.post('/api/session-comparisons')
+    def compare_sessions(request: ComparisonRequest):
+        with comparisons() as service:
+            return service.compare(request).model_dump(mode='json')
 
     @app.post('/api/usage')
     def usage(request: UsageRequest):

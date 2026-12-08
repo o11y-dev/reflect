@@ -179,3 +179,19 @@
 .usage-summary-table .usage-copy{margin:0}
 .usage-summary-table .usage-evidence{margin-top:6px}
 .usage-summary-table .usage-token-buckets{margin:6px 0}
+
+/* Shared lifetime comparison surfaces. */
+.comparison-controls,.comparison-paging { display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:12px 0; }
+.comparison-controls label { flex:1;min-width:190px;color:var(--text-2);font-size:12px; }
+.comparison-controls select { display:block;width:100%;margin-top:6px; }
+.comparison-paging button { border:1px solid var(--signal-2);background:var(--bg-2);color:var(--signal-2);padding:7px 10px;border-radius:6px;cursor:pointer; }
+.comparison-paging button:disabled { opacity:.4;cursor:default; }
+.comparison-scope { border-left:3px solid var(--signal-2);padding:8px 12px;margin-bottom:12px; }
+.comparison-scope p,.comparison-caveats,.comparison-evidence p { color:var(--text-2);font-size:12px;line-height:1.6; }
+.comparison-table td small { display:block;color:var(--text-3);font-size:10px;max-width:260px;white-space:normal; }
+.comparison-evidence-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px; }
+.comparison-evidence { min-width:0;border-top:2px solid var(--signal-2);padding-top:10px; }
+.comparison-evidence details { margin:10px 0; }
+.comparison-evidence pre,#cohort-baseline-agents pre { white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;max-height:360px;overflow:auto; }
+
+.stat-value-unavailable { font-size:20px;letter-spacing:normal; }

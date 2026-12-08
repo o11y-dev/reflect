@@ -520,6 +520,8 @@ def test_discovery_queues_refresh_for_previously_published_old_schema(product_ba
                 DROP TABLE broker_invocation_parents;
                 DROP TABLE wrapped_invocations;
             """)
+        conn.execute('ALTER TABLE context_exposures RENAME TO memory_exposures')
+        conn.execute('DROP TABLE context_capture_receipts')
         conn.execute("DELETE FROM schema_migrations WHERE version>?", (last_version,))
         conn.commit()
     published = PublishedSnapshotStore(db, reserve_bytes=0)
@@ -655,3 +657,46 @@ def test_retention_preserves_unprojected_feedback_until_its_own_job(product_back
     execute_job(runner, feedback['job_id'])
     with closing(connect_sqlite(db)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM session_outcomes WHERE source='operator_feedback'").fetchone()[0] == 1
+
+
+def test_comparison_api_cli_and_mcp_share_one_published_generation(product_backend):
+    import json
+
+    from test_dashboard_sql_api import _add_sql_baseline_session
+
+    from reflect.mcp import reflect_compare, reflect_comparison_options
+
+    db,runner,client = product_backend
+    _add_sql_baseline_session(db)
+    published = PublishedSnapshotStore(db,reserve_bytes=0).publish(evidence_revision='comparison')
+    before_jobs = JobRegistry(runner.jobs.path).list()
+    options = asyncio.run(client.request('GET','/api/session-comparison-cohorts'))
+    assert options == asyncio.run(reflect_comparison_options())
+    cli_options = CliRunner().invoke(main,['compare','options','--limit','50','--json','--db-path',str(db)])
+    assert cli_options.exit_code == 0, cli_options.output
+    assert json.loads(cli_options.output) == options
+    ids = [s['id'] for s in options['sessions']]
+    assert len(ids)>=2
+    body = {'mode':'sessions','session_a':ids[0],'session_b':ids[1]}
+    with closing(connect_sqlite(db)) as writer:
+        writer.execute('BEGIN IMMEDIATE')
+        expected = asyncio.run(client.request('POST','/api/session-comparisons',body=body))
+        assert expected['generation'] == published.generation
+        assert expected == asyncio.run(reflect_compare(**body))
+        cli = CliRunner().invoke(main,['compare','sessions',*ids[:2],'--json','--db-path',str(db)])
+        assert cli.exit_code == 0, cli.output
+        assert json.loads(cli.output) == expected
+        writer.rollback()
+    human = CliRunner().invoke(main,['compare','sessions',*ids[:2],'--db-path',str(db)])
+    assert human.exit_code == 0, human.output
+    assert 'lifetime metrics' in human.output
+    assert [job.job_id for job in JobRegistry(runner.jobs.path).list()] == [job.job_id for job in before_jobs]
+
+
+def test_comparison_mcp_tools_are_read_only():
+    from reflect.mcp import mcp
+
+    tools = {tool.name:tool for tool in asyncio.run(mcp.list_tools())}
+    for name in ('reflect_compare','reflect_comparison_options'):
+        assert tools[name].annotations.readOnlyHint is True
+        assert tools[name].annotations.destructiveHint is False

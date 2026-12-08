@@ -34,8 +34,8 @@ def session_card_from_row(
     quality_breakdown = quality.breakdown
     quality_score = quality.score
     quality_coverage = quality.coverage_pct
-    quality_available = quality_coverage >= MIN_QUALITY_COVERAGE_PCT
-    quality_missing_reason = (
+    quality_available = quality.score is not None
+    quality_missing_reason = quality.reason or (
         ""
         if quality_coverage >= 100
         else (
@@ -244,7 +244,6 @@ def empty_sql_lazy_tabs() -> dict[str, object]:
         "usage": {
             **dict.fromkeys(
                 (
-                    "avg_quality_score",
                     "unique_sessions",
                     "prompt_submits",
                     "tool_calls",
@@ -270,6 +269,7 @@ def empty_sql_lazy_tabs() -> dict[str, object]:
                 ),
                 0,
             ),
+            "avg_quality_score": None,
             "first_event_ts": "",
             "tool_to_prompt_ratio": "0.0",
             "signature_command": "",

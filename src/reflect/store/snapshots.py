@@ -206,6 +206,14 @@ class PublishedSnapshotStore:
 _ACTIVE_READ_CONTEXT: ContextVar[SnapshotReadContext | None] = ContextVar('reflect_snapshot_read', default=None)
 
 
+def active_publication(connection=None):
+    """Publication identity from the same lease as a composed evidence response."""
+    context = _ACTIVE_READ_CONTEXT.get()
+    if context is None or (connection is not None and connection is not context.connection):
+        return None
+    return context.snapshot
+
+
 def active_review_state(connection=None):
     context = _ACTIVE_READ_CONTEXT.get()
     if context is None or (connection is not None and connection is not context.connection):

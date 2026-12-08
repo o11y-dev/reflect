@@ -94,3 +94,16 @@ def with_tool_outcome(event: str, attrs: dict[str, Any]) -> dict[str, Any]:
         return attrs
     return {**attrs, "gen_ai.client.status": "error", "error.type": failure.error_type,
             "gen_ai.client.error.text": failure.message}
+
+
+def observed_tool_result(attrs: dict[str, Any]) -> bool:
+    """Require positive result evidence; an invocation's status is not a result."""
+    marker = attrs.get('reflect.tool.terminal')
+    if isinstance(marker,bool):
+        return marker
+    event = str(attrs.get('gen_ai.client.hook.event') or attrs.get('ide.hook.event')
+                or attrs.get('event.name') or '').lower().rsplit('.',1)[-1]
+    if event in _RESULT_EVENTS | {'aftertoolcall','execution_complete'}:
+        return True
+    code = attrs.get('process.exit.code')
+    return isinstance(code,int) and not isinstance(code,bool)

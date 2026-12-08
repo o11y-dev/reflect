@@ -41,6 +41,7 @@ class UsageFacts:
     tokens: dict[str, int]
     identity: tuple[Any, ...]
     present: bool
+    reasoning_observed: bool = False
 
 
 _BUCKETS = {
@@ -71,8 +72,10 @@ def usage_facts(row: Mapping[str, Any], attrs: Mapping[str, Any]) -> UsageFacts:
     }
     if inclusive and buckets["input_tokens"] is None:
         tokens["input_tokens"] = 0
-    tokens["reasoning_output_tokens"] = int(row.get("reasoning_output_tokens") or 0)
-    present = any(value is not None for value in buckets.values()) or any(row.get(column) for column in tokens)
+    reasoning = attrs.get('gen_ai.usage.reasoning_output_tokens')
+    reasoning_observed = isinstance(reasoning,(int,float)) and not isinstance(reasoning,bool) and reasoning>=0
+    tokens["reasoning_output_tokens"] = int(reasoning if reasoning_observed else row.get("reasoning_output_tokens") or 0)
+    present = reasoning_observed or any(value is not None for value in buckets.values()) or any(row.get(column) for column in tokens)
     request = attrs.get("gen_ai.request.id") or attrs.get("reflect.usage.identity")
     identity = (row["session_id"], row.get("provider"), request) if request else (row["id"],)
-    return UsageFacts(buckets, tokens, identity, present)
+    return UsageFacts(buckets, tokens, identity, present, reasoning_observed)

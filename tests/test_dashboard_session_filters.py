@@ -156,7 +156,7 @@ def test_default_seven_day_sql_scope_counts_activity_before_navigation_paginatio
     assert {row["id"] for row in default["sessions"]} == {"sess-sql", "other"}
     assert default["session_list_total"] == 2
     pages = [build_dashboard_payload(scoped_db, range_name="7d", limit=1, offset=offset,
-             lazy_all_tabs=True, include_comparison=False) for offset in (0, 1)]
+             lazy_all_tabs=True) for offset in (0, 1)]
     assert {page["sessions"][0]["id"] for page in pages} == {"sess-sql", "other"}
     for page in pages:
         assert page["session_list_total"] == page["sqlite"]["sessions"]["total"] == 2

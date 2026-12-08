@@ -98,7 +98,9 @@ def test_retained_agent_usage_is_requeued_by_migration(conn, tmp_path):
     # Simulate the reviewed projection: captured agent step retained, usage lost.
     conn.execute("DELETE FROM llm_calls")
     conn.execute("UPDATE sessions SET input_tokens=0,output_tokens=0")
-    conn.execute("DELETE FROM schema_migrations WHERE version=49")
+    conn.execute('ALTER TABLE context_exposures RENAME TO memory_exposures')
+    conn.execute('DROP TABLE context_capture_receipts')
+    conn.execute("DELETE FROM schema_migrations WHERE version IN (49,66)")
     conn.commit()
     assert 49 in migrate(conn)
     assert conn.execute("SELECT normalized_status FROM raw_events").fetchone()[0] == "pending"
@@ -291,7 +293,9 @@ def test_upgrade_duplicate_usage_heals_full_report_rollups_without_new_events(tm
         # Retained reviewed projection, with no new capture or pending phases.
         conn.execute("UPDATE sessions SET input_tokens=200,output_tokens=100")
         conn.execute("UPDATE session_rollups SET input_tokens=200,output_tokens=100")
-        conn.execute("DELETE FROM schema_migrations WHERE version=49")
+        conn.execute('ALTER TABLE context_exposures RENAME TO memory_exposures')
+        conn.execute('DROP TABLE context_capture_receipts')
+        conn.execute("DELETE FROM schema_migrations WHERE version IN (49,66)")
         conn.commit()
     upgraded = prepare()
     assert upgraded["ingest"]["inserted"] == upgraded["normalize"]["processed"] == 0

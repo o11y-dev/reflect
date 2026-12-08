@@ -57,3 +57,22 @@ def test_window_counts_exclude_undated_aggregate_usage_without_losing_records(tm
     assert result.coverage['undated_usage'] == 1
     assert result.totals['input_tokens'] == 300
     conn.close()
+
+
+def test_reasoning_only_explicit_zero_remains_an_observed_usage_record(tmp_path):
+    import json
+
+    from reflect.store.migrate import migrate
+    from reflect.store.sqlite import connect_sqlite
+    from reflect.views.measurements import build_measurements
+
+    with connect_sqlite(tmp_path/'reasoning.db') as conn:
+        migrate(conn)
+        conn.execute("INSERT INTO sessions(id,started_at,created_at,updated_at) VALUES('s','2026-12-08','now','now')")
+        conn.execute("INSERT INTO steps(id,session_id,seq,type,started_at,created_at,updated_at) VALUES('r','s',1,'llm_call','2026-12-08','now','now')")
+        attrs = json.dumps({'gen_ai.usage.reasoning_output_tokens':0,'reflect.usage.grain':'request'})
+        conn.execute("INSERT INTO llm_calls(id,step_id,session_id,raw_attrs_json,created_at,updated_at) VALUES('r','r','s',?,'now','now')",(attrs,))
+        result = build_measurements(conn,usage_only=True)
+        assert result.counts.request_usage_observations == result.counts.model_activity_records == 1
+        assert result.coverage['observed_usage'] == 1
+        assert result.totals['reasoning_tokens']==result.totals['output_tokens']==0

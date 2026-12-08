@@ -969,6 +969,22 @@ body:has(.ledger-dialog[open]){overflow:hidden}
 .usage-summary-table .usage-copy{margin:0}
 .usage-summary-table .usage-evidence{margin-top:6px}
 .usage-summary-table .usage-token-buckets{margin:6px 0}
+
+/* Shared lifetime comparison surfaces. */
+.comparison-controls,.comparison-paging { display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:12px 0; }
+.comparison-controls label { flex:1;min-width:190px;color:var(--text-2);font-size:12px; }
+.comparison-controls select { display:block;width:100%;margin-top:6px; }
+.comparison-paging button { border:1px solid var(--signal-2);background:var(--bg-2);color:var(--signal-2);padding:7px 10px;border-radius:6px;cursor:pointer; }
+.comparison-paging button:disabled { opacity:.4;cursor:default; }
+.comparison-scope { border-left:3px solid var(--signal-2);padding:8px 12px;margin-bottom:12px; }
+.comparison-scope p,.comparison-caveats,.comparison-evidence p { color:var(--text-2);font-size:12px;line-height:1.6; }
+.comparison-table td small { display:block;color:var(--text-3);font-size:10px;max-width:260px;white-space:normal; }
+.comparison-evidence-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px; }
+.comparison-evidence { min-width:0;border-top:2px solid var(--signal-2);padding-top:10px; }
+.comparison-evidence details { margin:10px 0; }
+.comparison-evidence pre,#cohort-baseline-agents pre { white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;max-height:360px;overflow:auto; }
+
+.stat-value-unavailable { font-size:20px;letter-spacing:normal; }
 /* ── Persistent report shell ─────────────────────────────── */
 .report-shell [hidden],.section-sidebar [hidden],#hdr-range[hidden]{display:none!important}
 .product-hero.view-intro{
@@ -3086,6 +3102,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
       </div>
       <button id="cmp-clear" class="compare-clear" type="button" title="Clear selection">Clear</button>
     </div>
+    <div class="comparison-paging"><button type="button" id="cmp-options-prev" disabled>Previous choices</button><span id="cmp-options-caption"></span><button type="button" id="cmp-options-next">More session choices</button></div>
     <div id="cmp-result"></div>
   </details>
 </div>
@@ -3119,7 +3136,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
       <div id="cohort-comparison-details"></div>
     </div>
     <div class="panel" style="margin-bottom:0">
-      <div class="panel-title">Baseline Agent Mix</div>
+      <div class="panel-title">Captured Context Profiles</div>
       <div id="cohort-baseline-agents"></div>
     </div>
   </div>
@@ -8827,13 +8844,190 @@ class SessionConversationPlayhead {
   syncSessionRoute();
   if (!document.getElementById('tab-sessions').classList.contains('active')) renderSessionList();
 })();
+/* Canonical comparison presentation shared by Sessions and Explore. */
+function comparisonNumber(value){
+  return value == null ? 'Unavailable' : Number(value).toLocaleString(undefined,{maximumFractionDigits:4});
+}
+function renderResourceComparison(data){
+  const display = comparisonNumber;
+  const distribution = metric => `${display(metric.median)} <small>n=${metric.sample_count}; ${metric.missing_count} unavailable<br>p25–p75 ${display(metric.p25)}–${display(metric.p75)}</small>`;
+  const rows = Object.values(data.metrics).map(metric => {
+    const delta = metric.absolute_delta;
+    const better = delta != null && (metric.direction === 'lower' ? delta < 0 : delta > 0);
+    const color = delta == null || metric.direction === 'descriptive' || delta === 0 ? 'var(--text-2)' : better ? 'var(--green)' : 'var(--red)';
+    const change = delta == null ? 'Unavailable' : `${delta > 0 ? '+' : ''}${display(delta)}${metric.percent_delta == null ? '' : ` (${metric.percent_delta > 0 ? '+' : ''}${display(metric.percent_delta)}%)`}`;
+    return `<tr><td>${escHtml(metric.label)} <small>${escHtml(metric.unit)}</small></td><td>${distribution(metric.reference)}</td><td>${distribution(metric.candidate)}</td><td style="color:${color}">${change}<small>${escHtml(metric.reason || '')}</small></td><td>${display(metric.reference.total)} / ${display(metric.candidate.total)}</td></tr>`;
+  }).join('');
+  const evidence = side => `<section class="comparison-evidence"><h4>${escHtml(side.label)} · ${side.member_count} sessions</h4><p>${Object.entries(side.counts).map(([name,count])=>`${escHtml(name.replaceAll('_',' '))}: ${count}`).join(' · ')}</p>${side.profiles.map(profile=>`<p><strong>${escHtml(profile.label)}</strong> · ${profile.member_count} members · capture ${escHtml(profile.coverage_state)}<br><code>${escHtml(profile.profile_id)}</code></p>`).join('')}${side.members.map(member=>{
+    const params = new URLSearchParams(currentParams()); params.set('tab','sessions'); params.set('session',member.session_id);
+    const rules = member.quality.breakdown.map(rule=>`<li>${escHtml(rule.id)} v${rule.version} · ${rule.available ? comparisonNumber(rule.earned) : 'Unavailable'} · ${escHtml(rule.summary || '')}</li>`).join('');
+    return `<details><summary>${escHtml(member.session_id)} · quality ${display(member.quality.score)} · ${display(member.quality.coverage_pct)}% coverage</summary><a href="?${escHtml(params.toString())}">Inspect session</a><p>Quality rules <code>${escHtml(member.quality.rules_fingerprint)}</code></p><ul>${rules}</ul><p>${escHtml(member.quality.reason || '')}</p><p>Observed artifacts: ${escHtml(JSON.stringify(member.context.observed_counts))}; other evidence: ${escHtml(JSON.stringify(member.context.other_counts))}</p><p>${member.context.warnings.map(escHtml).join(' ')}</p><details><summary>Source coverage receipts (${member.context.coverage_offset}–${member.context.coverage_offset+member.context.coverage.length} of ${member.context.coverage_receipt_count})</summary><pre>${escHtml(JSON.stringify(member.context.coverage,null,2))}</pre></details><details><summary>Context events ${member.context_offset}–${member.context_offset+member.context_events.length} of ${member.context_event_count}</summary><pre>${escHtml(JSON.stringify(member.context_events,null,2))}</pre></details><details><summary>Usage and reliability coverage</summary><pre>${escHtml(JSON.stringify({usage:member.usage,reliability:member.reliability},null,2))}</pre></details></details>`;
+  }).join('')}</section>`;
+  const total = Math.max(data.reference.member_count,data.candidate.member_count);
+  const offset = data.reference.offset, limit = data.reference.limit;
+  const moreContext = [...data.reference.members,...data.candidate.members].some(member=>member.context_event_count>member.context_offset+member.context_events.length || member.context.coverage_receipt_count>member.context.coverage_offset+member.context.coverage.length);
+  const contextOffset = [...data.reference.members,...data.candidate.members][0]?.context_offset || 0;
+  return `<div class="comparison-scope"><strong>Full lifetime of selected sessions</strong><p>Date filters select session starts in a UTC half-open window. Deltas compare candidate minus reference per-session medians. Totals are separate; reasoning is an output subset.</p><small>Published generation ${escHtml(data.generation)}</small></div><div class="analysis-table-scroll"><table class="data-table comparison-table"><thead><tr><th>Metric</th><th>Reference median</th><th>Candidate median</th><th>Delta</th><th>Eligible sample totals A / B</th></tr></thead><tbody>${rows}</tbody></table></div><p class="comparison-caveats">${data.warnings.map(escHtml).join(' ')}</p><div class="comparison-paging"><button type="button" data-member-offset="${Math.max(0,offset-limit)}" ${offset===0?'disabled':''}>Previous members</button><span>Members ${offset}–${Math.min(offset+limit,total)} of ${total} per side</span><button type="button" data-member-offset="${offset+limit}" ${offset+limit>=total?'disabled':''}>Next members</button><button type="button" data-context-offset="${Math.max(0,contextOffset-50)}" ${contextOffset===0?'disabled':''}>Previous context events</button><button type="button" data-context-offset="${contextOffset+50}" ${moreContext?'':'disabled'}>Next context events</button></div><div class="comparison-evidence-grid">${evidence(data.reference)}${evidence(data.candidate)}</div>`;
+}
+
+class DashboardComparisons {
+  constructor(){
+    this.sessionA = document.getElementById('cmp-a');
+    this.sessionB = document.getElementById('cmp-b');
+    this.sessionResult = document.getElementById('cmp-result');
+    this.cohortSummary = document.getElementById('cohort-comparison-summary');
+    this.cohortResult = document.getElementById('cohort-comparison-details');
+    this.contextSummary = document.getElementById('cohort-baseline-agents');
+    const params = currentParams();
+    this.a = params.get('cmpA') || ''; this.b = params.get('cmpB') || '';
+    this.cohort = params.get('cmpCohort') || ''; this.ref = params.get('cmpRef') || ''; this.cand = params.get('cmpCandidate') || '';
+    this.filters = this.membershipFilters(params); this.optionOffset = 0; this.optionsToken = 0;
+    this.tokens = {sessions:0,cohorts:0}; this.pages = {sessions:0,cohorts:0}; this.contextPages = {sessions:0,cohorts:0};
+    this.sessionA?.addEventListener('change',()=>{this.a=this.sessionA.value;this.selectSessions();});
+    this.sessionB?.addEventListener('change',()=>{this.b=this.sessionB.value;this.selectSessions();});
+    document.getElementById('cmp-clear')?.addEventListener('click',()=>{this.a='';this.b='';this.selectSessions();});
+    document.getElementById('cmp-options-prev')?.addEventListener('click',()=>{this.optionOffset=Math.max(0,this.optionOffset-50);this.refreshOptions(true);});
+    document.getElementById('cmp-options-next')?.addEventListener('click',()=>{this.optionOffset+=50;this.refreshOptions(true);});
+    for (const [mode,root] of [['sessions',this.sessionResult],['cohorts',this.cohortResult]]) root?.addEventListener('click',event=>{
+      const member = event.target.closest('[data-member-offset]'), context = event.target.closest('[data-context-offset]');
+      if (!member && !context) return;
+      if (member) { this.pages[mode]=Number(member.dataset.memberOffset); this.contextPages[mode]=0; }
+      if (context) this.contextPages[mode]=Number(context.dataset.contextOffset);
+      this.loadComparison(mode);
+    });
+    document.addEventListener('dashboard-filters-changed',event=>{
+      this.filters = this.membershipFilters(currentParams());
+      this.optionOffset=0;
+      this.refreshOptions(true);
+      this.loadComparison('sessions');
+    });
+    document.addEventListener('dashboard-route-changed',()=>{
+      const params=currentParams();
+      this.a=params.get('cmpA') || '';this.b=params.get('cmpB') || '';
+      this.cohort=params.get('cmpCohort') || '';this.ref=params.get('cmpRef') || '';this.cand=params.get('cmpCandidate') || '';
+      this.filters=this.membershipFilters(params);this.optionOffset=0;
+      this.pages={sessions:0,cohorts:0};this.contextPages={sessions:0,cohorts:0};
+      this.pinSessions();this.refreshOptions(true);this.loadComparison('sessions');
+    });
+    for (const id of ['session-compare','usage-diagnostics']) document.getElementById(id)?.addEventListener('toggle',()=>{
+      this.refreshOptions();
+      if(id==='session-compare') this.loadComparison('sessions');
+    });
+    this.pinSessions();
+    this.refreshOptions();
+    this.loadComparison('sessions');
+  }
+  membershipFilters(params){
+    const filters={};
+    const agents=params.get('agents') || params.get('agent');if(agents) filters.agent=agents;
+    const model=params.get('model');if(model && model!=='all') filters.model=model;
+    const range=params.get('range') || (params.get('session') || !D.sql_backed ? 'all' : D.range || '7d');
+    const days=range==='24h'?1:/^\d+d$/.test(range)?Number(range.slice(0,-1)):null;
+    if(days) filters.date_from=new Date(Date.now()-days*86400000).toISOString();
+    return filters;
+  }
+  available(){ return D.sql_backed && reportSupportsServerFiltering(); }
+  pinSessions(){
+    const options=this.options?.sessions || [];
+    for (const [select,selected] of [[this.sessionA,this.a],[this.sessionB,this.b]]) {
+      if (!select) continue;
+      const choices=new Map(options.map(session=>[session.id,`${session.id} · ${session.agent} · ${session.started_at || ''}`]));
+      if (selected && !choices.has(selected)) choices.set(selected,`${selected} · selected outside this page`);
+      select.innerHTML='<option value="">— select —</option>'+[...choices].map(([id,label])=>`<option value="${escHtml(id)}">${escHtml(label)}</option>`).join('');
+      select.value=selected;
+    }
+  }
+  save(){
+    updateUrlParams(params=>{
+      for (const [key,value] of [['cmpA',this.a],['cmpB',this.b],['cmpCohort',this.cohort],['cmpRef',this.ref],['cmpCandidate',this.cand]]) {
+        if (value) params.set(key,value); else params.delete(key);
+      }
+    });
+  }
+  selectSessions(){
+    this.pages.sessions=0; this.contextPages.sessions=0; this.pinSessions(); this.save(); this.loadComparison('sessions');
+  }
+  needsOptions(){
+    const params=currentParams(),tab=params.get('tab') || 'inbox';
+    return tab==='sessions' && document.getElementById('session-compare')?.open
+      || tab==='explore' && (params.get('view') || 'usage')==='usage'
+        && (document.getElementById('usage-diagnostics')?.open || params.get('cmpCohort'));
+  }
+  async refreshOptions(force=false){
+    if (!this.needsOptions()) return;
+    if (!this.available()) {
+      if (this.cohortSummary) this.cohortSummary.textContent='Connect to the local backend to compare canonical sessions and matched cohorts.';
+      return;
+    }
+    const key=JSON.stringify([this.filters,this.optionOffset,D.snapshot_completed_at]);
+    if (!force && this.optionKey===key) return;
+    this.optionKey=key;
+    const token=++this.optionsToken;
+    ++this.tokens.cohorts;
+    if (this.cohortResult) this.cohortResult.textContent='Loading matched cohort options…';
+    if (this.contextSummary) this.contextSummary.textContent='Loading captured context profiles…';
+    try {
+      const query=new URLSearchParams({...this.filters,offset:this.optionOffset,limit:50});
+      const options=await ledgerRequest('/api/session-comparison-cohorts?'+query);
+      if (token!==this.optionsToken) return;
+      this.options=options; this.pinSessions(); this.renderCohorts();
+      const prev=document.getElementById('cmp-options-prev'), next=document.getElementById('cmp-options-next');
+      if (prev) prev.disabled=this.optionOffset===0;
+      if (next) next.disabled=this.optionOffset+options.sessions.length>=options.session_count;
+      const caption=document.getElementById('cmp-options-caption');
+      if (caption) caption.textContent=`Session choices ${this.optionOffset}–${this.optionOffset+options.sessions.length} of ${options.session_count}. Selected IDs stay pinned across pages.`;
+      this.loadComparison('cohorts');
+    } catch(error){
+      if (token!==this.optionsToken) return;
+      this.optionKey=null;
+      if (this.cohortSummary) this.cohortSummary.textContent=error.message;
+      if (this.cohortResult) this.cohortResult.textContent='Comparison unavailable until discovery succeeds.';
+      if (this.contextSummary) this.contextSummary.textContent='Context profile options are unavailable.';
+    }
+  }
+  renderCohorts(){
+    if (!this.cohortSummary || !this.options) return;
+    if (!this.cohort && this.options.cohorts.length) this.cohort=this.options.cohorts[0].key;
+    const cohort=this.options.cohorts.find(item=>item.key===this.cohort);
+    if (cohort && !this.ref) this.ref=cohort.profiles[0]?.profile_id || '';
+    if (cohort && !this.cand) this.cand=cohort.profiles.find(profile=>profile.profile_id!==this.ref)?.profile_id || '';
+    const choices=(items,value,label,key)=>items.map(item=>`<option value="${escHtml(item[key])}" ${item[key]===value?'selected':''}>${escHtml(label(item))}</option>`).join('');
+    this.cohortSummary.innerHTML=`<p>Matched closed root sessions: ${this.options.eligible_sessions}. Agent, observed model and start-date filters select membership; metrics cover each session's full lifetime. Context profiles describe captured artifacts.</p><p>Exclusions: ${escHtml(JSON.stringify(this.options.excluded_counts))}</p><div class="comparison-controls"><label>Matched task cohort<select id="cohort-key" class="compare-select"><option value="">— select —</option>${choices(this.options.cohorts,this.cohort,item=>`${item.label} · ${item.member_count} sessions`,'key')}</select></label><label>Reference context<select id="cohort-reference" class="compare-select"><option value="">— select —</option>${choices(cohort?.profiles || [],this.ref,item=>`${item.label} · ${item.member_count} sessions`,'profile_id')}</select></label><label>Candidate context<select id="cohort-candidate" class="compare-select"><option value="">— select —</option>${choices(cohort?.profiles || [],this.cand,item=>`${item.label} · ${item.member_count} sessions`,'profile_id')}</select></label></div>`;
+    this.contextSummary.innerHTML=(cohort?.profiles || []).map(profile=>`<details><summary>${escHtml(profile.label)} · ${profile.member_count} sessions</summary><p>Exposure ${escHtml(profile.exposure)} · capture ${escHtml(profile.coverage_state)}</p><pre>${escHtml(JSON.stringify(profile.artifacts,null,2))}</pre><p>${profile.warnings.map(escHtml).join(' ')}</p></details>`).join('') || 'No eligible matched history. Exclusions explain missing evidence; no unknown profile is labelled unguided.';
+    document.getElementById('cohort-key')?.addEventListener('change',event=>{this.cohort=event.target.value;this.ref='';this.cand='';this.pages.cohorts=0;this.contextPages.cohorts=0;this.renderCohorts();this.save();this.loadComparison('cohorts');});
+    for (const [id,field] of [['cohort-reference','ref'],['cohort-candidate','cand']]) document.getElementById(id)?.addEventListener('change',event=>{this[field]=event.target.value;this.pages.cohorts=0;this.contextPages.cohorts=0;this.save();this.loadComparison('cohorts');});
+  }
+  async loadComparison(mode){
+    const token=++this.tokens[mode];
+    const root=mode==='sessions'?this.sessionResult:this.cohortResult;
+    if (!root) return;
+    const cohort=this.options?.cohorts?.find(item=>item.key===this.cohort);
+    const valid=mode==='sessions'?this.a && this.b && this.a!==this.b:cohort && this.ref!==this.cand && cohort.profiles.some(p=>p.profile_id===this.ref) && cohort.profiles.some(p=>p.profile_id===this.cand);
+    if (!valid) {root.textContent=mode==='sessions'?'Select two different sessions.':'Select two observed context profiles in one matched cohort. At least two profiles are needed.';return;}
+    if (!this.available()) {root.textContent='Comparisons require the local backend.';return;}
+    const body={mode,offset:this.pages[mode],limit:25,context_offset:this.contextPages[mode],...(mode==='sessions'?{session_a:this.a,session_b:this.b}:{cohort_key:this.cohort,reference_profile_id:this.ref,candidate_profile_id:this.cand,filters:this.filters})};
+    root.textContent='Loading canonical lifetime evidence…';
+    try {
+      const data=await ledgerRequest('/api/session-comparisons',{method:'POST',body});
+      if (token!==this.tokens[mode]) return;
+      if (mode==='cohorts' && this.options && data.generation!==this.options.generation) { this.refreshOptions(true); return; }
+      root.innerHTML=renderResourceComparison(data);
+    } catch(error){
+      if (token!==this.tokens[mode]) return;
+      root.textContent=error.message;
+      if (mode==='cohorts' && [404,409].includes(error.status)) this.refreshOptions(true);
+    }
+  }
+}
+var dashboardComparisons = new DashboardComparisons();
+function buildCohortComparison(){ dashboardComparisons?.refreshOptions(); }
 /* ════════════════════ EXPLORE: USAGE ════════════════════ */
 
 /* Stat row */
 function renderUsageSummary(){
   const usageTab = sqlTab('usage');
   const statDefs = [
-    { label:'Avg Quality',   value:Number(usageTab.avg_quality_score || 0).toFixed(1)+'%', sub:'current selection',              c:Number(usageTab.avg_quality_score || 0) > 70 ? 'var(--green)' : 'var(--yellow)' },
+    { label:'Avg Quality',   value:usageTab.avg_quality_score == null ? '<span class="stat-value-unavailable">Unavailable</span>' : Number(usageTab.avg_quality_score).toFixed(1)+'%', sub:'current selection',              c:Number(usageTab.avg_quality_score || 0) > 70 ? 'var(--green)' : 'var(--yellow)' },
     { label:'Sessions',      value:fmt(usageTab.unique_sessions || 0),  sub:isStaticDemo() ? 'Full illustrative sample' : D.measurements?.scope?.kind === 'event_window' ? String(D.measurements.scope.date_from || '').slice(0,10)+' — '+String(D.measurements.scope.date_to || '').slice(0,10) : String(usageTab.first_event_ts || '').slice(0,10)+' - now',   c:'var(--purple)' },
     { label:'Prompts',       value:fmt(usageTab.prompt_submits || 0),   sub:'user prompt submits',                   c:'var(--teal)' },
     { label:'Tool Calls',    value:fmt(usageTab.tool_calls || 0),       sub:String(usageTab.tool_to_prompt_ratio || '0.0')+':1 per prompt',  c:'var(--blue)' },
@@ -8928,105 +9122,6 @@ function formatSignedDelta(delta, suffix = ''){
   return `${sign}${value.toFixed(1)}${suffix}`;
 }
 
-function buildCohortComparison(){
-  const costUnit = String(sqlTab('usage').pricing_unit || 'usd').toUpperCase();
-  const summaryEl = document.getElementById('cohort-comparison-summary');
-  const detailsEl = document.getElementById('cohort-comparison-details');
-  const baselineEl = document.getElementById('cohort-baseline-agents');
-  if (!summaryEl || !detailsEl || !baselineEl) return;
-
-  const cohortTab = sqlTab('cohort_comparison');
-  const comparison = cohortTab.comparison;
-  const comparisonScopeCaption = `<caption style="caption-side:top;text-align:left;color:var(--text-2);font-size:12px;padding-bottom:10px"><strong>Full lifetime of matching sessions</strong>${D.measurements?.scope?.kind === 'event_window' ? ' · Includes activity outside the selected period; period totals count only events within it.' : ''}</caption>`;
-  if (comparison && comparison.primary && comparison.baseline) {
-    const primary = comparison.primary;
-    const baseline = comparison.baseline;
-    const deltas = comparison.deltas || {};
-    const metricRows = [
-      ['Sessions', fmt(primary.sessions), fmt(baseline.sessions), deltas.sessions],
-      ['Prompts', fmt(primary.prompts), fmt(baseline.prompts), deltas.prompts],
-      ['Tool Calls', fmt(primary.tool_calls), fmt(baseline.tool_calls), deltas.tool_calls],
-      ['Avg Quality', `${primary.avg_quality.toFixed(1)}%`, `${baseline.avg_quality.toFixed(1)}%`, deltas.avg_quality],
-      ['Failure Rate', `${primary.failure_rate_pct.toFixed(1)}%`, `${baseline.failure_rate_pct.toFixed(1)}%`, deltas.failure_rate_pct],
-      ['Tokens', fmt(primary.tokens), fmt(baseline.tokens), deltas.tokens],
-      ['Shell Runs', fmt(primary.shell_runs), fmt(baseline.shell_runs), deltas.shell_runs],
-      ['MCP Calls', fmt(primary.mcp_calls), fmt(baseline.mcp_calls), deltas.mcp_calls],
-    ];
-
-    summaryEl.innerHTML = `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">
-        <div class="compare-card compare-card-strong">
-          <div class="compare-kicker">Primary cohort</div>
-          <div class="compare-value">${escHtml(primary.label)}</div>
-          <div class="compare-copy">${fmt(primary.sessions)} sessions across ${fmt(primary.agents.length)} agent type${primary.agents.length === 1 ? '' : 's'}</div>
-        </div>
-        <div class="compare-card">
-          <div class="compare-kicker">Baseline</div>
-          <div class="compare-value">${escHtml(baseline.label)}</div>
-          <div class="compare-copy">${fmt(baseline.sessions)} sessions across ${fmt(baseline.agents.length)} agent type${baseline.agents.length === 1 ? '' : 's'}</div>
-        </div>
-        <div class="compare-card">
-          <div class="compare-kicker">Headline</div>
-          <div class="compare-value" style="color:${(deltas.avg_quality?.absolute || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${formatSignedDelta(deltas.avg_quality?.absolute || 0, ' pts')}</div>
-          <div class="compare-copy">quality delta, ${formatSignedDelta(deltas.failure_rate_pct?.absolute || 0, ' pts')} failure-rate delta</div>
-        </div>
-      </div>
-    `;
-    detailsEl.innerHTML = `<table class="tbl">${comparisonScopeCaption}<thead><tr><th>Metric</th><th style="text-align:right">${escHtml(primary.label)}</th><th style="text-align:right">${escHtml(baseline.label)}</th><th style="text-align:right">Delta</th></tr></thead><tbody>${
-      metricRows.map(([label, a, b, delta]) => `
-        <tr>
-          <td style="font-weight:600">${label}</td>
-          <td style="text-align:right">${a}</td>
-          <td style="text-align:right">${b}</td>
-          <td style="text-align:right;color:${(delta?.absolute || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${delta?.pct == null ? formatSignedDelta(delta?.absolute || 0) : `${formatSignedDelta(delta?.absolute || 0)} (${delta.pct > 0 ? '+' : ''}${delta.pct}%)`}</td>
-        </tr>
-      `).join('')
-    }</tbody></table>`;
-    baselineEl.innerHTML = (comparison.baseline_agents || []).length
-      ? `<table class="data-table">${comparisonScopeCaption}<thead><tr><th>Agent</th><th style="text-align:right">Sessions</th><th style="text-align:right">Tools</th><th style="text-align:right">Cost</th><th style="text-align:right">Quality</th></tr></thead><tbody>${
-          comparison.baseline_agents.map(agent => `
-            <tr>
-              <td style="font-weight:600">${escHtml(agent.name || 'unknown')}</td>
-              <td style="text-align:right">${fmt(agent.sessions || 0)}</td>
-              <td style="text-align:right">${fmt(agent.tools || 0)}</td>
-              <td style="text-align:right">${fmtCost(agent.total_cost_usd || agent.total_cost || 0)} ${escHtml(costUnit)}</td>
-              <td style="text-align:right">${Number(agent.avg_quality || 0).toFixed(1)}%</td>
-            </tr>
-          `).join('')
-        }</tbody></table>`
-      : `<div style="color:var(--text-3)">No baseline agent mix available.</div>`;
-    return;
-  }
-
-  const ranking = (cohortTab.agent_comparison || currentAgentComparison())
-    .slice()
-    .sort((a, b) => Number(b.sessions || 0) - Number(a.sessions || 0));
-  summaryEl.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
-      <div>
-        <div style="font-size:24px;font-weight:800;color:var(--signal-2)">Cross-agent comparison</div>
-        <div style="color:var(--text-2);margin-top:4px">Filter to one agent to compare that cohort against all other agents still in scope.</div>
-      </div>
-      <div style="font-size:13px;color:var(--text-3)">Current filters select the sessions; comparison totals cover their full lifetimes.</div>
-    </div>
-  `;
-  detailsEl.innerHTML = ranking.length
-    ? `<table class="tbl">${comparisonScopeCaption}<thead><tr><th>Agent</th><th style="text-align:right">Sessions</th><th style="text-align:right">Prompts</th><th style="text-align:right">Tools</th><th style="text-align:right">Cost</th><th style="text-align:right">Failures</th><th style="text-align:right">Quality</th></tr></thead><tbody>${
-        ranking.map(agent => `
-          <tr>
-            <td style="font-weight:600">${escHtml(agent.name || 'unknown')}</td>
-            <td style="text-align:right">${fmt(agent.sessions || 0)}</td>
-            <td style="text-align:right">${fmt(agent.prompts || 0)}</td>
-            <td style="text-align:right">${fmt(agent.tools || 0)}</td>
-            <td style="text-align:right">${fmtCost(agent.total_cost_usd || agent.total_cost || 0)} ${escHtml(costUnit)}</td>
-            <td style="text-align:right">${fmt(agent.failures || 0)}</td>
-            <td style="text-align:right">${Number(agent.avg_quality || 0).toFixed(1)}%</td>
-          </tr>
-        `).join('')
-      }</tbody></table>`
-    : `<div style="color:var(--text-3)">No comparison data available for the current report.</div>`;
-  baselineEl.innerHTML = `<div style="color:var(--text-3)">Apply an agent filter to unlock primary-vs-baseline comparison and keep session A/B below for drill-down.</div>`;
-}
 document.addEventListener('dashboard-filters-changed', event => {
   dashboardSelectedSessionId = event.detail?.selectedSessionId || dashboardSelectedSessionId || '';
   buildCohortComparison();
@@ -10506,201 +10601,6 @@ function renderToolsView(){
   buildCommandPatterns();
 }
 renderToolsView();
-
-/* ════════════════════ SESSION COMPARISON ════════════════════ */
-(function initSessionComparison(){
-  const selA = document.getElementById('cmp-a');
-  const selB = document.getElementById('cmp-b');
-  const result = document.getElementById('cmp-result');
-  const clearBtn = document.getElementById('cmp-clear');
-  const params = currentParams();
-
-  let selIdA = null, selIdB = null;
-  const initialA = params.get('cmpA');
-  const initialB = params.get('cmpB');
-  if (initialA) selIdA = initialA;
-  if (initialB) selIdB = initialB;
-
-  function availableSessions(){
-    return (filteredDashboardSessions || D.sessions || []).filter(session => !session._navigationOnly);
-  }
-
-  function findSessionById(sessionId){
-    if (!sessionId) return null;
-    return (D.sessions || []).find(s => (s.full_id || s.id) === sessionId || s.id === sessionId) || null;
-  }
-
-  function buildOptions(sel, excludeId){
-    const val = sel.value;
-    sel.innerHTML = '<option value="">— select —</option>';
-    availableSessions().forEach(s => {
-      const sid = s.full_id || s.id;
-      if(sid === excludeId) return;
-      const opt = document.createElement('option');
-      opt.value = sid;
-      opt.textContent = `${s.id}  ${s.created_at ? `  ${fmtWorkflowDate(s.created_at)}` : ''}  ${fmt(s.event_count)} events`;
-      if(String(sid)===String(val)) opt.selected = true;
-      sel.appendChild(opt);
-    });
-  }
-
-  function syncDropdowns(){
-    const availableIds = new Set(availableSessions().map(s => s.full_id || s.id));
-    if (selIdA && !availableIds.has(selIdA)) selIdA = null;
-    if (selIdB && !availableIds.has(selIdB)) selIdB = null;
-    selA.value = selIdA!==null?selIdA:'';
-    selB.value = selIdB!==null?selIdB:'';
-    buildOptions(selA, selIdB);
-    buildOptions(selB, selIdA);
-    if(selIdA!==null) selA.value=selIdA;
-    if(selIdB!==null) selB.value=selIdB;
-    updateUrlParams(urlParams => {
-      const sessionA = findSessionById(selIdA);
-      const sessionB = findSessionById(selIdB);
-      if (sessionA) urlParams.set('cmpA', sessionA.full_id || sessionA.id);
-      else urlParams.delete('cmpA');
-      if (sessionB) urlParams.set('cmpB', sessionB.full_id || sessionB.id);
-      else urlParams.delete('cmpB');
-    });
-  }
-
-  selA.addEventListener('change',()=>{
-    selIdA=selA.value||null;
-    syncDropdowns(); updateComparison();
-  });
-  selB.addEventListener('change',()=>{
-    selIdB=selB.value||null;
-    syncDropdowns(); updateComparison();
-  });
-  clearBtn.addEventListener('click',()=>{
-    selIdA=null; selIdB=null;
-    syncDropdowns(); updateComparison();
-  });
-
-  function updateComparison(){
-    const sessionA = findSessionById(selIdA);
-    const sessionB = findSessionById(selIdB);
-    if(!sessionA||!sessionB){ result.innerHTML=''; return; }
-    result.innerHTML = renderComparison(sessionA, sessionB);
-  }
-
-  document.addEventListener('dashboard-filters-changed', () => {
-    syncDropdowns();
-    updateComparison();
-  });
-
-  function deltaChip(a, b, lowerIsBetter){
-    if(!a && !b) return '';
-    const diff = b - a;
-    if(diff === 0) return '<span style="color:var(--text-3);font-size:11px">+/-0</span>';
-    const pctV = a ? Math.round(diff/a*100) : null;
-    const better = lowerIsBetter ? diff < 0 : diff > 0;
-    const color = better ? 'var(--green)' : 'var(--red)';
-    const sign = diff > 0 ? '+' : '';
-    const label = pctV !== null ? `${sign}${pctV}%` : (diff > 0 ? 'UP' : 'DOWN');
-    return `<span style="color:${color};font-size:12px;font-weight:600">${label}</span>`;
-  }
-
-  function cmpTbl(headers, rows){
-    const ths = headers.map((h,i) => `<th style="text-align:${i===0?'left':'right'};padding:7px 10px;font-size:12px;color:var(--text-3);font-weight:500;border-bottom:1px solid rgba(255,255,255,.07)">${h}</th>`).join('');
-    const trs = rows.map(cells => `<tr>${cells.map((c,i)=>`<td style="text-align:${i===0?'left':'right'};padding:6px 10px;font-size:13px;border-bottom:1px solid rgba(255,255,255,.04);white-space:nowrap">${c}</td>`).join('')}</tr>`).join('');
-    return `<table style="width:100%;border-collapse:collapse"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
-  }
-
-  function section(title, content){
-    return `<div style="margin-bottom:20px">
-      <div class="compare-section-title">${title}</div>
-      ${content}
-    </div>`;
-  }
-
-  function renderComparison(a, b){
-    const cA = 'var(--blue)', cB = 'var(--purple)';
-    const hA = `<span style="color:${cA};font-weight:700">A</span>`, hB = `<span style="color:${cB};font-weight:700">B</span>`;
-
-    function card(label, vA, vB, fmt2, lowerIsBetter){
-      const fvA = fmt2 ? fmt2(vA) : (typeof vA==='number' ? fmt(vA) : (vA||'--'));
-      const fvB = fmt2 ? fmt2(vB) : (typeof vB==='number' ? fmt(vB) : (vB||'--'));
-      const chip = (typeof vA==='number' && typeof vB==='number') ? deltaChip(vA,vB,lowerIsBetter) : '';
-      return `<div class="compare-metric-card">
-        <div style="font-size:11px;color:var(--signal-2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.07em;font-weight:900">${label}</div>
-        <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:2px">
-          <span style="font-size:14px;font-weight:600;color:${cA}">${fvA}</span>
-          ${chip}
-        </div>
-        <div style="font-size:14px;font-weight:600;color:${cB}">${fvB}</div>
-      </div>`;
-    }
-    const inA = a.input_tokens||0, inB = b.input_tokens||0;
-    const outA = a.output_tokens||0, outB = b.output_tokens||0;
-    const evA = a.event_count||1, evB = b.event_count||1;
-    const cards = [
-      card('Events',     a.event_count, b.event_count),
-      card('Duration',   a.duration_ms, b.duration_ms, fmtDur, true),
-      card('Failures',   a.failure_count, b.failure_count, null, true),
-      card('In Tokens',  inA, inB, fmt, true),
-      card('Out Tokens', outA, outB, fmt),
-      card('In/Event',   Math.round(inA/evA), Math.round(inB/evB), fmt, true),
-      card('Out/Event',  Math.round(outA/evA), Math.round(outB/evB), fmt),
-    ].join('');
-
-    const allCmds = [...new Set([...Object.keys(a.commands||{}), ...Object.keys(b.commands||{})])];
-    allCmds.sort((x,y) => ((b.commands[y]||0)+(a.commands[y]||0)) - ((b.commands[x]||0)+(a.commands[x]||0)));
-    const cmdRows = allCmds.slice(0,15).map(c => {
-      const cntA = a.commands[c]||0, cntB = b.commands[c]||0;
-      const chip = deltaChip(cntA, cntB);
-      const only = cntA===0 ? `<span style="color:${cB};font-size:10px">B only</span>` : cntB===0 ? `<span style="color:${cA};font-size:10px">A only</span>` : chip;
-      return [`<span style="color:var(--text-2)">${c}</span>`, cntA||'--', cntB||'--', only];
-    });
-    const cmdTbl = cmdRows.length
-      ? cmpTbl([`Command`, hA+' runs', hB+' runs', 'Delta'], cmdRows)
-      : '<span style="color:var(--text-3);font-size:12px">No command data</span>';
-
-    const allTools = [...new Set([...Object.keys(a.tool_p50||{}), ...Object.keys(b.tool_p50||{})])];
-    allTools.sort((x,y) => {
-      const deltaX = Math.abs((b.tool_p50||{})[x]||0) - Math.abs((a.tool_p50||{})[x]||0);
-      const deltaY = Math.abs((b.tool_p50||{})[y]||0) - Math.abs((a.tool_p50||{})[y]||0);
-      return deltaY - deltaX;
-    });
-    const latRows = allTools.slice(0,12).map(t => {
-      const p50A = (a.tool_p50||{})[t], p50B = (b.tool_p50||{})[t];
-      const chip = (p50A && p50B) ? deltaChip(p50A, p50B, true) : '';
-      return [t, p50A ? fmtDur(p50A) : '--', p50B ? fmtDur(p50B) : '--', chip,
-              a.tools[t]||'--', b.tools[t]||'--'];
-    });
-    const latTbl = latRows.length
-      ? cmpTbl(['Tool', hA+' p50', hB+' p50', 'Delta latency', hA+' calls', hB+' calls'], latRows)
-      : '<span style="color:var(--text-3);font-size:12px">No latency data</span>';
-
-    const allModels = [...new Set([...Object.keys(a.models||{}), ...Object.keys(b.models||{})])];
-    const modelRows = allModels.map(m => {
-      const mA = a.models[m]||0, mB = b.models[m]||0;
-      return [m.replace(/^claude-/,'').replace(/-\d{8}$/,''), mA||'--', mB||'--', deltaChip(mA,mB)];
-    });
-    const modelTbl = modelRows.length
-      ? cmpTbl(['Model', hA, hB, 'Delta'], modelRows)
-      : '<span style="color:var(--text-3);font-size:12px">No model data</span>';
-
-    return `
-      <div style="display:flex;gap:2px;margin-bottom:16px;font-size:12px">
-        <span style="background:${cA};color:#100903;padding:3px 12px;border-radius:5px 0 0 5px;opacity:.9;font-weight:600">A: ${a.id}</span>
-        <span style="background:${cB};color:#100903;padding:3px 12px;border-radius:0 5px 5px 0;opacity:.9;font-weight:600">B: ${b.id}</span>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px">${cards}</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
-        <div>
-          ${section('Commands -- runs per session', cmdTbl)}
-          ${section('Model usage', modelTbl)}
-        </div>
-        <div>
-          ${section('Tool latency -- p50 per session', latTbl)}
-        </div>
-      </div>`;
-  }
-
-  syncDropdowns();
-  updateComparison();
-})();
 /* ════════════════════ GRAPHS ════════════════════ */
 
 function presentGraphWidgets(panel, state, showData, message){

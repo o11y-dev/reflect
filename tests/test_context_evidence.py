@@ -109,6 +109,7 @@ def test_context_migration_keeps_lost_history_explicit(tmp_path):
 def _tool(conn, ident, name, output, *, status='ok'):
     conn.execute("INSERT INTO steps(id,session_id,seq,type,started_at,status,raw_attrs_json,created_at,updated_at) VALUES(?,'s',(SELECT COALESCE(MAX(seq),0)+1 FROM steps WHERE session_id='s'),'tool_call',?,'ok','{}',?,?)", (ident,NOW,NOW,NOW))
     conn.execute("INSERT INTO tool_calls(id,step_id,session_id,tool_name,status,output_preview_redacted,raw_attrs_json,created_at,updated_at) VALUES(?,?,'s',?,?,?,'{}',?,?)", (ident,ident,name,status,json.dumps(output),NOW,NOW))
+    conn.execute('UPDATE tool_calls SET raw_attrs_json=? WHERE id=?',(json.dumps({'reflect.tool.terminal':True,'reflect.tool.result_at':NOW}),ident))
 
 
 def test_actual_memory_reply_without_memory_record_is_observed_and_replays(conn):
@@ -165,7 +166,7 @@ def test_migration_recovers_retained_repeated_events_without_replaying_tokens(tm
         migrate(db)
     db.execute("INSERT INTO sessions(id,started_at,input_tokens,output_tokens,created_at,updated_at) VALUES('s',?1,120,20,?1,?1)",(NOW,))
     db.execute("INSERT INTO memories(id,scope,type,source,confidence,created_at,updated_at) VALUES('m','project','agent_instruction','native',1,?1,?1)",(NOW,))
-    attrs = json.dumps({'gen_ai.memory.id':'m','gen_ai.memory.type':'agent_instruction','gen_ai.memory.content_hash':'v1'})
+    attrs = json.dumps({'gen_ai.client.hook.event':'ContextExposure','gen_ai.memory.id':'m','gen_ai.memory.type':'agent_instruction','gen_ai.memory.content_hash':'v1'})
     for seq in (1,2):
         db.execute("INSERT INTO steps(id,session_id,seq,type,started_at,raw_attrs_json,created_at,updated_at) VALUES(?,'s',?,'memory_event',?,?,?,?)",(str(seq),seq,NOW,attrs,NOW,NOW))
     db.execute("INSERT INTO memory_exposures(memory_id,session_id,step_id,source,observed_at,created_at,updated_at) VALUES('m','s','2','native',?1,?1,?1)",(NOW,))
@@ -176,4 +177,227 @@ def test_migration_recovers_retained_repeated_events_without_replaying_tokens(tm
     assert any('coalesced' in reason for reason in profile.warnings)
     assert db.execute('SELECT input_tokens,output_tokens FROM sessions').fetchone() == (120,20)
     assert not db.execute('PRAGMA foreign_key_check').fetchall()
+    db.close()
+
+
+def test_skill_resource_read_is_captured_without_reading_current_files(conn):
+    from reflect.context_evidence import ContextEvidenceProjector, ContextEvidenceStore
+
+    _tool(conn,'skill-resource','skills__read',{'resource':'skill://example/SKILL.md','contents':'# Instructions\nRun the checks.'})
+    ContextEvidenceProjector(conn).refresh({'s'})
+    profile = ContextEvidenceStore(conn).profiles({'s'})['s']
+    assert profile.observed_counts == {'skill':1}
+    assert profile.artifacts[0]['artifact_id']=='skill://example/SKILL.md'
+    assert profile.artifacts[0]['content_hash']
+
+
+def test_unknown_context_time_cannot_establish_session_inheritance(conn):
+    from reflect.context_evidence import ContextEvidenceStore
+
+    conn.execute("INSERT INTO execution_units(id,session_id,source,started_at,ended_at,created_at,updated_at) VALUES('later','s','test','2026-12-08T11:00:00Z','2026-12-08T11:10:00Z',?1,?1)",(NOW,))
+    store = ContextEvidenceStore(conn)
+    store.record(source_event_id='unknown-time',session_id='s',source='native',artifact_id='i',kind='instruction',observed_at=NOW,scope='session',time_provenance='unavailable')
+    assert not store.observed_for_execution('later')
+    assert any('times are unavailable' in warning for warning in store.profiles({'s'})['s'].warnings)
+
+
+def test_rewritten_native_source_retracts_removed_exposures(tmp_path):
+    from reflect.store.ingest import ingest_codex_context_file
+    from reflect.store.normalize import normalize_pending_raw_events
+
+    path = tmp_path/'rollout.jsonl'
+    header = {'type':'session_meta','timestamp':NOW,'payload':{'id':'s','cwd':str(tmp_path)}}
+    body = {'type':'response_item','timestamp':NOW,'payload':{'type':'message','role':'user','content':[{'type':'input_text','text':f'# AGENTS.md instructions for {tmp_path}/AGENTS.md\n<INSTRUCTIONS>\nReal instructions\n</INSTRUCTIONS>'}]}}
+    path.write_text(json.dumps(header)+'\n'+json.dumps(body)+'\n')
+    db = connect_sqlite(tmp_path/'rewrite.db')
+    migrate(db)
+    ingest_codex_context_file(db,file_path=path)
+    normalize_pending_raw_events(db)
+    assert db.execute("SELECT COUNT(*) FROM context_exposures WHERE state='observed'").fetchone()[0]==1
+    body['payload']['content'][0]['text']='Quoted example only, no injected instructions.'
+    path.write_text(json.dumps(header)+'\n'+json.dumps(body)+'\n')
+    ingest_codex_context_file(db,file_path=path)
+    normalize_pending_raw_events(db)
+    assert db.execute("SELECT COUNT(*) FROM context_exposures WHERE state='observed'").fetchone()[0]==0
+    assert db.execute('SELECT COUNT(*) FROM llm_calls').fetchone()[0]==0
+    assert migrate(db)==[]
+    db.close()
+
+
+def test_real_instruction_hash_keeps_fenced_commands(tmp_path):
+    from reflect.context_artifacts import codex_context_exposures
+
+    def instruction(command):
+        return f'# AGENTS.md instructions for {tmp_path}/AGENTS.md\n<INSTRUCTIONS>\nRun:\n```sh\n{command}\n```\n</INSTRUCTIONS>'
+    a,b = (codex_context_exposures(instruction(command),workspace_root=tmp_path)[0] for command in ('pytest','ruff check .'))
+    assert a.content_hash != b.content_hash
+
+
+def test_pretool_reads_and_invalid_context_replies_do_not_prove_delivery(conn):
+    from reflect.context_evidence import ContextEvidenceProjector, ContextEvidenceStore
+
+    _tool(conn,'pre','Read',{'unused':True})
+    conn.execute("UPDATE tool_calls SET raw_attrs_json=?,input_preview_redacted=? WHERE id='pre'",(json.dumps({'gen_ai.client.hook.event':'PreToolUse'}),json.dumps({'file_path':'/project/skill/SKILL.md'})))
+    _tool(conn,'invalid','reflect_context',{})
+    ContextEvidenceProjector(conn).refresh({'s'})
+    profile = ContextEvidenceStore(conn).profiles({'s'})['s']
+    assert profile.observed_counts == {}
+    assert profile.other_counts == {'attempted':1}
+    assert profile.coverage == []
+
+
+def test_partial_reply_and_replaced_failure_do_not_keep_complete_receipts(conn):
+    from reflect.context_evidence import ContextEvidenceProjector, ContextEvidenceStore
+
+    _tool(conn,'reply','reflect_context',{'selected_skills':[{'skill_id':'skill','instructions':'Excerpt','content_hash':'full-version','instructions_truncated':True}]})
+    projector = ContextEvidenceProjector(conn)
+    projector.refresh({'s'})
+    profile = ContextEvidenceStore(conn).profiles({'s'})['s']
+    assert profile.coverage[0]['state']=='partial'
+    artifact = profile.artifacts[0]
+    assert artifact['content_hash'] != artifact['version_hash'] == 'full-version'
+    assert artifact['capture_state']=='partial'
+    conn.execute("UPDATE tool_calls SET status='error' WHERE id='reply'")
+    projector.refresh({'s'})
+    profile = ContextEvidenceStore(conn).profiles({'s'})['s']
+    assert profile.observed_counts=={}
+    assert profile.coverage==[]
+
+
+def test_upgrade_projects_retained_tool_replies_without_raw_reingestion(tmp_path):
+    from unittest.mock import patch
+
+    from reflect.context_evidence import ContextEvidenceStore
+    from reflect.store.migrate import load_migrations
+
+    db = connect_sqlite(tmp_path/'retained-reply.db')
+    with patch('reflect.store.migrate.load_migrations',return_value=[m for m in load_migrations() if m.version<=65]):
+        migrate(db)
+    db.execute("INSERT INTO sessions(id,started_at,created_at,updated_at) VALUES('s',?1,?1,?1)",(NOW,))
+    _tool(db,'delivery','reflect_context',{'memories':[{'id':'retained','content':'Actual delivery'}]})
+    db.commit()
+    assert db.execute('SELECT COUNT(*) FROM raw_events').fetchone()[0]==0
+    assert migrate(db)==[66]
+    assert ContextEvidenceStore(db).profiles({'s'})['s'].observed_counts=={'memory':1}
+    assert migrate(db)==[]
+    db.close()
+
+
+def test_native_context_decoder_upgrade_does_not_double_count_old_envelopes(tmp_path):
+    from reflect.store.ingest import (
+        SourceFingerprint,
+        SourceIngestionState,
+        _ingest_spans,
+        ingest_codex_context_file,
+    )
+    from reflect.store.normalize import normalize_pending_raw_events
+
+    path = tmp_path/'rollout.jsonl'
+    records = [{'type':'session_meta','timestamp':NOW,'payload':{'id':'s','cwd':str(tmp_path)}},
+        {'type':'response_item','timestamp':NOW,'payload':{'type':'message','role':'user','content':[{'type':'input_text','text':f'# AGENTS.md instructions for {tmp_path}/AGENTS.md\n<INSTRUCTIONS>\nRun tests.\n</INSTRUCTIONS>'}]}}]
+    path.write_text(''.join(json.dumps(row)+'\n' for row in records))
+    source = f'native_context:codex:{path}'
+    db = connect_sqlite(tmp_path/'decoder.db')
+    migrate(db)
+    old = [span for span in _iter_codex_context_spans(path) if span['attributes'].get('gen_ai.memory.id')]
+    for span in old:
+        span['attributes'].pop('reflect.time.provenance')
+    _ingest_spans(db,spans=old,source=source,source_type='native_context')
+    normalize_pending_raw_events(db)
+    SourceIngestionState(db).record(source,'native_context',SourceFingerprint.from_path(path),processed_offset_bytes=path.stat().st_size,checkpoint_tail_sha256='')
+    db.execute('UPDATE source_ingestion_state SET decoder_version=2 WHERE source_id=?',(source,))
+    db.commit()
+    ingest_codex_context_file(db,file_path=path)
+    normalize_pending_raw_events(db)
+    assert db.execute("SELECT COUNT(*) FROM context_exposures WHERE state='observed'").fetchone()[0]==1
+    ingest_codex_context_file(db,file_path=path)
+    normalize_pending_raw_events(db)
+    assert db.execute("SELECT COUNT(*) FROM context_exposures WHERE state='observed'").fetchone()[0]==1
+    db.close()
+
+
+def test_native_context_append_decodes_only_new_bytes(tmp_path,monkeypatch):
+    import reflect.store.ingest as ingest
+    from reflect.store.normalize import normalize_pending_raw_events
+
+    path = tmp_path/'rollout.jsonl'
+    path.write_text(json.dumps({'type':'session_meta','timestamp':NOW,'payload':{'id':'s','cwd':str(tmp_path)}})+'\n')
+    original = ingest._iter_codex_context_spans
+    offsets = []
+    def captured(path,**kwargs):
+        offsets.append(kwargs['start_offset'])
+        return original(path,**kwargs)
+    monkeypatch.setattr(ingest,'_iter_codex_context_spans',captured)
+    db = connect_sqlite(tmp_path/'append.db')
+    migrate(db)
+    ingest.ingest_codex_context_file(db,file_path=path)
+    normalize_pending_raw_events(db)
+    previous_size = path.stat().st_size
+    with path.open('a') as stream:
+        stream.write(json.dumps({'type':'response_item','timestamp':NOW,'payload':{'type':'message','role':'user','content':[{'type':'input_text','text':f'# AGENTS.md instructions for {tmp_path}/AGENTS.md\n<INSTRUCTIONS>\nLate instructions\n</INSTRUCTIONS>'}]}})+'\n')
+    ingest.ingest_codex_context_file(db,file_path=path)
+    normalize_pending_raw_events(db)
+    assert offsets == [0,previous_size]
+    assert db.execute("SELECT COUNT(*) FROM context_exposures WHERE state='observed'").fetchone()[0]==1
+    assert db.execute('SELECT COUNT(*) FROM context_capture_receipts').fetchone()[0]==2
+    db.close()
+
+
+def test_delivery_after_closed_execution_is_not_earlier_task_exposure(conn):
+    from reflect.context_evidence import ContextEvidenceStore
+
+    conn.execute("INSERT INTO steps(id,session_id,seq,type,started_at,created_at,updated_at) VALUES('dispatch','s',1,'tool_call','2026-12-08T09:00:00Z',?1,?1)",(NOW,))
+    conn.execute("INSERT INTO execution_units(id,session_id,source,started_at,ended_at,created_at,updated_at) VALUES('task','s','test','2026-12-08T09:00:00Z','2026-12-08T09:30:00Z',?1,?1)",(NOW,))
+    conn.execute("INSERT INTO execution_unit_steps(execution_unit_id,session_id,step_id,created_at) VALUES('task','s','dispatch',?)",(NOW,))
+    store = ContextEvidenceStore(conn)
+    store.record(source_event_id='late-reply',session_id='s',step_id='dispatch',source='reflect_context',artifact_id='m',kind='memory',observed_at=NOW)
+    assert not store.observed_for_execution('task')
+
+
+def test_paired_reply_uses_result_time_and_survives_a_late_invocation(conn):
+    from datetime import datetime
+
+    from reflect.context_evidence import ContextEvidenceStore
+    from reflect.store.ingest import _ingest_spans
+    from reflect.store.normalize import normalize_pending_raw_events
+
+    start = int(datetime.fromisoformat(NOW.replace('Z','+00:00')).timestamp()*1e9)
+    def ingest(ident,event,offset,**extra):
+        attrs = {'gen_ai.client.name':'codex','gen_ai.session.id':'s','gen_ai.client.tool_name':'reflect_context',
+                 'gen_ai.tool.call.id':'paired','gen_ai.client.hook.event':event,'gen_ai.client.status':'ok',**extra}
+        _ingest_spans(conn,spans=[{'name':event,'traceId':'trace','spanId':ident,
+            'start_time_ns':start+offset,'end_time_ns':start+offset,'attributes':attrs}],source='paired',source_type='otlp_traces_json')
+        assert normalize_pending_raw_events(conn)['failed']==0
+    ingest('pre','PreToolUse',0,**{'reflect.tool.terminal':False})
+    ingest('post','PostToolUse',60_000_000_000,**{'gen_ai.client.tool.output':json.dumps({'memories':[{'id':'delivered','content':'Actual reply'}]})})
+    row = conn.execute("SELECT observed_at FROM context_exposures WHERE state='observed'").fetchone()
+    assert row[0].startswith('2026-12-08T10:01:00')
+    ingest('late-pre','PreToolUse',1,**{'reflect.tool.terminal':False})
+    assert ContextEvidenceStore(conn).profiles({'s'})['s'].observed_counts=={'memory':1}
+
+
+def test_epoch_placeholder_does_not_establish_context_timing(conn):
+    from reflect.context_evidence import ContextEvidenceStore
+
+    store = ContextEvidenceStore(conn)
+    store.record(source_event_id='missing-time',session_id='s',source='native',artifact_id='instruction',kind='instruction',observed_at='1970-01-01T00:00:00Z',scope='session')
+    assert any('times are unavailable' in warning for warning in store.profiles({'s'})['s'].warnings)
+
+
+def test_recording_a_memory_artifact_does_not_prove_context_delivery(tmp_path):
+    from reflect.context_evidence import ContextEvidenceStore
+    from reflect.store.ingest import _ingest_spans
+    from reflect.store.normalize import normalize_pending_raw_events
+
+    db = connect_sqlite(tmp_path/'memory-write.db')
+    migrate(db)
+    _ingest_spans(db,spans=[{'name':'MemoryWrite','traceId':'trace','spanId':'write',
+        'start_time_ns':1796724000000000000,'end_time_ns':1796724000000000000,
+        'attributes':{'gen_ai.session.id':'s','gen_ai.client.name':'codex','gen_ai.client.hook.event':'MemoryWrite',
+                      'gen_ai.memory.id':'generated-memory','gen_ai.memory.type':'instruction'}}],source='memory',source_type='local_spans_jsonl')
+    assert normalize_pending_raw_events(db)['failed']==0
+    profile = ContextEvidenceStore(db).profiles({'s'})['s']
+    assert profile.observed_counts=={}
+    assert profile.other_counts=={'mentioned':1}
+    assert profile.exposure=='unknown'
     db.close()

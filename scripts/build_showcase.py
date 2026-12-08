@@ -336,7 +336,7 @@ def build_showcase() -> dict:
             "/api/loops": adapter.loops(kind=None, status=None, limit=100),
             "/api/skills": adapter.skills(status=None, include_stale=True, limit=100),
             "/api/explore/usage": build_dashboard_payload(temp / "sample.db", limit=100, lazy_heavy_tabs=True,
-                include_comparison=False, base_tab_names={"activity", "models", "costs", "usage_tools", "mcp"}),
+                base_tab_names={"activity", "models", "costs", "usage_tools", "mcp"}),
         }
         for view in ("tools", "graph", "context"):
             resources[f"/api/explore/{view}"] = build_explore_payload(temp / "sample.db", view)

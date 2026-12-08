@@ -326,6 +326,9 @@ module ownership, data flow, and architectural guardrails.
 ```bash
 reflect usage                         # current runtime usage
 reflect usage --global --period week # all matching local usage for seven days
+reflect compare options --json       # discover matched cohorts and full session IDs
+reflect compare sessions A B         # lifetime resources, quality and context evidence
+reflect compare cohorts KEY REF CAND --json # compare discovered context profiles
 reflect refresh --json               # explicit ingest and snapshot refresh
 reflect refresh --analysis-days 7    # bounded analysis, retaining all history
 reflect refresh --session SESSION_ID # explicitly refresh historical analysis
@@ -395,6 +398,27 @@ open the existing linked draft to review the difference.
 ### Shared local backend and asynchronous work
 
 The dashboard, CLI and MCP use the same authenticated local FastAPI service.
+
+Resource comparisons use `GET /api/session-comparison-cohorts` for discovery and
+read-only `POST /api/session-comparisons` for sessions or matched context cohorts.
+MCP exposes the same contracts as `reflect_comparison_options` and `reflect_compare`.
+Backend API version 2 separates model activity records from request, aggregate,
+and unclassified usage observations; `llm_calls` remains only a storage/export name.
+
+Automatic cohorts require closed root sessions with the same repository (or known
+workspace), agent, exact observed model, and one confident task archetype. Children,
+missing evidence and mixed tasks/models have explicit exclusion reasons. Date filters
+select session starts in a UTC half-open window; metrics cover entire session lifetimes.
+Deltas compare per-session medians, with sample sizes and totals reported separately.
+Missing token buckets, incomplete prices and incompatible quality evidence suppress
+unsupported deltas. Zero reference values never produce percentage changes.
+
+Context profiles describe observed instructions, memory and skill deliveries. Offers,
+attempts and mentions remain separate evidence. Source coverage receipts do not prove
+absence of hidden provider context, and historical coalescing or missing hashes/times
+remain uncertain. These comparisons establish neither causal savings nor semantic
+task success; strict verified outcomes remain in guidance efficiency. Use `--json`,
+`--offset`, `--limit` and `--context-offset` to inspect paginated evidence without the UI.
 Product commands start it automatically when needed. Reads use the last completed
 snapshot while a separate worker ingests and derives new evidence. Workflow
 reviews and saved drafts use a separate local state store, so a refresh does not

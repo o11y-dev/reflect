@@ -75,19 +75,25 @@ def codex_context_exposures(
 
     if not text:
         return ()
-    # Native envelopes can contain fenced instruction examples. Those are prose,
-    # not evidence of a delivered instruction artifact.
-    text = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1[^\n]*(?:\n|$)", "", text)
+    def quoted(start: int) -> bool:
+        fence = None
+        for line in text[:start].splitlines():
+            match = re.match(r'^ {0,3}(`{3,}|~{3,})',line)
+            if match:
+                marker = match[1][0]
+                fence = None if fence == marker else marker if fence is None else fence
+        return fence is not None
+
     home = (home_root or Path.home()).expanduser()
     exposures: list[ContextArtifactExposure] = []
 
     memory_match = re.search(
-        r"=+\s*MEMORY_SUMMARY BEGINS\s*=+\s*(.*?)\s*=+\s*MEMORY_SUMMARY ENDS\s*=+",
+        r"=+\s*MEMORY_SUMMARY BEGINS\s*=+(.*?)=+\s*MEMORY_SUMMARY ENDS\s*=+",
         text,
         flags=re.DOTALL,
     )
-    if memory_match:
-        content = memory_match.group(1).strip()
+    if memory_match and not quoted(memory_match.start()):
+        content = memory_match.group(1)
         path = home / ".codex" / "memories" / "memory_summary.md"
         exposures.append(
             ContextArtifactExposure(
@@ -101,15 +107,17 @@ def codex_context_exposures(
         )
 
     instruction_pattern = re.compile(
-        r"(?:\A|\n)# AGENTS\.md instructions for ([^\r\n]+)\s*\n+<INSTRUCTIONS>\s*\n?(.*?)\n?</INSTRUCTIONS>",
+        r"(?:\A|\n)# AGENTS\.md instructions for ([^\r\n]+)\s*\n+<INSTRUCTIONS>(.*?)</INSTRUCTIONS>",
         flags=re.DOTALL,
     )
     for match in instruction_pattern.finditer(text):
+        if quoted(match.start()):
+            continue
         raw_path = match.group(1).strip()
         path = Path(raw_path).expanduser()
         if path.name != "AGENTS.md":
             continue
-        content = match.group(2).strip()
+        content = match.group(2)
         scope = "project"
         try:
             path.relative_to(home / ".codex")

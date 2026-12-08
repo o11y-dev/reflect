@@ -592,8 +592,7 @@ def build_session_payload(db_path: Path, session_id: str) -> dict[str, object]:
         measurement=measurements["sessions"].get(session_id),
         quality_evidence=quality_evidence.get(session_id),
     )
-    quality_score = float(session_card["quality_score"] or 0)
-    reported_quality_score = quality_score if session_card["quality_available"] else 0.0
+    reported_quality_score = session_card["quality_score"]
     total_tokens = int(session_card["total_tokens"])
     navigation_cards = [
         session_card

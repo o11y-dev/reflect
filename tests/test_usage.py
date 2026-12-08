@@ -935,7 +935,7 @@ def test_period_activity_counts_events_not_lifetime_session_rollups(tmp_path, mo
 
         monkeypatch.setattr("reflect.dashboard_queries.datetime", FrozenDatetime)
         payload = build_dashboard_payload(tmp_path / "reflect.db", range_name="24h",
-            lazy_all_tabs=True, include_comparison=False)
+            lazy_all_tabs=True)
         overview = payload["sqlite"]["overview"]
         assert overview["prompt_count"] == 1
         assert overview["tool_call_count"] == 2

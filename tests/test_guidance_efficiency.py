@@ -83,7 +83,7 @@ def test_guidance_comparison_keeps_model_and_usage_evidence_separate():
         "reasoning_output": 5,
         "observed_cache_read_share_of_input": 0.8,
     }
-    assert result["guided"]["mean_input_tokens_per_model_call"] == 250
+    assert result["guided"]["mean_input_tokens_per_usage_observation"] == 250
     assert result["guided"]["verified_success_rate"] == 1
     assert result["guided"]["estimated_cost_per_verified_success_usd"] == 0.5
     assert result["unguided"]["mean_observed_tokens"] == 60
@@ -124,8 +124,8 @@ def test_guidance_comparison_keeps_model_and_usage_evidence_separate():
     partial = GuidanceEfficiencyService(conn).compare(
         repo_id="repo", task_archetype_id="review", model="model-a"
     )["guided"]
-    assert partial["cost_coverage"]["priced_calls"] == 2
-    assert partial["cost_coverage"]["complete_usage_calls"] == 1
+    assert partial["cost_coverage"]["priced_usage_observations"] == 2
+    assert partial["cost_coverage"]["complete_usage_observations"] == 1
     assert partial["estimated_cost_per_verified_success_usd"] is None
     assert partial["observed_estimated_cost_usd"] == 0.7
     conn.execute("UPDATE llm_calls SET estimated_cost_usd = 0, raw_attrs_json = '{}' WHERE id = 'g1'")
@@ -134,7 +134,7 @@ def test_guidance_comparison_keeps_model_and_usage_evidence_separate():
     )
     assert unpriced["guided"]["mean_estimated_cost_usd"] is None
     assert unpriced["guided"]["estimated_cost_per_verified_success_usd"] is None
-    assert unpriced["guided"]["unpriced_model_calls"] == 1
+    assert unpriced["guided"]["unpriced_usage_observations"] == 1
 
 
 def test_context_explosion_counts_cache_reads():
@@ -194,8 +194,8 @@ def test_model_only_conversation_rows_do_not_change_guidance_usage(model):
     )
     guided = result["guided"]
     assert guided["count"] == 1
-    assert guided["mean_model_calls"] == 1
-    assert guided["mean_input_tokens_per_model_call"] == 250
+    assert guided["mean_usage_observations"] == 1
+    assert guided["mean_input_tokens_per_usage_observation"] == 250
     assert guided["mean_estimated_cost_usd"] == 0.5
     conn.close()
 
@@ -225,7 +225,7 @@ def test_repeated_request_evidence_is_counted_once_in_guidance_comparison():
     guided = GuidanceEfficiencyService(conn).compare(
         repo_id="repo", task_archetype_id="review", model="model-a",
     )["guided"]
-    assert guided["mean_model_calls"] == 1
+    assert guided["mean_usage_observations"] == 1
     assert guided["mean_observed_tokens"] == 260
     assert guided["mean_estimated_cost_usd"] == 0.5
     conn.close()

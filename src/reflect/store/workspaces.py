@@ -30,6 +30,20 @@ PARENT_SESSION_ATTRIBUTE_KEYS = (
     "gen_ai.parent.session.id",
 )
 
+# Read-model evidence uses the same explicit lineage source as parent repair.
+# A missing parent row must not turn a known child into an independent root.
+CHILD_SESSION_EVIDENCE_SQL = """
+    COALESCE(s.parent_session_id IS NOT NULL
+      OR s.source_ref LIKE '%/agent-transcripts/%/subagents/%'
+      OR EXISTS(SELECT 1 FROM steps lineage INDEXED BY idx_steps_codex_spawn_lineage
+        WHERE lineage.session_id=s.id AND lineage.origin_kind='native_session'
+          AND CASE WHEN json_valid(lineage.raw_attrs_json) THEN
+            json_type(lineage.raw_attrs_json,'$."source.subagent.thread_spawn.parent_thread_id"')='text'
+          END AND NULLIF(trim(json_extract(lineage.raw_attrs_json,
+              '$."source.subagent.thread_spawn.parent_thread_id"')),'') IS NOT NULL),0)
+"""
+
+
 _SOURCE_SCORES = {
     "code.workspace.root": 360,
     "gen_ai.client.cwd": 340,

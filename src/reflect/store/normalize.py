@@ -585,6 +585,11 @@ def _upsert_tool_call(
     status: str,
     duration_ms: int | None,
 ) -> str:
+    from reflect.tool_outcomes import observed_tool_result
+
+    if observed_tool_result(attrs):
+        attrs = {**attrs,'reflect.tool.terminal':True,'reflect.tool.result_at':raw_event['received_at'] or raw_event['observed_at'],
+                 'reflect.tool.result_time_provenance':attrs.get('reflect.time.provenance') or 'observed'}
     logical_call_id = _logical_tool_call_id(attrs, raw_event["id"])
     if _is_codex_dispatch(attrs):
         # A generic Codex call_id is scoped by its session, but old/corrupt
@@ -656,7 +661,12 @@ def _upsert_tool_call(
             excluded.error_message_redacted,
             tool_calls.error_message_redacted
           ),
-          raw_attrs_json = json_patch(tool_calls.raw_attrs_json, excluded.raw_attrs_json),
+          raw_attrs_json = CASE
+            WHEN json_extract(tool_calls.raw_attrs_json, '$."reflect.tool.result_at"') IS NOT NULL
+              AND json_extract(excluded.raw_attrs_json, '$."reflect.tool.result_at"') IS NULL
+            THEN json_set(json_patch(tool_calls.raw_attrs_json, excluded.raw_attrs_json),
+                          '$."reflect.tool.terminal"', json('true'))
+            ELSE json_patch(tool_calls.raw_attrs_json, excluded.raw_attrs_json) END,
           updated_at = excluded.updated_at
         """,
         (
@@ -933,16 +943,18 @@ def _insert_memory_record(
             timestamp,
         ),
     )
-    from reflect.context_evidence import ContextEvidenceStore
+    from reflect.context_evidence import ContextEvidenceStore, context_event_state
 
     source_name = str(attrs.get("gen_ai.memory.source") or "opentelemetry_hook")
     ContextEvidenceStore(conn).record(
         source_event_id=step_id, source_key='canonical-memory', session_id=session_id,
+        state=context_event_state(attrs,str(raw_event['event_type'])),
         step_id=step_id, memory_id=str(memory_id), artifact_id=str(memory_id),
-        kind='instruction' if attrs.get('gen_ai.memory.type') in {'agent_instruction', 'codex_instruction'} else 'memory',
+        kind='instruction' if attrs.get('gen_ai.memory.type') in {'agent_instruction', 'codex_instruction', 'instruction'} else 'memory',
         source=source_name, content_hash=attrs.get('gen_ai.memory.content_hash'),
         observed_at=str(attrs.get('gen_ai.memory.last_seen_at') or raw_event['observed_at']),
         scope='session' if source_name == 'codex_session_context' else 'step',
+        time_provenance=str(attrs.get('reflect.time.provenance') or 'observed'),
     )
 
 
@@ -1310,7 +1322,7 @@ def _normalize_pending_batch(
                     from reflect.context_evidence import ContextEvidenceStore
 
                     ContextEvidenceStore(conn).record_coverage(
-                        session_id=session_id, source_key=str(row['source_id']),
+                        session_id=session_id, source_key=str(row['source_id'])+str(attrs.get('reflect.context.coverage.source_suffix') or ''),
                         declared_scope=str(attrs['reflect.context.coverage.scope']),
                         decoder_version=int(attrs['reflect.context.coverage.decoder_version']),
                         checkpoint=str(attrs['reflect.context.coverage.checkpoint']),
