@@ -1,44 +1,4 @@
 /* ════════════════════ SESSION BROWSER ════════════════════ */
-function renderSessionMissionBadge(session){
-  const mission = session.mission || {label:'Unknown', state:'unknown', reason:'No clear work category in captured user requests.'};
-  const inferred = mission.state === 'inferred' ? ' · inferred' : '';
-  return `<span class="sb-mission-badge" title="${escHtml(mission.reason || '')}" aria-label="Mission: ${escHtml(mission.label)}${inferred}"><span>Mission</span> ${escHtml(mission.label)}${inferred}</span>`;
-}
-
-function renderAgentMissions(record){
-  if (!record || !record.sessions) return '<p class="session-ledger-empty">No sessions match these filters for this agent.</p>';
-  return `<p class="inbox-copy">${fmt(record.sessions)} sessions · current filters. Each session counts once, including Mixed and Unknown.</p>
-    <p class="inbox-copy">Inferred locally from up to 8 captured user requests per session. Categories describe work, not verified objectives.</p>
-    <table class="mission-breakdown"><thead><tr><th>Mission</th><th>Share of sessions</th><th>Sessions</th></tr></thead><tbody>${record.categories.map(row =>
-      `<tr><th scope="row">${escHtml(row.label)}</th><td><div class="mission-share"><progress max="100" value="${Number(row.share_pct) || 0}" aria-label="${escHtml(row.label)} share"></progress><span>${pct(row.sessions, record.sessions)}</span></div></td><td>${fmt(row.sessions)}</td></tr>`
-    ).join('')}</tbody></table>`;
-}
-
-async function openAgentMissions(agent){
-  const request = {kind:'agent-missions', id:agent};
-  ledgerDialog.inspection = request;
-  openLedgerDialog({title:formatAgentLabel(agent), subtitle:'Missions', body:'<p role="status">Loading mission categories…</p>'});
-  const url = new URL('/api/explore/missions', window.location.href);
-  // Agent detail covers the filtered history, independently of the selected session.
-  for (const key of ['q','model','status','range']) {
-    const value = currentParams().get(key);
-    if (value) url.searchParams.set(key, value);
-  }
-  if (!url.searchParams.has('range')) url.searchParams.set('range', document.getElementById('filter-range')?.value || D.range || 'all');
-  url.searchParams.set('agents', agent);
-  try {
-    const payload = await ledgerRequest(url.toString());
-    if (!ledgerDialog.open || ledgerDialog.inspection !== request) return;
-    const record = (payload.missions?.agents || []).find(row => row.agent === agent);
-    ledgerDialogBody.innerHTML = renderAgentMissions(record);
-    if (payload.publication?.state === 'stale') ledgerDialogBody.insertAdjacentHTML('afterbegin', '<p class="inbox-copy" role="status">Showing the last completed category breakdown while the snapshot refreshes.</p>');
-  } catch (error) {
-    if (!ledgerDialog.open || ledgerDialog.inspection !== request) return;
-    ledgerDialogBody.innerHTML = `<p role="status">${escHtml(error.message)}</p><button type="button" class="ledger-button" data-mission-retry>Retry categories</button>`;
-    ledgerDialogBody.querySelector('[data-mission-retry]')?.addEventListener('click', () => openAgentMissions(agent));
-  }
-}
-
 function sessionListIdentity(session){
   const label = [session.native_title, session.title, session.first_prompt]
     .map(value => String(value || '').trim().replace(/\s+/g, ' '))
@@ -154,6 +114,7 @@ class SessionConversationPlayhead {
     });
     if (this.scroller && this.rows.length) {
       this.scroller.addEventListener('scroll', () => this.scheduleConversationSync(), {passive: true, signal});
+      window.addEventListener('scroll', () => this.scheduleConversationSync(), {passive: true, signal});
     }
     const initialPoint = this.initialConversationIndex === null
       ? 0
@@ -258,20 +219,28 @@ class SessionConversationPlayhead {
     if (options.scroll) this.scrollToConversationEvent(point.conversationIndex, options.behavior || 'auto');
   }
 
+  usesPageScrolling() {
+    return window.matchMedia?.('(max-width:720px)').matches || false;
+  }
+
   scrollToConversationEvent(conversationIndex, behavior) {
     if (!this.scroller) return;
     const row = this.rows.find(item => Number(item.dataset.conversationEventIndex) === conversationIndex);
     if (!row) return;
     const group = row.closest('details');
     if (group && !group.open) group.open = true;
+    const finalBehavior = this.reducedMotion ? 'auto' : behavior;
+    this.programmaticScrollUntil = performance.now() + (finalBehavior === 'smooth' ? 520 : 100);
+    if (this.usesPageScrolling()) {
+      row.scrollIntoView({block:'center', behavior:finalBehavior});
+      return;
+    }
     const scrollerBounds = this.scroller.getBoundingClientRect();
     const rowBounds = row.getBoundingClientRect();
     const targetTop = this.scroller.scrollTop
       + rowBounds.top
       - scrollerBounds.top
       - Math.max(0, (this.scroller.clientHeight - rowBounds.height) / 2);
-    const finalBehavior = this.reducedMotion ? 'auto' : behavior;
-    this.programmaticScrollUntil = performance.now() + (finalBehavior === 'smooth' ? 520 : 100);
     this.scroller.scrollTo({top: Math.max(0, targetTop), behavior: finalBehavior});
   }
 
@@ -285,7 +254,9 @@ class SessionConversationPlayhead {
 
   syncFromConversation() {
     if (!this.scroller || !this.rows.length) return;
-    const scrollerBounds = this.scroller.getBoundingClientRect();
+    const scrollerBounds = this.usesPageScrolling()
+      ? {top:0, bottom:window.innerHeight, height:window.innerHeight}
+      : this.scroller.getBoundingClientRect();
     const center = scrollerBounds.top + scrollerBounds.height / 2;
     let nearestPoint = null;
     let nearestDistance = Number.POSITIVE_INFINITY;
@@ -429,6 +400,13 @@ class SessionConversationPlayhead {
   const filterState = readFilters(params);
 
   document.addEventListener('keydown', event => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === 'k'
+      && !document.getElementById('dashboard-scope').hidden && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+      return;
+    }
     const session = selectedIdx === null ? null : sessions[selectedIdx];
     if (detailView.hidden || !document.getElementById('tab-sessions').classList.contains('active') || !session || session._detailTab !== 'conversation') return;
     const target = event.target;
@@ -507,6 +485,7 @@ class SessionConversationPlayhead {
     const activeTab = document.querySelector('.tab[aria-selected=true]')?.dataset.tab;
     if (activeTab === 'explore') publishExploreMatchingCount();
     if (activeTab) updateDashboardViewScope(activeTab);
+    if (activeTab === 'sessions' && !detailView.hidden) syncSessionRoute({refreshNavigation:false});
     updateAgentPills();
     renderFilterChips();
   }
@@ -537,18 +516,19 @@ class SessionConversationPlayhead {
   let navigationState = '';
   function presentNavigationStatus(state, message = ''){
     navigationState = state;
-    const status = document.getElementById('session-list-status');
     const busy = state === 'loading';
     listView.setAttribute('aria-busy', String(busy));
-    status.hidden = !state;
-    status.textContent = message;
-    if (state === 'error') {
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'ledger-button';
-      retry.textContent = 'Retry';
-      retry.addEventListener('click', refreshSessionNavigation);
-      status.append(' ', retry);
+    for (const status of [document.getElementById('session-list-status'), document.getElementById('session-navigation-status')].filter(Boolean)) {
+      status.hidden = !state;
+      status.textContent = message;
+      if (state === 'error') {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'ledger-button';
+        retry.textContent = 'Retry';
+        retry.addEventListener('click', refreshSessionNavigation);
+        status.append(' ', retry);
+      }
     }
   }
 
@@ -656,10 +636,11 @@ class SessionConversationPlayhead {
     });
   }
 
-  function syncSessionRoute({restoreFocus = false} = {}){
+  function syncSessionRoute({restoreFocus = false, refreshNavigation = true} = {}){
     const route = currentParams();
     const onSessions = document.getElementById('tab-sessions').classList.contains('active');
     const id = route.get('session') || '';
+    if (id) focusedSessionId = id;
     dashboardSelectedSessionId = id;
     const filters = readFilters(route);
     Object.assign(filterState, filters);
@@ -689,7 +670,7 @@ class SessionConversationPlayhead {
     renderSessionList();
     renderSessionDetail(selectedIdx === null ? null : sessions[selectedIdx]);
     if (!id) updateDashboardHeaderRange(!reportSupportsServerFiltering() || publishedNavigationUrl === navigationUrl() ? publishedDates : {});
-    if (!id && reportSupportsServerFiltering()) {
+    if (refreshNavigation && reportSupportsServerFiltering()) {
       if (publishedNavigationUrl !== navigationUrl()) refreshSessionNavigation();
       else if (navigationState && !D._navigationRefreshPending) {
         listEl.hidden = false;
@@ -715,19 +696,27 @@ class SessionConversationPlayhead {
     }
     const button = event.target.closest('[data-session-id]');
     if (!button) return;
-    focusedSessionId = button.dataset.sessionId;
-    sessionListScroll = {page:window.scrollY, table:listEl.querySelector('.analysis-table-scroll')?.scrollLeft || 0};
+    openSession(button.dataset.sessionId);
+  });
+
+  function openSession(id){
+    const fromList = !listView.hidden;
+    focusedSessionId = id;
+    if (fromList) sessionListScroll = {page:window.scrollY, table:listEl.querySelector('.analysis-table-scroll')?.scrollLeft || 0};
     updateUrlParams(values => {
       values.set('tab', 'sessions');
       values.set('range', filterState.range);
       values.set('session', focusedSessionId);
       values.delete('evidence');
-    }, {mode:'push', state:{sessionOpenedFromList:true}});
+    }, {mode:'push', state:{sessionOpenedFromList:fromList}});
     updateDashboardViewScope('sessions');
     syncSessionRoute();
     detailView.scrollIntoView({block:'start', behavior:'instant'});
-    returnButton.focus({preventScroll:true});
-  });
+    if (fromList) returnButton.focus({preventScroll:true});
+    else if (window.matchMedia('(max-width:1100px)').matches) document.querySelector('.session-navigation-toggle')?.focus({preventScroll:true});
+    else document.querySelector('#session-navigation-list [aria-current="page"]')?.focus({preventScroll:true});
+  }
+
 
   document.getElementById('session-explore').hidden = isStaticDemo() || !D.sql_backed;
   document.getElementById('session-explore').addEventListener('click', () => activateTab('explore', {view:'usage', focusButton:true}));
@@ -835,6 +824,30 @@ class SessionConversationPlayhead {
     });
   }
 
+  const sessionNavigation = document.getElementById('session-navigation');
+  const searchShortcut = document.querySelector('.session-search-field kbd');
+  if (searchShortcut && /Mac|iPhone|iPad/.test(navigator.platform)) searchShortcut.textContent = '⌘ K';
+  const navigationToggle = document.getElementById('session-navigation-toggle');
+  navigationToggle.addEventListener('click', () => {
+    const open = navigationToggle.getAttribute('aria-expanded') !== 'true';
+    sessionNavigation.classList.toggle('is-open', open);
+    navigationToggle.setAttribute('aria-expanded', String(open));
+  });
+  document.getElementById('session-navigation-list').addEventListener('click', event => {
+    const branch = event.target.closest('[data-session-branch]');
+    if (branch) {
+      expandedSessionGroups.set(branch.dataset.sessionBranch, branch.getAttribute('aria-expanded') !== 'true');
+      renderSessionList();
+      return;
+    }
+    const session = event.target.closest('[data-session-nav-id]');
+    if (!session) return;
+    sessionNavigation.classList.remove('is-open');
+    navigationToggle.setAttribute('aria-expanded', 'false');
+    openSession(session.dataset.sessionNavId);
+  });
+
+
   function filteredSessions(){
     const serverFiltered = D.sql_backed && reportSupportsServerFiltering() && !D._unfilteredNavigation;
     const searchText = filterState.q.toLowerCase();
@@ -902,6 +915,43 @@ class SessionConversationPlayhead {
       detail: { sessions: filteredDashboardSessions.slice(), hasFilters, selectedSessionId: dashboardSelectedSessionId, filters: {...filterState, agents:[...filterState.agents]} }
     }));
     renderSessionTable(filtered, hasFilters);
+    renderSessionNavigation(filtered);
+  }
+
+  function renderSessionNavigation(filtered){
+    const list = document.getElementById('session-navigation-list');
+    if (!list) return;
+    document.getElementById('session-navigation-count').textContent = listHead.textContent;
+    const byId = new Map(filtered.map(session => [session.full_id || session.id, session]));
+    const ancestors = new Set();
+    let parent = byId.get(dashboardSelectedSessionId)?.parent_session_id;
+    while (parent && !ancestors.has(parent)) {
+      ancestors.add(parent);
+      parent = byId.get(parent)?.parent_session_id;
+    }
+    const rows = sessionTableRows(filtered, id => expandedSessionGroups.get(id) ?? ancestors.has(id));
+    const navigationName = session => [sessionListIdentity(session).title, formatAgentLabel(session.agent), session.repo, sessionActivityLabel(session)].filter(Boolean).join(', ');
+    const nameCounts = new Map();
+    for (const {session} of rows) {
+      const name = navigationName(session);
+      nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
+    }
+    list.innerHTML = rows.filter(row => !row.session.runtime_only).map(({session, depth, childCount, expanded}) => {
+      const id = session.full_id || session.id;
+      const title = sessionListIdentity(session).title;
+      const name = navigationName(session);
+      const accessibleName = nameCounts.get(name) > 1 ? `${name}, Session ${id}` : name;
+      const context = session.navigation_context ? 'Parent shown for context' : session.parent_session_id ? 'Child session' : '';
+      return `<div class="session-navigation-row" style="--session-depth:${Math.min(depth, 6)}">
+        <button type="button" class="session-navigation-item" data-session-nav-id="${escHtml(id)}" aria-label="${escHtml(accessibleName)}"${id === dashboardSelectedSessionId ? ' aria-current="page"' : ''}>
+          <span class="session-navigation-title">${escHtml(title)}</span>
+          <span class="session-navigation-meta"><span>${escHtml(formatAgentLabel(session.agent))}</span><time>${escHtml(sessionActivityLabel(session))}</time></span>
+          ${session.repo ? `<span class="session-navigation-project">${escHtml(session.repo)}</span>` : ''}
+          ${context ? `<span class="session-navigation-project">${escHtml(context)}</span>` : ''}
+        </button>
+        ${childCount ? `<button type="button" class="session-branch-toggle" data-session-branch="${escHtml(id)}" aria-expanded="${expanded}" aria-label="${expanded ? 'Hide' : 'Show'} ${childCount} child sessions for ${escHtml(title)}">${childCount} child session${childCount === 1 ? '' : 's'}</button>` : ''}
+      </div>`;
+    }).join('') || '<p class="session-ledger-empty">No matching conversations are loaded.</p>';
   }
 
   function renderSessionTable(filtered, hasFilters){
@@ -990,16 +1040,15 @@ class SessionConversationPlayhead {
       session._linkedEvidenceId = linkedEvidenceId;
       session._detailTab = 'evidence';
     }
-    const activeDetailTab = session._detailTab || 'summary';
+    const activeDetailTab = session._detailTab || 'conversation';
 
     let headerHtml = `<div class="sb-detail-header">
       <div class="sb-detail-header-row">
         <h3 class="sb-detail-title">${escHtml(sessionListIdentity(session).title)}</h3>
-        <button type="button" class="sb-detail-agent-badge" data-agent-missions="${escHtml(session.agent || 'unknown')}" style="background:${agentColor}" aria-label="View ${escHtml(agentName)} mission categories" aria-haspopup="dialog">${escHtml(agentName)} ↗</button>
-        ${renderSessionMissionBadge(session)}
+        <div class="sb-detail-agent-badge" style="background:${agentColor}">${escHtml(agentName)}</div>
         ${session.primary_model ? `<div class="sb-detail-model">${escHtml(session.primary_model)}</div>` : ''}
       </div>
-      <div class="sb-detail-sid" translate="no">${escHtml(session.full_id || session.id)}</div>
+      <div class="session-header-metadata"><div class="sb-detail-sid" translate="no">${escHtml(session.full_id || session.id)}</div>
       ${session._navigationOnly || (session.usage_state || session.derived_state) === 'preparing' ? '' : `<div class="sb-detail-stats">
         <span>Duration: <strong>${fmtDur(session.duration_ms)}</strong></span>
         <span>Events: <strong>${fmt(session.event_count || 0)}</strong></span>
@@ -1010,20 +1059,20 @@ class SessionConversationPlayhead {
           ? `<span title="Cost basis: ${escHtml(session.pricing_source || sqlTab('usage').pricing_source || 'unknown')}">Cost: <strong>${fmtCost(sessionCost)} ${escHtml(sessionUnit)}</strong></span>`
           : `<span title="${escHtml(detailCostPresentation.reason)}">Cost: <strong>${escHtml(detailCostPresentation.label)}</strong></span>`}
         ${session.failure_count > 0 ? `<span style="color:var(--red)">Failures: <strong>${session.failure_count}</strong></span>` : ''}
-      </div>`}
+      </div>`}</div>
       ${D._navigationFromCache && !session._navigationOnly ? `<p class="inbox-copy">Summary from ${escHtml(navigationSnapshotLabel())}.</p>` : ''}
       ${session._retainedUsage ? `<p class="inbox-copy" role="status">Showing observed usage from ${escHtml(new Date(session._usageLoadedAt).toLocaleString())}. Updated usage is pending.</p>` : ''}
       ${session._navigationOnly ? '<p class="inbox-copy">Session summary unavailable. Captured activity is loaded separately.</p>' : ''}
       ${session.derived_state === 'preparing' ? '<p class="inbox-copy" role="status">Captured activity available; analysis is refreshing. <button type="button" class="ledger-button" data-session-retry>Retry analysis</button></p>' : ''}
       ${session.derived_state === 'historical_pending' ? `<p class="inbox-copy" role="status">${escHtml(session.analysis_pending_reason || 'Historical analysis is pending. Run reflect refresh --session with this session ID.')}</p>` : ''}
-      <div class="feedback-row" aria-label="Record session outcome">
+      ${activeDetailTab === 'summary' ? `<div class="feedback-row" aria-label="Record session outcome">
         <span class="feedback-label">Outcome</span>
         <button type="button" class="ledger-button" data-session-feedback="good">Good</button>
         <button type="button" class="ledger-button" data-session-feedback="bad">Bad</button>
         <button type="button" class="ledger-button" data-session-feedback="no-change-correct">No change was correct</button>
         <button type="button" class="ledger-button" data-session-feedback="corrected">Corrected</button>
         <span class="inbox-copy" data-feedback-status></span>
-      </div>
+      </div>` : ''}
       ${tokenNote ? `<div class="sb-detail-model" style="margin-top:8px">${escHtml(tokenNote)}</div>` : ''}
     </div>`;
 
@@ -1040,8 +1089,8 @@ class SessionConversationPlayhead {
     const timelineHtml = renderConversationThread(session, conversation, sessionStartTs, isActivityType);
 
     const detailTabsHtml = `<div class="sb-detail-tabs">
-      <button type="button" class="sb-detail-tab${activeDetailTab === 'summary' ? ' active' : ''}" data-tab="summary">Summary</button>
-      <button type="button" class="sb-detail-tab${activeDetailTab === 'conversation' ? ' active' : ''}" data-tab="conversation">Conversation</button>
+      <button type="button" class="sb-detail-tab${activeDetailTab === 'conversation' ? ' active' : ''}" data-tab="conversation" aria-pressed="${activeDetailTab === 'conversation'}">Conversation</button>
+      <button type="button" class="sb-detail-tab${activeDetailTab === 'summary' ? ' active' : ''}" data-tab="summary" aria-pressed="${activeDetailTab === 'summary'}">Summary</button>
       <button type="button" class="sb-detail-tab${activeDetailTab === 'execution' ? ' active' : ''}" data-tab="execution">Execution</button>
       <button type="button" class="sb-detail-tab${activeDetailTab === 'changes' ? ' active' : ''}" data-tab="changes">Changes</button>
       <button type="button" class="sb-detail-tab${activeDetailTab === 'evidence' ? ' active' : ''}" data-tab="evidence">Evidence</button>
@@ -1061,8 +1110,6 @@ class SessionConversationPlayhead {
       + sessionTimelineHtml
       + detailTabsHtml
       + `<div class="sb-detail-body">${bodyHtml}</div>`;
-
-    detailEl.querySelector('[data-agent-missions]')?.addEventListener('click', event => openAgentMissions(event.currentTarget.dataset.agentMissions));
 
     detailEl.querySelectorAll('[data-session-retry]').forEach(button => button.addEventListener('click', event => {
       tryLoadFullDetail(session.full_id || session.id, event.currentTarget);
@@ -2368,7 +2415,7 @@ class SessionConversationPlayhead {
         const telemetry = data.telemetry || null;
         const toolInventory = data.tool_inventory || null;
         if (idx >= 0) {
-          for (const key of ['agent', 'title', 'native_title', 'first_prompt', 'started_at', 'mission']) {
+          for (const key of ['agent', 'title', 'native_title', 'first_prompt', 'started_at']) {
             if (data.session?.[key]) sessions[idx][key] = data.session[key];
           }
           const conv = normalizeLoadedConversation(events, sessions[idx].conversation);

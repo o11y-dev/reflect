@@ -474,8 +474,6 @@ def build_session_payload(db_path: Path, session_id: str) -> dict[str, object]:
                 },
             }
         session_row = row[0]
-        from reflect.views.missions import session_missions
-        session_row['mission'] = session_missions(conn, {session_id})[session_id].model_dump()
         primary_model = ""
         model_row = conn.execute(
             """
@@ -834,8 +832,6 @@ def load_session_detail(
         if session is None:
             return None
         session_row = dict(zip((column[0] for column in cursor.description), session, strict=True))
-        from reflect.views.missions import session_missions
-        mission = session_missions(conn, {session_id})[session_id].model_dump()
         agent = session_row["agent"] or "unknown"
         native_title = read_native_session_titles({agent: {session_id}}).get(agent, {}).get(session_id)
         first_prompt = None
@@ -1412,7 +1408,6 @@ def load_session_detail(
         "session": {
             "id": session_id, "agent": session_row["agent"] or "unknown", "title": session_row["title"],
             "started_at": session_row["started_at"], "native_title": native_title, "first_prompt": first_prompt,
-            "mission": mission,
         },
         "derived_state": derived_state,
         "usage_state": usage_state,

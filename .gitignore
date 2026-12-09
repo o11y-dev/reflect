@@ -88,3 +88,6 @@ skills-lock.json
 
 # Private execution ledgers and evaluation captures
 .superpowers/
+
+# Local UI review captures
+/.impeccable/review/

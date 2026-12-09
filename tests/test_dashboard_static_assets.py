@@ -269,8 +269,8 @@ def test_dashboard_agent_tool_network_supports_sql_graph_value_shapes(path: Path
 def test_dashboard_session_detail_restructures_quality_and_telemetry_as_product_views(path: Path):
     text = path.read_text(encoding="utf-8")
 
-    assert 'data-tab="summary">Summary</button>' in text
-    assert 'data-tab="conversation">Conversation</button>' in text
+    assert re.search(r'data-tab="summary"[^>]*>Summary</button>', text)
+    assert re.search(r'data-tab="conversation"[^>]*>Conversation</button>', text)
     assert 'data-tab="execution">Execution</button>' in text
     assert 'data-tab="changes">Changes</button>' in text
     assert 'data-tab="evidence">Evidence</button>' in text

@@ -602,10 +602,6 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
 
                 PendingRefreshState(conn).mark(affected,phases=('graph','improvements'))
                 install_evidence_revision_tracking(conn)
-            if migration.version == 68:
-                from reflect.store.session_missions import refresh_session_missions
-
-                refresh_session_missions(conn)
             if migration.version == 67:
                 from reflect.context_evidence import ContextEvidenceProjector
                 from reflect.improvements.skill_usage import SkillUsageProjector
