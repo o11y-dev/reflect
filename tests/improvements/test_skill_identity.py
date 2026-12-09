@@ -292,8 +292,8 @@ def test_stable_path_rename_updates_current_name_and_keeps_history(tmp_path):
     with pytest.raises(KeyError):
         registry.resolve_id('verify-first')
     projector = SkillUsageProjector(conn)
-    assert [item.skill_id for item in projector.occurrences({'skill.name': 'after-name'}, 'Skill', 'ok', '')] == [original.skill.id]
-    assert projector.occurrences({'skill.name': 'verify-first'}, 'Skill', 'ok', '') == []
+    assert [item.skill_id for item in projector.occurrences({'skill.name': 'after-name'}, 'OtherTool', 'ok', '')] == [original.skill.id]
+    assert projector.occurrences({'skill.name': 'verify-first'}, 'OtherTool', 'ok', '') == []
     other = _skill(tmp_path / 'two')
     other.write_text(other.read_text().replace('name: verify-first', 'name: after-name'))
     registry.sync_paths([other])

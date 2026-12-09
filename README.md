@@ -171,6 +171,11 @@ report into its session, attributed execution and verification evidence. The
 graph and evidence table share the same filters and bounded pagination. Unknown
 versions and ambiguous ownership stay visible instead of being guessed.
 
+Explore → Tools and session inspection also show explicit named skill invocations
+whose installation and version are unknown. Those calls remain separate from
+registry ownership, failed read attempts, and prompt mentions. Common literal
+`cat`, `head`, `tail`, `bat`, and `sed -n` range-print reads are recognized.
+
 Workflows and Impact retain recorded evidence while background analysis runs.
 Verification is scoped to the recorded execution and check time; a later
 relevant edit can invalidate it. A completion report remains a report, and a

@@ -44,6 +44,7 @@ class ToolsViewModel(ReflectModel):
     skill_reports_by_count: dict[str, int] = Field(default_factory=dict)
     skill_mentions_by_count: dict[str, int] = Field(default_factory=dict)
     skill_attempts_by_count: dict[str, int] = Field(default_factory=dict)
+    skill_unresolved_invocations_by_count: dict[str, int] = Field(default_factory=dict)
     subagent_mentions_by_count: dict[str, int] = Field(default_factory=dict)
     subagent_types_by_count: dict[str, int]
     subagent_stops_by_type: dict[str, int]
@@ -406,6 +407,7 @@ def _build_tools(
         skill_reports_by_count=dict(skill_subagent["skill_reports"].most_common()),
         skill_mentions_by_count=dict(skill_subagent["skill_mentions"].most_common()),
         skill_attempts_by_count=dict(skill_subagent["skill_attempts"].most_common()),
+        skill_unresolved_invocations_by_count=dict(skill_subagent["unresolved_skill_invocations"].most_common()),
         subagent_mentions_by_count=dict(skill_subagent["subagent_mentions"].most_common()),
         subagent_types_by_count=dict(skill_subagent["subagent_starts"].most_common()),
         subagent_stops_by_type=dict(skill_subagent["subagent_stops"].most_common()),
@@ -539,6 +541,14 @@ def _graph_mcp_server_counts(
 def _skill_subagent_counts(conn: sqlite3.Connection, scoped_ids: list[str] | None) -> dict[str, Any]:
     """Count source-attributed usage; reports and mentions remain separate."""
     result = _usage_subagent_counts(conn, scoped_ids)
+    from reflect.improvements.skill_usage import unresolved_skill_invocations
+
+    unresolved = set()
+    for invocation in unresolved_skill_invocations(conn, None if scoped_ids is None else set(scoped_ids)):
+        unresolved.add((invocation.source_call_id, invocation.name))
+        result["skills"][invocation.name] += 1
+        result["unresolved_skill_invocations"][invocation.name] += 1
+        result["skills_by_agent"].setdefault(invocation.agent, Counter())[invocation.name] += 1
     scope, params = _scope_clause("u.session_id", scoped_ids)
     for slug, agent, state, relationship, count in conn.execute(f"""
         SELECT sk.slug,COALESCE(a.name,'unknown'),u.state,
@@ -557,17 +567,20 @@ def _skill_subagent_counts(conn: sqlite3.Connection, scoped_ids: list[str] | Non
         else:
             result["skill_mentions"][slug] += count
     scope, params = _scope_clause("e.session_id", scoped_ids, prefix="AND")
-    for label, count in conn.execute(f"""
-        SELECT n.label,COUNT(*) FROM graph_edges e
+    for label, source_kind, source_id, count in conn.execute(f"""
+        SELECT n.label,source.source_kind,source.source_id,COUNT(*) FROM graph_edges e
         JOIN graph_edge_sources source ON source.edge_id=e.id
         JOIN graph_nodes n ON n.id=e.target_node_id
         WHERE e.kind='used_skill'
           AND NOT EXISTS (
             SELECT 1 FROM skill_usage u JOIN skills sk ON sk.id=u.skill_id
             WHERE u.session_id=e.session_id AND sk.slug=n.label
-              AND json_extract(u.evidence_json,'$.step_id')=source.source_id
-          ) {scope} GROUP BY n.label
+              AND json_extract(u.evidence_json,CASE WHEN source.source_kind='tool_call'
+                    THEN '$.tool_call_id' ELSE '$.step_id' END)=source.source_id
+          ) {scope} GROUP BY n.label,source.source_kind,source.source_id
     """, params):
+        if source_kind == 'tool_call' and (source_id, label) in unresolved:
+            continue
         result["skill_mentions"][label] += count
     result["file_counts"] = _usage_file_counts(conn, scoped_ids)
     return result
@@ -580,7 +593,7 @@ def _usage_subagent_counts(conn: sqlite3.Connection, scoped_ids: list[str] | Non
     they cannot increase observed starts/stops or skill usage.
     """
     result = {"skills": Counter(), "skills_by_agent": {}, "skill_reports": Counter(),
-              "skill_mentions": Counter(), "skill_attempts": Counter(),
+              "skill_mentions": Counter(), "skill_attempts": Counter(), "unresolved_skill_invocations": Counter(),
               "subagent_starts": Counter(), "subagent_stops": Counter(),
               "subagents_by_agent": {}, "subagent_mentions": Counter()}
     scope, params = _scope_clause("ae.session_id", scoped_ids)

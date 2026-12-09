@@ -7,7 +7,40 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from reflect.tool_inputs import tool_invocations
+from reflect.store.sqlite import id_scope
+from reflect.tool_inputs import skill_invocation_name, tool_invocations
+
+
+def _invoked_skill_name(raw, name, preview):
+    attrs = json.loads(raw or '{}')
+    attrs = attrs if isinstance(attrs, dict) else {}
+    if preview and not (attrs.get('gen_ai.client.tool.input') or attrs.get('tool.input')):
+        attrs['gen_ai.client.tool.input'] = preview
+    return skill_invocation_name(attrs, name) or None
+
+
+def refresh_skill_invocation_names(
+    conn, *, session_ids: set[str] | None = None,
+) -> None:
+    """Project only named invocation metadata during canonical preparation."""
+    scope, params = id_scope('t.session_id', session_ids)
+    for call_id, name, raw, preview in conn.execute(f"""
+        SELECT t.id,t.tool_name,t.raw_attrs_json,t.input_preview_redacted FROM tool_calls t
+        WHERE {scope}
+          AND (lower(t.tool_name) GLOB '*skill' OR t.invoked_skill_name IS NOT NULL)
+    """, params):
+        label = _invoked_skill_name(raw, name, preview)
+        conn.execute('UPDATE tool_calls SET invoked_skill_name=? WHERE id=? AND invoked_skill_name IS NOT ?',
+                     (label, call_id, label))
+    for parent, ordinal, name, raw, preview in conn.execute(f"""
+        SELECT w.parent_call_id,w.ordinal,w.tool_name,w.attrs,w.input_preview
+        FROM wrapped_invocations w JOIN tool_calls t ON t.id=w.parent_call_id
+        WHERE {scope}
+          AND (lower(w.tool_name) GLOB '*skill' OR w.invoked_skill_name IS NOT NULL)
+    """, params):
+        label = _invoked_skill_name(raw, name, preview)
+        conn.execute('UPDATE wrapped_invocations SET invoked_skill_name=? WHERE parent_call_id=? AND ordinal=? AND invoked_skill_name IS NOT ?',
+                     (label, parent, ordinal, label))
 
 
 @dataclass(frozen=True)
