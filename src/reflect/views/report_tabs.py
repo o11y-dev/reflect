@@ -191,9 +191,6 @@ def build_report_tab(
     scoped_ids = sorted(session_ids or [])
     scoped = scoped_ids if session_ids is not None else None
     normalized = tab_name.strip().lower().replace("-", "_")
-    if normalized == "missions":
-        from reflect.views.missions import build_missions
-        return build_missions(conn, session_ids=session_ids).model_dump()
     if normalized == "activity":
         return _build_activity(conn, scoped).model_dump()
     if normalized in {"models", "costs"}:

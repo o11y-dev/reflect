@@ -81,10 +81,10 @@ def test_migration_recovers_retained_usage_without_native_file(tmp_path):
             migrate(conn)
         _ingest_spans(conn, spans=[hook("overlap", 12, 2, **{"gen_ai.request.id": "late"})],
                       source="hooks", source_type="otlp_traces_json")
-        with patch('reflect.context_evidence.ContextEvidenceProjector.refresh'), patch('reflect.store.normalize.refresh_skill_invocation_names'), patch('reflect.store.session_missions.refresh_session_missions'):
+        with patch('reflect.context_evidence.ContextEvidenceProjector.refresh'), patch('reflect.store.normalize.refresh_skill_invocation_names'):
             normalize_pending_raw_events(conn)
         ingest_native_session_file(conn, file_path=path, agent="codex")
-        with patch('reflect.context_evidence.ContextEvidenceProjector.refresh'), patch('reflect.store.normalize.refresh_skill_invocation_names'), patch('reflect.store.session_missions.refresh_session_missions'):
+        with patch('reflect.context_evidence.ContextEvidenceProjector.refresh'), patch('reflect.store.normalize.refresh_skill_invocation_names'):
             normalize_pending_raw_events(conn)
         # Reproduce v63's enrichment-only projection. Retained raw evidence survives.
         conn.execute("""DELETE FROM llm_calls WHERE step_id IN (
@@ -93,7 +93,7 @@ def test_migration_recovers_retained_usage_without_native_file(tmp_path):
             WHERE origin_kind='native_session' AND summary='gen_ai.client.hook.Usage'""")
         conn.execute("UPDATE sessions SET input_tokens=0,cache_read_tokens=0,output_tokens=2")
         path.unlink()
-        assert migrate(conn) == [64, 65, 66, 67, 68]
+        assert migrate(conn) == [64, 65, 66, 67, 68, 69]
         normalize_pending_raw_events(conn)
         assert conn.execute("SELECT input_tokens,cache_read_tokens,output_tokens FROM sessions").fetchone() == (50, 70, 3)
         assert migrate(conn) == []

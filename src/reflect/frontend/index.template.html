@@ -160,6 +160,11 @@
       </div>
       <p id="explore-scope-label" class="explore-scope-label" role="status" aria-live="polite" aria-atomic="true" hidden></p>
       <div class="dashboard-scope-actions">
+        <label class="session-search-field" for="sb-search">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
+          <input type="search" class="sb-search" id="sb-search" name="session-search" aria-label="Search sessions" aria-keyshortcuts="Control+k Meta+k" autocomplete="off" spellcheck="false" placeholder="Search sessions…"/>
+          <kbd aria-hidden="true">Ctrl K</kbd>
+        </label>
         <button id="explore-session-change" class="ledger-button" type="button" hidden>Choose session</button>
         <button id="explore-session-clear" class="ledger-button" type="button" hidden>Clear session</button>
         <details class="section-filters" id="section-filters">
@@ -170,10 +175,6 @@
               <button type="button" class="filter-clear" id="filter-clear">Clear filters</button>
             </div>
             <div class="global-filter-grid" id="global-filter-grid">
-              <div class="filter-field">
-                <label class="filter-label" for="sb-search">Search</label>
-                <input type="text" class="sb-search" id="sb-search" name="session-search" autocomplete="off" spellcheck="false" placeholder="Prompt, model, ID…"/>
-              </div>
               <div class="filter-field">
                 <label class="filter-label" for="filter-model">Model</label>
                 <select class="filter-select" id="filter-model">
@@ -224,6 +225,14 @@
 
 <!-- ════════════════════ SESSIONS BROWSER ════════════════════ -->
 <div class="tab-panel active" id="tab-sessions" role="tabpanel" aria-labelledby="tab-button-sessions">
+  <aside class="session-navigation" id="session-navigation" aria-label="Session navigation">
+    <div class="session-navigation-heading"><h2>Sessions</h2><p id="session-navigation-count"></p></div>
+    <button type="button" class="session-navigation-toggle" id="session-navigation-toggle" aria-expanded="false" aria-controls="session-navigation-content">Browse sessions</button>
+    <div class="session-navigation-content" id="session-navigation-content">
+      <p class="inbox-copy" id="session-navigation-status" role="status" hidden></p>
+      <nav id="session-navigation-list" aria-label="Sessions in current scope"></nav>
+    </div>
+  </aside>
   <section id="session-table-view" aria-labelledby="session-table-heading">
     <div class="review-warning" id="session-list-status" role="status" hidden></div>
     <div id="sb-list"></div>

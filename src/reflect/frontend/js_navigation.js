@@ -91,7 +91,7 @@ function updateDashboardViewScope(tabName){
   const exploreVisible = tabName === 'explore';
   const sessionListVisible = sessionsVisible && !hasSession;
   const filterDisclosure = document.getElementById('section-filters');
-  document.getElementById('dashboard-scope').hidden = !exploreVisible && !sessionListVisible;
+  document.getElementById('dashboard-scope').hidden = !exploreVisible && !sessionsVisible;
   document.getElementById('session-scope-summary').hidden = !sessionListVisible;
   document.getElementById('explore-scope-label').hidden = !exploreVisible;
   if (exploreVisible) updateExploreScope();
@@ -99,7 +99,7 @@ function updateDashboardViewScope(tabName){
     document.getElementById('explore-session-change').hidden = true;
     document.getElementById('explore-session-clear').hidden = true;
   }
-  filterDisclosure.hidden = !filtersVisible || hasSession;
+  filterDisclosure.hidden = !filtersVisible;
   if (filterDisclosure.hidden) filterDisclosure.open = false;
   document.getElementById('workflow-scope-controls').hidden = tabName !== 'workflows';
   document.getElementById('hdr-range').hidden = !sessionListVisible;

@@ -4,17 +4,12 @@ import sqlite3
 from collections import defaultdict
 from typing import Any
 
-from pydantic import Field
-
-from reflect.missions import SessionMission
 from reflect.schema.base import ReflectModel
 from reflect.utils import _json_dumps
-from reflect.views.missions import session_missions
 
 
 class SessionRow(ReflectModel):
     session_id: str
-    mission: SessionMission = Field(default_factory=SessionMission)
     agent: str | None = None
     repo: str | None = None
     status: str
@@ -229,10 +224,8 @@ def list_sessions(
         """,
         [*params, page_limit, page_offset],
     )
-    rows = list(_cursor_dicts(cursor))
-    missions = session_missions(conn, {row['session_id'] for row in rows})
     return SessionPage(
-        rows=[SessionRow(**row, mission=missions[row['session_id']]) for row in rows],
+        rows=[SessionRow(**row) for row in _cursor_dicts(cursor)],
         total=total,
         limit=page_limit,
         offset=page_offset,

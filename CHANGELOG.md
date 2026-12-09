@@ -14,7 +14,7 @@
 
 ### Added
 
-- Show inferred mission categories on session details and a filtered agent breakdown across Coding, DevOps, Project Management, Security and other work types. Snapshot preparation covers native and hook requests; interactive SQL reads use stored labels, with mixed and unknown sessions explicit and no model calls.
+- Browse sessions beside the conversation, with persistent desktop navigation, a compact mobile session switcher, visible search and a search keyboard shortcut. Session selection preserves the current filters and browser history.
 
 - Compare session resources and versioned heuristic quality through Sessions A/B, matched Explore cohorts, `reflect compare`, and read-only MCP tools. Shared backend responses include complete-history membership, distributions, context profiles, coverage and paginated source evidence.
 
@@ -49,6 +49,9 @@
 - Guidance comparisons expose cache token mix, observed cache-read share, verified success rate, and cost per verified success to show cost drivers alongside outcome.
 
 ### Changed
+
+- Open captured sessions on Conversation; session assessments and outcome feedback remain available in Summary.
+- Withdraw the keyword-based mission prototype and its stored predictions through a one-way migration.
 
 - Backend API version 2 names request, aggregate and unclassified usage observations separately from model activity records. Model-mix counts are labelled usage observations.
 - Session quality evidence shares one versioned rule calculation, with coverage and unavailable scores kept explicit.

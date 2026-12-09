@@ -82,7 +82,8 @@ for (const tab of ['inbox','workflows','skills','impact']) {
   for (const [key,value] of Object.entries(saved)) assert.equal(params.get(key),value);
 }
 context.activateTab('sessions');
-assert.equal(elements.get('dashboard-scope').hidden,true,'a selected session owns the whole workspace');
+assert.equal(elements.get('dashboard-scope').hidden,false,'search remains available while reading a session');
+assert.equal(elements.get('section-filters').hidden,false);
 params.delete('session');
 context.updateDashboardViewScope('sessions');
 assert.equal(elements.get('dashboard-scope').hidden,false);

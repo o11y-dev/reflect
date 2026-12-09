@@ -59,7 +59,7 @@ class DashboardResponseCache:
     """Retain bounded, exact-scope read responses while their next snapshot prepares."""
 
     _READ_PATH = re.compile(
-        r"^/api/(?:data|rules|explore/(?:usage|tools|graph|context|missions)"
+        r"^/api/(?:data|rules|explore/(?:usage|tools|graph|context)"
         r"|findings(?:/[^/]+(?:/evidence)?)?|loops(?:/[^/]+)?"
         r"|workflows(?:/[^/]+/evidence)?|impact(?:/[^/]+/evidence)?|skills(?:/[^/]+(?:/usage-graph)?)?)$"
     )
