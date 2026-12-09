@@ -1283,6 +1283,22 @@
   .sb-detail-body{padding:8px 10px 10px}
   .telemetry-panel-title{padding:6px 7px}
 }
+@media(max-width:720px){
+  #sb-detail{height:auto;min-height:0;overflow:visible}
+  #sb-detail .sb-detail-body{overflow:visible;overscroll-behavior:auto}
+  #sb-detail:has(.sb-detail-tab[data-tab="conversation"].active) .session-header-metadata{display:none}
+  .sb-detail-header .sb-detail-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;font-size:12px}
+  .sb-detail-header .sb-detail-stats span{align-items:baseline;flex-wrap:wrap}
+  .sb-detail-header .sb-detail-stats strong{overflow-wrap:anywhere}
+  .conversation-shell .conversation-reader-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:6px}
+  .conversation-reader-toolbar .conversation-mode-switch{grid-column:1;grid-row:1;width:max-content;max-width:100%}
+  .conversation-reader-toolbar .conversation-search-wrap{grid-column:1/-1;grid-row:2;width:100%;min-width:0}
+  .conversation-reader-toolbar>.conversation-nav-button{grid-column:2;grid-row:1;min-width:0}
+  .conversation-reader-toolbar .conversation-mode-button{padding-inline:7px;font-size:11px}
+  .conversation-reader-toolbar .conversation-search-count{min-width:35px;font-size:10px}
+  #sb-detail .conversation-shell{gap:6px}
+  #sb-detail .conv-stats-bar{padding-block:5px}
+}
 .compare-select,
 .compare-clear{
   width:100%;

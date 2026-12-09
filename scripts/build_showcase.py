@@ -338,7 +338,7 @@ def build_showcase() -> dict:
             "/api/explore/usage": build_dashboard_payload(temp / "sample.db", limit=100, lazy_heavy_tabs=True,
                 base_tab_names={"activity", "models", "costs", "usage_tools", "mcp"}),
         }
-        for view in ("tools", "graph", "context", "missions"):
+        for view in ("tools", "graph", "context"):
             resources[f"/api/explore/{view}"] = build_explore_payload(temp / "sample.db", view)
         for session in sessions:
             resources[f"/api/session/{session['id']}"] = load_session_detail(temp / "sample.db", session["id"])
