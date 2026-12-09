@@ -1219,6 +1219,9 @@ def _refresh_normalized_sessions(conn: sqlite3.Connection, session_ids: set[str]
 
         ContextEvidenceProjector(conn).refresh(session_ids)
         refresh_git_activity(conn, session_ids=session_ids)
+        from reflect.store.session_missions import refresh_session_missions
+
+        refresh_session_missions(conn, session_ids)
         # Context/identity repair can record additional revisions in this same
         # transaction. They are also maintained; no other writer can intervene.
         pending.acknowledge(pending.capture(), "canonical", session_ids=session_ids)

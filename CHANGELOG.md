@@ -14,6 +14,8 @@
 
 ### Added
 
+- Show inferred mission categories on session details and a filtered agent breakdown across Coding, DevOps, Project Management, Security and other work types. Snapshot preparation covers native and hook requests; interactive SQL reads use stored labels, with mixed and unknown sessions explicit and no model calls.
+
 - Compare session resources and versioned heuristic quality through Sessions A/B, matched Explore cohorts, `reflect compare`, and read-only MCP tools. Shared backend responses include complete-history membership, distributions, context profiles, coverage and paginated source evidence.
 
 - Expand session tool calls in Execution to inspect each child command, its captured result, and its exit code.
