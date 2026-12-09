@@ -98,7 +98,7 @@ def test_context_migration_keeps_lost_history_explicit(tmp_path):
     db.execute("INSERT INTO memories(id,scope,type,source,confidence,created_at,updated_at) VALUES('m','project','memory','native',1,?1,?1)", (NOW,))
     db.execute("INSERT INTO memory_exposures(memory_id,session_id,source,observed_at,created_at,updated_at) VALUES('m','s','native',?1,?1,?1)", (NOW,))
     db.commit()
-    assert migrate(db) == [66, 67]
+    assert migrate(db) == [66, 67, 68]
     row = db.execute('SELECT memory_id,session_id,legacy_coalesced FROM context_exposures').fetchone()
     assert row == ('m', 's', 1)
     assert migrate(db) == []
@@ -171,7 +171,7 @@ def test_migration_recovers_retained_repeated_events_without_replaying_tokens(tm
         db.execute("INSERT INTO steps(id,session_id,seq,type,started_at,raw_attrs_json,created_at,updated_at) VALUES(?,'s',?,'memory_event',?,?,?,?)",(str(seq),seq,NOW,attrs,NOW,NOW))
     db.execute("INSERT INTO memory_exposures(memory_id,session_id,step_id,source,observed_at,created_at,updated_at) VALUES('m','s','2','native',?1,?1,?1)",(NOW,))
     db.commit()
-    assert migrate(db) == [66, 67]
+    assert migrate(db) == [66, 67, 68]
     profile = ContextEvidenceStore(db).profiles({'s'})['s']
     assert profile.observed_counts == {'instruction':2}
     assert any('coalesced' in reason for reason in profile.warnings)
@@ -277,7 +277,7 @@ def test_upgrade_projects_retained_tool_replies_without_raw_reingestion(tmp_path
     _tool(db,'delivery','reflect_context',{'memories':[{'id':'retained','content':'Actual delivery'}]})
     db.commit()
     assert db.execute('SELECT COUNT(*) FROM raw_events').fetchone()[0]==0
-    assert migrate(db)==[66,67]
+    assert migrate(db)==[66,67, 68]
     assert ContextEvidenceStore(db).profiles({'s'})['s'].observed_counts=={'memory':1}
     assert migrate(db)==[]
     db.close()

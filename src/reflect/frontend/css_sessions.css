@@ -240,7 +240,23 @@
   font-size:12px;
   font-weight:700;
   color:#100903;
+  border:0;
+  cursor:pointer;
+  font-family:inherit;
 }
+.sb-detail-agent-badge:focus-visible{outline:2px solid var(--text-1);outline-offset:3px}
+.sb-mission-badge{padding:3px 9px;border:1px solid var(--border);border-radius:var(--radius-xs);font-size:12px;color:var(--text-2)}
+.sb-mission-badge>span{color:var(--text-3);margin-right:5px}
+.mission-breakdown{width:100%;border-collapse:collapse;margin-top:18px;font-size:12px}
+.mission-breakdown th,.mission-breakdown td{padding:8px 4px;border-bottom:1px solid var(--border);text-align:left}
+.mission-breakdown thead{color:var(--text-3)}
+.mission-breakdown td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.mission-share{display:flex;align-items:center;gap:10px}
+.mission-share progress{width:100%;min-width:40px;height:6px;appearance:none;border:0;background:var(--border);border-radius:3px;accent-color:#f28a1a}
+.mission-share progress::-webkit-progress-bar{background:var(--border);border-radius:3px}
+.mission-share progress::-webkit-progress-value{background:#f28a1a;border-radius:3px}
+.mission-share progress::-moz-progress-bar{background:#f28a1a;border-radius:3px}
+.mission-share span{min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
 .sb-detail-model{
   font-size:13px;
   color:var(--text-3);
