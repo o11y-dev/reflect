@@ -521,6 +521,7 @@ def test_discovery_queues_refresh_for_previously_published_old_schema(product_ba
         # Remove post-version-66 columns as well as the migration records.
         # The published fixture must have the schema it claims to represent.
         conn.executescript('''
+            DROP TABLE session_missions;
             DROP VIEW tool_invocations;
             DROP INDEX idx_tool_calls_invoked_skill;
             DROP INDEX idx_skill_usage_invoked_call;

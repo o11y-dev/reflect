@@ -16,6 +16,7 @@ EXPLORE_VIEW_TABS: dict[str, tuple[str, ...]] = {
     "tools": ("tools", "mcp"),
     "graph": ("graph",),
     "context": ("specs", "memory", "privacy", "exports"),
+    "missions": ("missions",),
 }
 
 
@@ -66,12 +67,15 @@ def build_explore_payload(
         now = datetime.now(UTC)
         date_from = (now - timedelta(days=days)).isoformat() if days else None
         date_to = now.isoformat() if days else None
-        if has_scope or canonical_view == "usage":
+        if has_scope or canonical_view in {"usage", "missions"}:
             sessions = select_session_scope(
                 conn, q=q, agents=agents, model=model, status=status, ids_only=True,
                 date_from=date_from, date_to=date_to,
             )
             scoped_ids = {row["id"] for row in sessions if not session_id or row["id"] == session_id}
+        if canonical_view == "missions":
+            payload["missions"] = build_report_tab(conn, "missions", session_ids=scoped_ids)
+            return payload
         coverage = analysis_coverage(conn, scoped_ids)
         relevant_coverage = {"graph": coverage["graph"]} if canonical_view == "graph" else coverage
         state = "ready" if canonical_view == "tools" else derived_analysis_state(

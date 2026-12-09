@@ -89,6 +89,7 @@ def session_card_from_row(
         "id": session_id,
         "full_id": session_id,
         "agent": row.get("agent") or "unknown",
+        "mission": row.get("mission"),
         "parent_session_id": row.get("parent_session_id"),
         "status": status,
         "title": row.get("title"),

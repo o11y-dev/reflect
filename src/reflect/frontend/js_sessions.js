@@ -1,4 +1,44 @@
 /* ════════════════════ SESSION BROWSER ════════════════════ */
+function renderSessionMissionBadge(session){
+  const mission = session.mission || {label:'Unknown', state:'unknown', reason:'No clear work category in captured user requests.'};
+  const inferred = mission.state === 'inferred' ? ' · inferred' : '';
+  return `<span class="sb-mission-badge" title="${escHtml(mission.reason || '')}" aria-label="Mission: ${escHtml(mission.label)}${inferred}"><span>Mission</span> ${escHtml(mission.label)}${inferred}</span>`;
+}
+
+function renderAgentMissions(record){
+  if (!record || !record.sessions) return '<p class="session-ledger-empty">No sessions match these filters for this agent.</p>';
+  return `<p class="inbox-copy">${fmt(record.sessions)} sessions · current filters. Each session counts once, including Mixed and Unknown.</p>
+    <p class="inbox-copy">Inferred locally from up to 8 captured user requests per session. Categories describe work, not verified objectives.</p>
+    <table class="mission-breakdown"><thead><tr><th>Mission</th><th>Share of sessions</th><th>Sessions</th></tr></thead><tbody>${record.categories.map(row =>
+      `<tr><th scope="row">${escHtml(row.label)}</th><td><div class="mission-share"><progress max="100" value="${Number(row.share_pct) || 0}" aria-label="${escHtml(row.label)} share"></progress><span>${pct(row.sessions, record.sessions)}</span></div></td><td>${fmt(row.sessions)}</td></tr>`
+    ).join('')}</tbody></table>`;
+}
+
+async function openAgentMissions(agent){
+  const request = {kind:'agent-missions', id:agent};
+  ledgerDialog.inspection = request;
+  openLedgerDialog({title:formatAgentLabel(agent), subtitle:'Missions', body:'<p role="status">Loading mission categories…</p>'});
+  const url = new URL('/api/explore/missions', window.location.href);
+  // Agent detail covers the filtered history, independently of the selected session.
+  for (const key of ['q','model','status','range']) {
+    const value = currentParams().get(key);
+    if (value) url.searchParams.set(key, value);
+  }
+  if (!url.searchParams.has('range')) url.searchParams.set('range', document.getElementById('filter-range')?.value || D.range || 'all');
+  url.searchParams.set('agents', agent);
+  try {
+    const payload = await ledgerRequest(url.toString());
+    if (!ledgerDialog.open || ledgerDialog.inspection !== request) return;
+    const record = (payload.missions?.agents || []).find(row => row.agent === agent);
+    ledgerDialogBody.innerHTML = renderAgentMissions(record);
+    if (payload.publication?.state === 'stale') ledgerDialogBody.insertAdjacentHTML('afterbegin', '<p class="inbox-copy" role="status">Showing the last completed category breakdown while the snapshot refreshes.</p>');
+  } catch (error) {
+    if (!ledgerDialog.open || ledgerDialog.inspection !== request) return;
+    ledgerDialogBody.innerHTML = `<p role="status">${escHtml(error.message)}</p><button type="button" class="ledger-button" data-mission-retry>Retry categories</button>`;
+    ledgerDialogBody.querySelector('[data-mission-retry]')?.addEventListener('click', () => openAgentMissions(agent));
+  }
+}
+
 function sessionListIdentity(session){
   const label = [session.native_title, session.title, session.first_prompt]
     .map(value => String(value || '').trim().replace(/\s+/g, ' '))
@@ -955,7 +995,8 @@ class SessionConversationPlayhead {
     let headerHtml = `<div class="sb-detail-header">
       <div class="sb-detail-header-row">
         <h3 class="sb-detail-title">${escHtml(sessionListIdentity(session).title)}</h3>
-        <div class="sb-detail-agent-badge" style="background:${agentColor}">${escHtml(agentName)}</div>
+        <button type="button" class="sb-detail-agent-badge" data-agent-missions="${escHtml(session.agent || 'unknown')}" style="background:${agentColor}" aria-label="View ${escHtml(agentName)} mission categories" aria-haspopup="dialog">${escHtml(agentName)} ↗</button>
+        ${renderSessionMissionBadge(session)}
         ${session.primary_model ? `<div class="sb-detail-model">${escHtml(session.primary_model)}</div>` : ''}
       </div>
       <div class="sb-detail-sid" translate="no">${escHtml(session.full_id || session.id)}</div>
@@ -1020,6 +1061,8 @@ class SessionConversationPlayhead {
       + sessionTimelineHtml
       + detailTabsHtml
       + `<div class="sb-detail-body">${bodyHtml}</div>`;
+
+    detailEl.querySelector('[data-agent-missions]')?.addEventListener('click', event => openAgentMissions(event.currentTarget.dataset.agentMissions));
 
     detailEl.querySelectorAll('[data-session-retry]').forEach(button => button.addEventListener('click', event => {
       tryLoadFullDetail(session.full_id || session.id, event.currentTarget);
@@ -2325,7 +2368,7 @@ class SessionConversationPlayhead {
         const telemetry = data.telemetry || null;
         const toolInventory = data.tool_inventory || null;
         if (idx >= 0) {
-          for (const key of ['agent', 'title', 'native_title', 'first_prompt', 'started_at']) {
+          for (const key of ['agent', 'title', 'native_title', 'first_prompt', 'started_at', 'mission']) {
             if (data.session?.[key]) sessions[idx][key] = data.session[key];
           }
           const conv = normalizeLoadedConversation(events, sessions[idx].conversation);

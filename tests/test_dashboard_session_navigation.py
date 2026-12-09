@@ -354,6 +354,7 @@ def test_identity_only_and_preparing_detail_hide_unpublished_summary_fields():
                        source.index("  function getEventNodeColor(")]
     rendering += source[source.index("  function renderQualityPanel("):
                         source.index("  function renderTelemetryCockpit(")]
+    rendering = source[:source.index('function renderAgentMissions(')] + rendering
     _run_browser_contract(r"""
 const detail = {innerHTML:'',querySelector:()=>null,querySelectorAll:()=>[]};
 Object.assign(context,{document:{getElementById:()=>detail},activeConversationPlayhead:null,

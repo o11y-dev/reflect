@@ -32,11 +32,14 @@ def db(tmp_path):
 
 
 def test_ready_session_retains_published_derived_contract(db):
+    from reflect.missions import SessionMission
+
     detail = load_session_detail(db, "sess-sql")
     assert detail["derived_state"] == "ready"
     assert detail["session"] == {
         "id": "sess-sql", "agent": "codex", "title": "SQL session",
         "started_at": "2026-05-01T10:00:00+00:00", "native_title": None, "first_prompt": None,
+        "mission": SessionMission().model_dump(),
     }
     assert detail.keys() >= DERIVED_FIELDS
     assert detail["assessments"][0]["outcome"] == "success"
