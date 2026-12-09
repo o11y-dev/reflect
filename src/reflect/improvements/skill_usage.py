@@ -5,11 +5,18 @@ import hashlib
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
+from reflect.store.sqlite import id_scope
 from reflect.telemetry_facts import extract_skill_names_from_text, first_attr
-from reflect.tool_inputs import resolve_skill_path, skill_read_paths, tool_invocations
+from reflect.tool_inputs import (
+    resolve_skill_path,
+    skill_invocation_name,
+    skill_read_paths,
+    tool_invocations,
+)
 from reflect.utils import _json_loads
 
 
@@ -33,6 +40,37 @@ class SkillOccurrence:
     invocation_index: int | None = None
 
 
+@dataclass(frozen=True)
+class UnresolvedSkillInvocation:
+    source_call_id: str
+    name: str
+    agent: str
+
+
+def unresolved_skill_invocations(
+    conn: sqlite3.Connection, session_ids: set[str] | None = None,
+) -> Iterator[UnresolvedSkillInvocation]:
+    """Stream observed calls whose installation/version identity is unknown."""
+    if not conn.execute('SELECT 1 FROM schema_migrations WHERE version=67').fetchone():
+        from reflect.store.sqlite import SnapshotNotReadyError
+
+        raise SnapshotNotReadyError('Skill invocation metadata upgrade is preparing; run reflect refresh and retry.')
+    scope, params = id_scope('ti.session_id', session_ids)
+    for call_id, name, agent in conn.execute(f"""
+        SELECT ti.source_call_id,ti.invoked_skill_name,COALESCE(a.name,'unknown')
+        FROM tool_invocations ti JOIN sessions s ON s.id=ti.session_id
+        LEFT JOIN agents a ON a.id=s.agent_id
+        WHERE {scope} AND ti.invoked_skill_name IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM skill_usage u WHERE u.session_id=ti.session_id AND u.state='observed'
+              AND json_extract(u.evidence_json,'$.relationship')='invoked'
+              AND json_extract(u.evidence_json,'$.tool_call_id')=ti.source_call_id
+              AND COALESCE(json_extract(u.evidence_json,'$.invocation_index'),-1)=COALESCE(ti.wrapper_index,-1)
+          )
+    """, params):
+        yield UnresolvedSkillInvocation(call_id, name, agent)
+
+
 class SkillUsageProjector:
     """Resolve captured identities using one refresh-local registry inventory."""
 
@@ -51,7 +89,7 @@ class SkillUsageProjector:
 
     def occurrences(self, attrs: dict, tool_name: str, status: str, workspace: str) -> list[SkillOccurrence]:
         payload = _dict(first_attr(attrs, "gen_ai.client.tool.input", "tool.input"))
-        name = str(tool_name or first_attr(attrs, "gen_ai.client.tool_name", "tool.name") or "").lower().rsplit("__", 1)[-1]
+        name = str(tool_name or first_attr(attrs, "gen_ai.client.tool_name", "tool.name") or "").lower().rsplit("__", 1)[-1].rsplit('.', 1)[-1]
         event = str(first_attr(attrs, "gen_ai.client.hook.event", "ide.hook.event") or "").lower().rsplit(".", 1)[-1]
         if not name and event == "beforereadfile":
             name, status = "read", "unknown"
@@ -97,6 +135,10 @@ class SkillUsageProjector:
         if isinstance(named, str):
             names.add(named)
         if len(candidates) != 1:
+            if skill_invocation_name(attrs, name):
+                # The canonical call retains the observed name. It must not
+                # become a reference to whichever same-name origin is installed.
+                return []
             if explicit_id or path or version:
                 return []
             unambiguous = {next(iter(self.names[slug])) for slug in names if len(self.names[slug]) == 1}
@@ -124,11 +166,13 @@ class SkillUsageProjector:
             return 0
         clauses, params = [], []
         if session_ids is not None:
-            clauses.append(f"st.session_id IN ({','.join('?' for _ in session_ids)})")
-            params.extend(sorted(session_ids))
+            scope, values = id_scope('st.session_id', session_ids)
+            clauses.append(scope)
+            params.extend(values)
         if step_ids is not None:
-            clauses.append(f"st.id IN ({','.join('?' for _ in step_ids)})")
-            params.extend(sorted(step_ids))
+            scope, values = id_scope('st.id', step_ids)
+            clauses.append(scope)
+            params.extend(values)
         where = "WHERE " + " AND ".join(clauses) if clauses else ""
         # Stream captured payloads; stable evidence IDs do not require sorting
         # potentially large input/output JSON into a temporary table.
@@ -145,8 +189,30 @@ class SkillUsageProjector:
             {where}
         """, params)
         seen: set[str] = set()
+        reconciled_steps = set(step_ids or ())
         count = 0
         for step_id, session_id, at, raw, tool_id, name, status, tool_raw, preview, workspace, execution_id, output in rows:
+            reconciled_steps.add(step_id)
+            if tool_id is None:
+                from reflect.store.normalize import _logical_tool_call_id
+
+                logical_id = _logical_tool_call_id(_dict(raw), '')
+                if logical_id:
+                    # A result and its dispatch may have distinct canonical
+                    # steps. Read their one merged call through the identity
+                    # index, including when only the new result is in scope.
+                    canonical = self.conn.execute("""
+                        SELECT owner.id,COALESCE(owner.started_at,owner.created_at),owner.raw_attrs_json,
+                               tc.id,tc.tool_name,tc.status,tc.raw_attrs_json,tc.input_preview_redacted,
+                               eus.execution_unit_id,tc.output_preview_redacted
+                        FROM tool_calls tc JOIN steps owner ON owner.id=tc.step_id
+                        LEFT JOIN execution_unit_steps eus ON eus.step_id=owner.id AND eus.session_id=tc.session_id
+                        WHERE tc.session_id=? AND tc.logical_call_id=?
+                          AND tc.logical_call_id IS NOT NULL AND tc.logical_call_id<>''
+                    """, (session_id, logical_id)).fetchone()
+                    if canonical:
+                        step_id, at, raw, tool_id, name, status, tool_raw, preview, execution_id, output = canonical
+                        reconciled_steps.add(step_id)
             attrs = {**_dict(raw), **_dict(tool_raw)}
             if preview and not attrs.get("gen_ai.client.tool.input"):
                 attrs["gen_ai.client.tool.input"] = preview
@@ -187,11 +253,13 @@ class SkillUsageProjector:
         # absence from current steps cannot retract their recorded history.
         delete_clauses, delete_params = ["source_kind='canonical_step'"], []
         if step_ids is not None:
-            delete_clauses.append(f"json_extract(evidence_json,'$.step_id') IN ({','.join('?' for _ in step_ids)})")
-            delete_params.extend(sorted(step_ids))
+            scope, values = id_scope("json_extract(evidence_json,'$.step_id')", reconciled_steps)
+            delete_clauses.append(scope)
+            delete_params.extend(values)
         elif session_ids is not None:
-            delete_clauses.append(f"session_id IN ({','.join('?' for _ in session_ids)})")
-            delete_params.extend(sorted(session_ids))
+            scope, values = id_scope('session_id', session_ids)
+            delete_clauses.append(scope)
+            delete_params.extend(values)
         self.conn.execute("CREATE TEMP TABLE IF NOT EXISTS reflect_seen_skill_usage(id TEXT PRIMARY KEY)")
         self.conn.execute("DELETE FROM reflect_seen_skill_usage")
         self.conn.executemany("INSERT INTO reflect_seen_skill_usage VALUES (?)", ((item,) for item in seen))

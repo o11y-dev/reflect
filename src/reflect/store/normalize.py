@@ -9,6 +9,7 @@ from typing import Any
 from reflect.store.codex_accounting import reconcile_codex_usage
 from reflect.store.command_patterns import refresh_command_projection
 from reflect.store.hook_facts import HookFactRepository, backfill_hook_facts
+from reflect.store.invocations import refresh_skill_invocation_names
 from reflect.store.mcp import DEFAULT_MCP_CLASSIFIER, MCPCallBackfill
 from reflect.store.pending_refresh import PendingRefreshState
 from reflect.store.provenance import (
@@ -1213,6 +1214,7 @@ def _refresh_normalized_sessions(conn: sqlite3.Connection, session_ids: set[str]
         from reflect.store.invocations import refresh_invocations
 
         refresh_invocations(conn, session_ids)
+        refresh_skill_invocation_names(conn, session_ids=session_ids)
         from reflect.context_evidence import ContextEvidenceProjector
 
         ContextEvidenceProjector(conn).refresh(session_ids)

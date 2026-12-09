@@ -602,6 +602,29 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
 
                 PendingRefreshState(conn).mark(affected,phases=('graph','improvements'))
                 install_evidence_revision_tracking(conn)
+            if migration.version == 67:
+                from reflect.context_evidence import ContextEvidenceProjector
+                from reflect.improvements.skill_usage import SkillUsageProjector
+                from reflect.store.invocations import refresh_skill_invocation_names
+                from reflect.store.pending_refresh import PendingRefreshState
+
+                # Reproject retained canonical evidence once. Reports and
+                # unattributed legacy history are independently owned sources.
+                refresh_skill_invocation_names(conn)
+                affected = sorted({row[0] for row in conn.execute("""
+                    SELECT session_id FROM skill_usage WHERE source_kind='canonical_step'
+                    UNION SELECT session_id FROM tool_calls
+                    WHERE input_preview_redacted LIKE '%SKILL.md%'
+                       OR lower(tool_name) GLOB '*skill'
+                       OR json_extract(raw_attrs_json,'$."gen_ai.client.file_path"') LIKE '%/SKILL.md'
+                """)})
+                projector = SkillUsageProjector(conn)
+                now = datetime.now(UTC).isoformat()
+                for offset in range(0, len(affected), 200):
+                    selected = set(affected[offset:offset+200])
+                    projector.refresh(session_ids=selected, step_ids=None, now=now)
+                    ContextEvidenceProjector(conn).refresh(selected)
+                PendingRefreshState(conn).mark(set(affected), phases=('graph', 'improvements'))
             conn.execute(
                 "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
                 (migration.version, migration.name, datetime.now(UTC).isoformat()),

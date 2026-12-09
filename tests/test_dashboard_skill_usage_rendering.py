@@ -7,6 +7,10 @@ from pathlib import Path
 def _run(script: str) -> None:
     source = "\n".join(Path("src/reflect/frontend", name).read_text()
                        for name in ("js_demo.js", "js_skill_usage.js"))
+    explore = Path('src/reflect/frontend/js_explore.js').read_text()
+    source += '\n' + explore[explore.index('function buildToolsLists(){'):explore.index('/* MCP availability table */')]
+    impact = Path('src/reflect/frontend/js_impact.js').read_text()
+    source += '\n' + impact[impact.index('function analysisTable('):impact.index('function analysisToggle(')]
     prelude = """
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const context={URLSearchParams,AbortController,console,
@@ -78,4 +82,17 @@ await context.loadSkillUsageGraph('skill',container,{offset:20});
 query=new URL(urls.at(-1),'http://localhost').searchParams;
 assert.equal(query.get('days'),'30');assert.equal(query.get('offset'),'20');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+""")
+
+
+def test_tools_explains_the_unresolved_subset_of_observed_invocations():
+    _run(r"""
+const el={innerHTML:''};
+Object.assign(context,{document:{getElementById:()=>el},P:{blue:'orange'},buildBarList:()=>{},buildSubagentActivity:()=>{},
+ sqlTab:()=>({skills_by_count:{'verify-first':3},skill_unresolved_invocations_by_count:{'verify-first':1}})});
+context.buildToolsLists();
+assert.ok(el.innerHTML.includes('verify-first'));
+assert.match(el.innerHTML,/1[^<]*named invocation/);
+assert.match(el.innerHTML,/installation and version unknown/);
+assert.match(el.innerHTML,/>3<\/td>/);
 """)

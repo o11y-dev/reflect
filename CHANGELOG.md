@@ -67,6 +67,8 @@
 
 ### Fixed
 
+- Recognize native skill reads through literal `sed -n` print ranges, reconcile dispatch/result references once, and deduplicate graph mentions. Preserve named invocations with unknown installation/version identity, and repair retained skill evidence during upgrade without changing task reports or token accounting.
+
 - Keep missing quality and timing unavailable, retain paired result times through late invocation events, and separate artifact creation from observed context delivery.
 - Exclude unresolved child lineage and mixed observed models from automatic comparisons; bound large history scopes without SQLite parameter-limit failures.
 - Retain event-level context deliveries, including late native instructions, and distinguish observed replies from offers and failed reads. Record declared-source coverage and migrate coalesced history without inventing missing timing.
