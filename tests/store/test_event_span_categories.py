@@ -72,10 +72,11 @@ def test_event_category_backfill_is_bounded_idempotent_and_preserves_accounting(
         conn.commit()
         tables = ("raw_events", "sessions", "llm_calls", "tool_calls", "pending_refresh", "session_rollups")
         before = {name: conn.execute(f"SELECT * FROM {name}").fetchall() for name in tables}
+        before['tool_calls'] = [(*row, None) for row in before['tool_calls']]
         attrs_before = conn.execute("SELECT id,raw_attrs_json FROM steps ORDER BY id").fetchall()
         queries = []
         conn.set_trace_callback(queries.append)
-        assert migrate(conn) == [51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66]
+        assert migrate(conn) == [51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67]
         conn.set_trace_callback(None)
         batch = next(q for q in queries if q.startswith('SELECT rowid,id,summary,raw_attrs_json FROM steps'))
         plan = ' '.join(str(row[3]) for row in conn.execute('EXPLAIN QUERY PLAN ' + batch))

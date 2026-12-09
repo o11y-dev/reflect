@@ -160,7 +160,7 @@ def test_graph_cold_api_read_during_refresh(usage):
 
 def test_name_mentions_and_hook_attempts_do_not_gain_the_current_version(usage):
     conn, registry, skill, path = usage
-    add_read(conn,path,1,tool_name="Skill",attrs={"skill.name":skill.slug})
+    add_read(conn,path,1,tool_name="OtherTool",attrs={"skill.name":skill.slug})
     step, _ = add_read(conn,path,2,attrs={"gen_ai.client.hook.event":"BeforeReadFile","gen_ai.client.file_path":str(path)})
     conn.execute("DELETE FROM tool_calls WHERE step_id=?", (step,))
     registry.sync_usage()

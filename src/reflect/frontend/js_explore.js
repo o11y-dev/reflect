@@ -310,7 +310,11 @@ function buildToolsLists(){
   const counts = [toolsTab.skills_by_count, toolsTab.skill_attempts_by_count,
     toolsTab.skill_reports_by_count].map(value => value || {});
   const skills = [...new Set(counts.flatMap(value => Object.keys(value)))].sort();
-  const rows = skills.map(name => `<tr><th scope="row">${escHtml(name)}</th>${counts.map(value => `<td>${value[name] ? fmt(value[name]) : '—'}</td>`).join('')}</tr>`).join('');
+  const rows = skills.map(name => {
+    const unknown = toolsTab.skill_unresolved_invocations_by_count?.[name] || 0;
+    const note = unknown ? `<span class="analysis-subline">${fmt(unknown)} named ${unknown === 1 ? 'invocation' : 'invocations'} · installation and version unknown</span>` : '';
+    return `<tr><th scope="row">${escHtml(name)}${note}</th>${counts.map(value => `<td>${value[name] ? fmt(value[name]) : '—'}</td>`).join('')}</tr>`;
+  }).join('');
   document.getElementById('skills-list').innerHTML = skills.length
     ? analysisTable(['Skill', 'Loaded or invoked', 'Read attempts', 'Reported'], rows)
     : '<p class="empty-note">No skill evidence in this selection.</p>';

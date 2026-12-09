@@ -24,9 +24,15 @@ def test_workflow_load_recovery_and_navigation(dashboard):
         page.route("https://**", lambda route: route.abort())
         reads = []
         page.on("request", lambda request: reads.append(urlsplit(request.url).path))
-        page.goto(f"{dashboard}/?tab=sessions&agents=codex&range=all")
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/status'):
+            page.goto(f"{dashboard}/?tab=sessions&agents=codex&range=all")
         expect(page.locator("#sb-list-head")).to_have_text("Showing 50 of 59 sessions", timeout=30_000)
         assert [path for path in reads if path in INVENTORIES] == []
+
+        # After the initial publication handshake, exercise manual retry
+        # independently of status polling that can automatically recover it.
+        status_reads = []
+        page.route('**/api/status', lambda route: status_reads.append(route))
 
         # Hold the first read so loading and failure are observable without timing sleeps.
         held = []

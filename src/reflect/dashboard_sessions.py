@@ -1007,7 +1007,13 @@ def load_session_detail(
         skill_view = build_report_tab(conn, "tools", session_ids={session_id})
         skill_rows = {row["name"]: row for row in tool_inventory["skills"]}
         for name, count in skill_view["skills_by_count"].items():
-            skill_rows[name] = {"name": name, "count": count, "tools": {}, "source": "Observed read or invocation"}
+            unresolved = skill_view["skill_unresolved_invocations_by_count"].get(name, 0)
+            source = "Observed read or invocation"
+            if unresolved:
+                noun = 'invocation' if unresolved == 1 else 'invocations'
+                source += f"; {unresolved} named {noun}, installation and version unknown"
+            skill_rows[name] = {"name": name, "count": count, "tools": {}, "source": source,
+                                "unresolved_invocation_count": unresolved}
         tool_inventory["skills"] = sorted(skill_rows.values(), key=lambda row: (-row["count"], row["name"]))
         tool_inventory["total_skill_calls"] = sum(row["count"] for row in skill_rows.values())
         tool_inventory["skill_attempts"] = [

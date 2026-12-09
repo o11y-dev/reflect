@@ -201,6 +201,16 @@ def tool_invocations(row: dict[str, Any]) -> list[dict[str, Any]]:
     return projected
 
 
+def skill_invocation_name(attrs: dict, tool_name: str) -> str:
+    """Read an explicitly invoked package name without resolving its origin."""
+    name = str(tool_name).lower().rsplit('__', 1)[-1].rsplit('.', 1)[-1]
+    if name not in {'skill', 'invoke_skill', 'use_skill'}:
+        return ''
+    payload = _object(attrs.get('gen_ai.client.tool.input') or attrs.get('tool.input'))
+    named = payload.get('skill') or attrs.get('gen_ai.client.skill.name') or attrs.get('skill.name')
+    return named.strip() if isinstance(named, str) else ''
+
+
 def skill_read_paths(attrs: dict, tool_name: str) -> list[tuple[str, bool]]:
     """Explicit read paths and whether a command result covers that read alone."""
     payload = _object(attrs.get('gen_ai.client.tool.input'))
@@ -228,9 +238,27 @@ def skill_read_paths(attrs: dict, tool_name: str) -> list[tuple[str, bool]]:
             current.append(token)
     if current:
         segments.append(current)
-    return [(token, len(segments) == 1) for segment in segments
-            if segment and PurePosixPath(segment[0]).name in {'cat', 'head', 'tail', 'bat'}
-            for token in segment[1:] if PurePosixPath(token).name == 'SKILL.md' and not token.startswith('-')]
+    reads = []
+    for segment in segments:
+        reader = PurePosixPath(segment[0]).name
+        operands = segment[1:]
+        if reader == 'sed':
+            # Only literal range-print scripts establish a read. Editing and
+            # arbitrary sed programs can succeed without delivering the file.
+            if len(operands) < 3 or operands[0] not in {'-n', '--quiet', '--silent'}:
+                continue
+            if not re.fullmatch(r'\d+(?:,\d+)?p', operands[1]):
+                continue
+            operands = operands[2:]
+            if operands[0] == '--':
+                operands = operands[1:]
+            if any(token.startswith('-') for token in operands):
+                continue
+        elif reader not in {'cat', 'head', 'tail', 'bat'}:
+            continue
+        reads.extend((token, len(segments) == 1) for token in operands
+                     if PurePosixPath(token).name == 'SKILL.md' and not token.startswith('-'))
+    return reads
 
 
 def resolve_skill_path(path: str, attrs: dict, workspace: str) -> str:

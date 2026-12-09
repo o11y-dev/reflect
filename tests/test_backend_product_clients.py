@@ -510,23 +510,41 @@ def test_skill_cli_previews_and_dismisses_discovered_draft(product_backend, tmp_
     assert not Path(payload['target_path']).exists()
 
 
-@pytest.mark.parametrize('last_version', [61, 62])
+@pytest.mark.parametrize('last_version', [61, 62, 66])
 def test_discovery_queues_refresh_for_previously_published_old_schema(product_backend, tmp_path, last_version):
+    from reflect.improvements.skill_usage import unresolved_skill_invocations
+    from reflect.store.migrate import load_migrations
+    from reflect.store.sqlite import SnapshotNotReadyError
+
     db, runner, client = product_backend
     with closing(connect_sqlite(db)) as conn:
+        # Remove post-version-66 columns as well as the migration records.
+        # The published fixture must have the schema it claims to represent.
+        conn.executescript('''
+            DROP VIEW tool_invocations;
+            DROP INDEX idx_tool_calls_invoked_skill;
+            DROP INDEX idx_skill_usage_invoked_call;
+            ALTER TABLE tool_calls DROP COLUMN invoked_skill_name;
+            ALTER TABLE wrapped_invocations DROP COLUMN invoked_skill_name;
+        ''')
         if last_version == 61:
             conn.executescript("""
-                DROP VIEW tool_invocations;
                 DROP TABLE broker_invocation_parents;
                 DROP TABLE wrapped_invocations;
             """)
-        conn.execute('ALTER TABLE context_exposures RENAME TO memory_exposures')
-        conn.execute('DROP TABLE context_capture_receipts')
+        else:
+            view = next(m.sql for m in load_migrations() if m.version == 63)
+            conn.executescript(view.replace('DROP VIEW tool_invocations;', ''))
+        if last_version < 66:
+            conn.execute('ALTER TABLE context_exposures RENAME TO memory_exposures')
+            conn.execute('DROP TABLE context_capture_receipts')
         conn.execute("DELETE FROM schema_migrations WHERE version>?", (last_version,))
         conn.commit()
+        with pytest.raises(SnapshotNotReadyError, match='upgrade'):
+            list(unresolved_skill_invocations(conn))
     published = PublishedSnapshotStore(db, reserve_bytes=0)
     published.publish(evidence_revision=f'schema-{last_version}')
-    assert not published.has_migration(63)
+    assert not published.has_migration(67)
     response = asyncio.run(client.request('POST', '/api/skills/discover', body={
         'agent': 'codex', 'project_root': str(tmp_path),
     }))
@@ -536,7 +554,7 @@ def test_discovery_queues_refresh_for_previously_published_old_schema(product_ba
     assert runner.jobs.queued(agent=True) is None
     from tests.backend_helpers import execute_job
     execute_job(runner, dependency.job_id)
-    assert published.has_migration(63)
+    assert published.has_migration(67)
     assert runner.jobs.queued(agent=True).job_id == job.job_id
 
 
