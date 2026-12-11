@@ -12,6 +12,7 @@ from reflect.memory.models import (
     MemoryProviderHealth,
     MemorySearchResult,
     MemoryValidationResult,
+    confidence_metadata,
 )
 
 
@@ -77,7 +78,8 @@ class OmegaMemoryProvider:
                 "id": item.id,
                 "type": item.type,
                 "scope": item.scope,
-                "confidence": item.confidence,
+                **({'confidence': item.reported_confidence, 'confidence_basis': 'reported_uncalibrated'}
+                   if item.reported_confidence is not None else {}),
                 "sensitivity": item.sensitivity,
                 "source_metadata": source_metadata,
             },
@@ -230,6 +232,10 @@ class OmegaMemoryProvider:
         if not source_metadata and metadata.get("project"):
             source_metadata = {"workspace_root": str(metadata["project"])}
         created_at = getattr(row, "created_at", None)
+        reported = metadata.get('confidence')
+        if reflect_metadata:
+            reported = (reflect_metadata.get('confidence')
+                        if reflect_metadata.get('confidence_basis') == 'reported_uncalibrated' else None)
         return {
             "id": str(getattr(row, "id", "") or ""),
             "provider_memory_id": str(getattr(row, "id", "") or ""),
@@ -238,6 +244,7 @@ class OmegaMemoryProvider:
             "type": str(reflect_metadata.get("type") or metadata.get("event_type") or "memory"),
             "scope": str(reflect_metadata.get("scope") or "project"),
             "provider": self.name,
+            **confidence_metadata(reported),
             "score": float(getattr(row, "relevance", 0.0) or 0.0),
             "created_at": created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at or ""),
             "source_metadata": source_metadata,

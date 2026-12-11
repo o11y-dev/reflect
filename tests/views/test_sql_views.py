@@ -345,7 +345,7 @@ def _seed_view_db(conn):
         """
         INSERT INTO memories(
           id, scope, type, repo_id, session_id, spec_id, content_hash,
-          content_preview_redacted, confidence, sensitivity, source, last_seen_at,
+          content_preview_redacted, reported_confidence, sensitivity, source, last_seen_at,
           raw_attrs_json, created_at, updated_at
         )
         VALUES (
@@ -360,7 +360,7 @@ def _seed_view_db(conn):
         """
         INSERT INTO memories(
           id, scope, type, repo_id, session_id, content_hash,
-          content_preview_redacted, confidence, sensitivity, source, last_seen_at,
+          content_preview_redacted, reported_confidence, sensitivity, source, last_seen_at,
           raw_attrs_json, created_at, updated_at
         )
         VALUES (
@@ -608,7 +608,7 @@ def test_context_tabs_scope_artifacts_through_exposure_and_task_contract(tmp_pat
             """
             INSERT INTO memories(
               id, scope, type, content_hash, content_preview_redacted,
-              confidence, sensitivity, source, last_seen_at, raw_attrs_json,
+              reported_confidence, sensitivity, source, last_seen_at, raw_attrs_json,
               created_at, updated_at
             ) VALUES (
               'codex-memory', 'user', 'codex_memory_summary', 'hash',

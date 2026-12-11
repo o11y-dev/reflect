@@ -64,7 +64,7 @@ def test_workspace_resolver_prefers_specific_git_root(tmp_path):
     assert identity is not None
     assert identity.root_path == str(repo)
     assert identity.repo_root == str(repo)
-    assert identity.confidence == 0.98
+    assert identity.rule_score == 0.98
 
 
 def test_workspace_resolver_rejects_root_and_home_context():

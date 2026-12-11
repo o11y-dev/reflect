@@ -168,7 +168,6 @@ def _agent_support_summary(capability: AgentCapability) -> dict[str, str]:
             if capability.mcp is not None
             else "Not declared"
         ),
-        "confidence": capability.confidence,
     }
 
 
@@ -2904,7 +2903,6 @@ def _run_doctor() -> None:
     integrations.add_column("Env override", style="dim", no_wrap=True)
     integrations.add_column("Status", no_wrap=True)
     integrations.add_column("Telemetry path")
-    integrations.add_column("Confidence", no_wrap=True)
     matrix_agents = [
         agent
         for agent in agents
@@ -2916,7 +2914,6 @@ def _run_doctor() -> None:
             agent["env"],
             agent["support_status"],
             agent["telemetry_path"],
-            agent["confidence"],
         )
     console.print(Panel(integrations, title="Support matrix", border_style="green"))
 

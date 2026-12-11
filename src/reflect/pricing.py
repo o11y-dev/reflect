@@ -73,7 +73,6 @@ class PricingResolution:
     canonical_model: str
     matched_model_key: str
     source: str  # live | cache | fallback | partial | missing
-    confidence: float
 
 
 @dataclass(frozen=True)
@@ -342,17 +341,14 @@ def calculate_cost(
             canonical_model=canonical,
             matched_model_key="",
             source="missing",
-            confidence=0.0,
         )
         model_pricing = ModelPricing(model_key="")
     else:
-        confidence = 0.9 if model_pricing.model_key == canonical else 0.6
         resolution = PricingResolution(
             requested_model=requested_model,
             canonical_model=canonical,
             matched_model_key=model_pricing.model_key,
             source=pricing_table.source,
-            confidence=confidence,
         )
 
     input_tokens = int(tokens.get("input", 0) or 0)
@@ -376,7 +372,6 @@ def calculate_cost(
             canonical_model=resolution.canonical_model,
             matched_model_key=resolution.matched_model_key,
             source="partial" if partially_priced else "missing",
-            confidence=resolution.confidence * (1 - len(missing) / 4) if partially_priced else 0.0,
         )
     cost_by_bucket = {key: count * (rate or 0.0) for key, (count, rate) in bucket_rates.items()}
     input_cost = cost_by_bucket["input"]

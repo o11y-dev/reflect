@@ -289,13 +289,14 @@ def memory_candidates(
         echo_json(rows)
         return
     table = Table(title="Memory Candidates")
-    for column in ("ID", "Type", "Confidence", "Content"):
+    for column in ("ID", "Type", "Sessions", "Occurrences", "Content"):
         table.add_column(column)
     for row in rows:
         table.add_row(
             str(row.get("id") or ""),
             str(row.get("type") or ""),
-            f"{float(row.get('confidence') or 0):.2f}",
+            str((row.get('evidence') or {}).get('session_support', 0)),
+            str((row.get('evidence') or {}).get('occurrences', 0)),
             str(row.get("content") or "")[:120],
         )
     Console().print(table)

@@ -539,7 +539,7 @@ def test_rebuild_graph_adds_semantic_workflow_nodes(tmp_path):
             """
             INSERT INTO memories(
               id, scope, type, session_id, repo_id, content_hash, content_preview_redacted,
-              confidence, sensitivity, source, last_seen_at, raw_attrs_json, created_at, updated_at
+              reported_confidence, sensitivity, source, last_seen_at, raw_attrs_json, created_at, updated_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
@@ -564,7 +564,7 @@ def test_rebuild_graph_adds_semantic_workflow_nodes(tmp_path):
             """
             INSERT INTO memories(
               id, scope, type, content_hash, content_preview_redacted,
-              confidence, sensitivity, source, last_seen_at, raw_attrs_json, created_at, updated_at
+              reported_confidence, sensitivity, source, last_seen_at, raw_attrs_json, created_at, updated_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
@@ -587,7 +587,7 @@ def test_rebuild_graph_adds_semantic_workflow_nodes(tmp_path):
             """
             INSERT INTO memories(
               id, scope, type, session_id, repo_id, content_hash, content_preview_redacted,
-              confidence, sensitivity, source, last_seen_at, raw_attrs_json, created_at, updated_at
+              reported_confidence, sensitivity, source, last_seen_at, raw_attrs_json, created_at, updated_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,

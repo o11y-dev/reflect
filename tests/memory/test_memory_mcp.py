@@ -31,7 +31,7 @@ def _seed_memory(db_path, workspace):
                     workspace_root=str(workspace),
                     manual_note=True,
                 ),
-                confidence=0.9,
+                reported_confidence=0.9,
             )
         )
         return remembered["id"]
