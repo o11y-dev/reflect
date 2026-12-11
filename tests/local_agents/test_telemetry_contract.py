@@ -135,7 +135,7 @@ def test_cross_agent_blog_contract_has_exact_idempotent_telemetry(
                 content=memory_content,
                 type="agent_instruction",
                 scope="project",
-                confidence=1.0,
+                reported_confidence=1.0,
                 source_metadata=MemorySourceMetadata.from_path(
                     source_path,
                     workspace_root=memory_workspace,

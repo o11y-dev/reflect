@@ -112,7 +112,7 @@ def test_cursor_estimates_match_api_and_visible_usage(dashboard, tmp_path):
         rebuild_rollups(conn)
         mark_snapshot(conn, ready=True)
     PublishedSnapshotStore(db, reserve_bytes=0).publish(evidence_revision='estimated-usage')
-    with httpx.Client(base_url=dashboard, trust_env=False, headers={'X-Reflect-API-Version':'3'}) as client:
+    with httpx.Client(base_url=dashboard, trust_env=False, headers={'X-Reflect-API-Version':'4'}) as client:
         client.get('/').raise_for_status()
         response = client.get('/api/session/estimate')
         response.raise_for_status()
@@ -128,4 +128,70 @@ def test_cursor_estimates_match_api_and_visible_usage(dashboard, tmp_path):
         expect(page.locator('#sb-detail .sb-detail-stats').first).to_contain_text('In: ~1', timeout=30000)
         expect(page.locator('#sb-detail .sb-detail-stats').first).to_contain_text('Out: ~1')
         expect(page.locator('#sb-detail')).to_contain_text('estimated from captured Cursor transcript text')
+        browser.close()
+
+
+def test_memory_shows_source_checks_instead_of_confidence(dashboard, tmp_path):
+    import hashlib
+
+    from reflect.memory import MemoryItem, MemoryService, MemorySourceMetadata
+
+    db = tmp_path / 'reflect.db'
+    with closing(connect_sqlite(db)) as conn:
+        service = MemoryService(conn)
+        for memory_id, label in [('unchecked', 'Scanned instruction'), ('current', 'Current instruction'),
+                                 ('changed', 'Changed instruction'), ('expired', 'Expired instruction')]:
+            path = tmp_path / f'{memory_id}.md'
+            path.write_text(label)
+            service.remember(MemoryItem(
+                id=memory_id, content=label, type='instruction', scope='project',
+                expires_at='2000-01-01T00:00:00+00:00' if memory_id == 'expired' else '',
+                source_metadata=MemorySourceMetadata.from_path(path, workspace_root=tmp_path,
+                    source_kind='filesystem_instruction_scan', content_hash=hashlib.sha256(label.encode()).hexdigest())))
+            if memory_id == 'current':
+                assert service.validate(memory_id)['status'] == 'validated'
+            elif memory_id == 'changed':
+                path.write_text('New instructions')
+                assert service.validate(memory_id)['status'] == 'stale'
+            elif memory_id == 'expired':
+                assert service.validate(memory_id)['stale_reason'] == 'expired'
+        service.remember(MemoryItem(id='manual', content='User note', type='note', scope='user',
+            source_metadata=MemorySourceMetadata.manual()))
+        service.remember(MemoryItem(id='zero', content='Source reported zero', type='note', scope='user',
+            reported_confidence=0, source_metadata=MemorySourceMetadata(source_kind='hook', source_ref='capture:1')))
+        mark_snapshot(conn, ready=True)
+    PublishedSnapshotStore(db, reserve_bytes=0).publish(evidence_revision='memory-source-checks')
+    with httpx.Client(base_url=dashboard, trust_env=False, headers={'X-Reflect-API-Version':'4'}) as client:
+        client.get('/').raise_for_status()
+        response = client.get('/api/explore/context')
+        response.raise_for_status()
+        rows = {row['id']: row for row in response.json()['memory']['recent_memories']}
+        assert rows['zero']['reported_confidence'] == 0
+        assert rows['zero']['confidence_basis'] == 'reported_uncalibrated'
+        assert rows['unchecked']['reported_confidence'] is None
+        assert all('confidence' not in row for row in rows.values())
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={'width':1440,'height':1000})
+        page.route('https://**', lambda route: route.abort())
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.goto(f'{dashboard}/?tab=explore&view=context&range=all')
+        panel = page.locator('#sql-memory-panel')
+        expect(panel.get_by_role('columnheader', name='Source check')).to_be_visible(timeout=30000)
+        for label, state in [('Scanned instruction', 'Unchecked'), ('Current instruction', 'Current'),
+                             ('Changed instruction', 'Stale'), ('Expired instruction', 'Stale'), ('User note', 'User supplied'),
+                             ('Source reported zero', 'Unchecked')]:
+            expect(panel.locator('tr').filter(has=page.get_by_text(label, exact=True))).to_contain_text(state)
+        expect(panel).not_to_contain_text('%')
+        expect(panel).not_to_contain_text('Confidence')
+        expect(panel.get_by_title('Source freshness or supplied status; factual accuracy is unverified.')).to_be_visible()
+        directory = os.environ.get('REFLECT_E2E_ARTIFACTS')
+        for width, height, label in [(1440,1000,'desktop'), (390,844,'mobile')]:
+            page.set_viewport_size({'width':width, 'height':height})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if directory:
+                Path(directory).mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(Path(directory) / f'memory-source-checks-{label}.png'), full_page=True)
+        assert not errors
         browser.close()

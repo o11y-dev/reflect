@@ -61,7 +61,6 @@ class AgentCapability:
     global_skill_path: str
     support: AgentSupport
     telemetry_path: str
-    confidence: str
     recommendation: str
     aliases: tuple[str, ...] = ()
     hook_agent: str | None = None
@@ -94,7 +93,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.claude/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Native OTel + hooks + native sessions",
-        confidence="High",
         recommendation="Use native OTel and hooks; Reflect also reads Claude transcripts for conversation detail.",
         hook_agent="claude",
         skill_cli="claude",
@@ -129,7 +127,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.cursor/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Session/log adapters + optional hooks",
-        confidence="Medium",
         recommendation="Use native session and log adapters for desktop; hooks cover supported CLI launches.",
         hook_agent="cursor",
         skill_cli="cursor-agent",
@@ -152,7 +149,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.gemini/config/skills/",
         support=AgentSupport.PARTIAL,
         telemetry_path="Reflect MCP task runs; native tool telemetry unverified",
-        confidence="Medium",
         recommendation="Use agy with Reflect MCP. Antigravity does not currently expose a supported hook surface.",
         skill_cli="agy",
         skill_cli_flags=(
@@ -180,7 +176,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.copilot/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Native OTel + hooks + native sessions",
-        confidence="High",
         recommendation="Prefer native Copilot OTel on OTLP HTTP; use hooks for additional governance events.",
         hook_agent="copilot",
         skill_cli="copilot",
@@ -228,7 +223,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.agents/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Native OTel + native sessions",
-        confidence="High",
         recommendation="Use native Codex OTel; Reflect reads Codex rollouts for conversations, tool calls, MCP, context, and memory evidence.",
         hook_agent="codex",
         skill_cli="codex",
@@ -263,7 +257,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.config/opencode/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Native SQLite sessions + hooks",
-        confidence="Medium",
         recommendation="Use OpenCode native sessions; hooks add supported lifecycle events.",
         hook_agent="opencode",
         skill_cli="opencode",
@@ -285,7 +278,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.codeium/windsurf/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Hooks + configuration snapshots",
-        confidence="Medium",
         recommendation="Use opentelemetry-hooks; native OTel is not currently declared.",
         hook_agent="windsurf",
         mcp=MCPClientCapability(
@@ -304,7 +296,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.gemini/skills/",
         support=AgentSupport.HISTORICAL,
         telemetry_path="Historical native OTel + session adapter",
-        confidence="High",
         recommendation="Existing Gemini telemetry remains readable; use Antigravity for new local simulations.",
     ),
     *(
@@ -317,7 +308,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
             global_skill_path=global_skill_path,
             support=AgentSupport.PLANNED,
             telemetry_path="Not implemented",
-            confidence="Planned",
             recommendation="Telemetry support is not yet verified; Reflect only inventories local configuration.",
         )
         for key, name, home_parts, env_name, local_skill_path, global_skill_path in (

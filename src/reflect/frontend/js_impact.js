@@ -61,14 +61,15 @@ function renderSqlTabPayloads(){
     : countTable(specs.requirements_by_status, 'Requirement Status');
 
   const memoryRows = (memory.recent_memories || []).slice(0, 8);
+  const sourceCheckLabel = item => ({validated:'Current',stale:'Stale',unvalidated:'Unchecked',user_supplied:'User supplied',needs_review:'Needs review',error:'Unavailable'}[item.source_check || item.validation_status] || 'Unchecked');
   memoryEl.innerHTML = memoryRows.length
-    ? `<table class="data-table"><thead><tr><th>Memory</th><th>Scope</th><th>Type</th><th style="text-align:right">Sessions</th><th style="text-align:right">Confidence</th></tr></thead><tbody>${
+    ? `<table class="data-table"><thead><tr><th>Memory</th><th>Scope</th><th>Type</th><th style="text-align:right">Sessions</th><th title="Source freshness or supplied status; factual accuracy is unverified.">Source check</th></tr></thead><tbody>${
         memoryRows.map(item => `<tr>
-          <td><strong>${escHtml(item.preview || item.id || 'Memory')}</strong><div style="color:var(--text-3);font-size:12px">${escHtml(item.source || '')}</div></td>
+          <td><strong>${escHtml(item.preview || item.id || 'Memory')}</strong><div style="color:var(--text-3);font-size:12px"><span class="memory-mobile-meta">${escHtml(item.scope || '')} · ${escHtml(item.type || '')} · </span>${escHtml(item.source || '')}</div></td>
           <td>${escHtml(item.scope || '')}</td>
           <td>${escHtml(item.type || '')}</td>
           <td style="text-align:right">${fmt(item.exposure_count || 0)}</td>
-          <td style="text-align:right">${Math.round(Number(item.confidence || 0) * 100)}%</td>
+          <td>${escHtml(sourceCheckLabel(item))}</td>
         </tr>`).join('')
       }</tbody></table>`
     : countTable(memory.memories_by_type, 'Memory Type');

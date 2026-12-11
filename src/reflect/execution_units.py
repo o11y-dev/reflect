@@ -36,7 +36,7 @@ class ExecutionBoundary:
     id: str
     session_id: str
     source: str
-    confidence: float
+    rule_score: float
     started_at: str
     ended_at: str | None
     status: str
@@ -85,7 +85,7 @@ class ExecutionUnitRepository:
                 id=execution_unit_id,
                 session_id=session_id,
                 source="mcp_report",
-                confidence=0.0,
+                rule_score=0.0,
                 started_at=str(run[0]),
                 ended_at=None,
                 status="unknown",
@@ -107,7 +107,7 @@ class ExecutionUnitRepository:
                 id=execution_unit_id,
                 session_id=session_id,
                 source="session_fallback",
-                confidence=0.5,
+                rule_score=0.5,
                 started_at=str(session[4]),
                 ended_at=str(session[5]) if session[5] else None,
                 status=str(session[6]),
@@ -152,7 +152,7 @@ class ExecutionUnitRepository:
                 boundary.session_id,
                 boundary.mcp_task_run_id,
                 boundary.source,
-                boundary.confidence,
+                boundary.rule_score,
                 session[1],
                 session[2],
                 session[3],
@@ -450,7 +450,7 @@ class ExecutionUnitService:
         for row, session in consumers:
             metadata = attrs_dict(row[7])
             boundary = ExecutionBoundary(
-                id=str(row[0]), session_id=str(row[1]), source=str(row[2]), confidence=float(row[3]),
+                id=str(row[0]), session_id=str(row[1]), source=str(row[2]), rule_score=float(row[3]),
                 started_at=str(row[4]), ended_at=row[5], status=str(row[6]),
                 anchor_step_id=metadata.get("anchor_step_id"), native_turn_id=metadata.get("native_turn_id"),
             )
@@ -550,7 +550,7 @@ class ExecutionUnitService:
         # Reports can span unchanged groups. Relink against compact boundaries,
         # without loading their steps, tool payloads, or assessments again.
         all_boundaries = [(ExecutionBoundary(
-            id=row[0], session_id=session_id, source=row[1], confidence=row[2],
+            id=row[0], session_id=session_id, source=row[1], rule_score=row[2],
             started_at=row[3], ended_at=row[4], status=row[5],
         ), []) for row in self.conn.execute(
             "SELECT id,source,source_confidence,started_at,ended_at,status FROM execution_units "
@@ -763,7 +763,7 @@ class ExecutionUnitService:
             closed = self._closed_observation(group)
             boundaries.append((ExecutionBoundary(
                 id=_execution_id("turn", session[0], native_id), session_id=str(session[0]),
-                source="native_turn", confidence=1.0, started_at=str(group[0][1]),
+                source="native_turn", rule_score=1.0, started_at=str(group[0][1]),
                 ended_at=max(str(step[4] or step[1]) for step in group), status="completed" if closed else "unknown",
                 anchor_step_id=str(group[0][0]), native_turn_id=native_id,
             ), [str(step[0]) for step in group]))
@@ -1051,7 +1051,7 @@ class ExecutionUnitService:
                 None,
             )
             source = "prompt_fallback" if anchor else "session_fallback"
-            confidence = 0.65 if anchor else 0.5
+            rule_score = 0.65 if anchor else 0.5
             execution_unit_id = (
                 _execution_id("prompt", session_id, anchor)
                 if anchor
@@ -1063,7 +1063,7 @@ class ExecutionUnitService:
                         id=execution_unit_id,
                         session_id=session_id,
                         source=source,
-                        confidence=confidence,
+                        rule_score=rule_score,
                         started_at=str(group[0][1]),
                         ended_at=max(str(step[4] or step[1]) for step in group),
                         status="completed" if not closure_ambiguous and self._closed_observation(group) else "unknown",

@@ -13,6 +13,7 @@ from reflect.memory.models import (
     MemoryProviderHealth,
     MemorySearchResult,
     MemoryValidationResult,
+    confidence_metadata,
 )
 from reflect.memory.omega_provider import OmegaMemoryProvider
 from reflect.memory.sqlite_provider import LocalSQLiteMemoryProvider
@@ -78,9 +79,11 @@ class AgentMemoryProvider(StubMemoryProvider):
             "type": item.type,
             "scope": item.scope,
             "metadata": item.source_metadata.to_json_dict(),
+            **({'confidence': item.reported_confidence, 'confidence_basis': 'reported_uncalibrated'}
+               if item.reported_confidence is not None else {}),
         }
         response = self._json_request("/memories", payload)
-        return response if isinstance(response, dict) else {"provider_response": response}
+        return self._normalize_memory(response if isinstance(response, dict) else {"provider_response": response})
 
     def search(
         self,
@@ -100,11 +103,17 @@ class AgentMemoryProvider(StubMemoryProvider):
             items = response if isinstance(response, list) else []
         return [
             MemorySearchResult(
-                item=item if isinstance(item, dict) else {"content": str(item)},
+                item=self._normalize_memory(item if isinstance(item, dict) else {"content": str(item)}),
                 provider=self.name,
             )
             for item in items
         ]
+
+    @staticmethod
+    def _normalize_memory(row: dict[str, Any]) -> dict[str, Any]:
+        payload = dict(row)
+        payload.update(confidence_metadata(payload.pop('confidence', None)))
+        return payload
 
     def _json_request(self, path: str, payload: dict):
         data = json.dumps(payload).encode("utf-8")
@@ -259,7 +268,8 @@ class LiteLLMMemoryProvider:
             "reflect_memory_id": item.id,
             "type": item.type,
             "scope": item.scope,
-            "confidence": item.confidence,
+            **({'confidence': item.reported_confidence, 'confidence_basis': 'reported_uncalibrated'}
+               if item.reported_confidence is not None else {}),
             "sensitivity": item.sensitivity,
             "source_metadata": item.source_metadata.to_json_dict(),
         }
@@ -267,6 +277,9 @@ class LiteLLMMemoryProvider:
     def _normalize_memory(self, row: dict[str, Any]) -> dict[str, Any]:
         metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         source_metadata = metadata.get("source_metadata") if isinstance(metadata.get("source_metadata"), dict) else metadata
+        reported = metadata.get('confidence')
+        if 'reflect_memory_id' in metadata and metadata.get('confidence_basis') != 'reported_uncalibrated':
+            reported = None
         return {
             "id": row.get("key") or row.get("memory_id") or "",
             "memory_id": row.get("memory_id") or "",
@@ -277,6 +290,7 @@ class LiteLLMMemoryProvider:
             "type": metadata.get("type") or "",
             "scope": metadata.get("scope") or "",
             "provider": self.name,
+            **confidence_metadata(reported),
             "source_metadata": source_metadata,
             "raw_attrs": row,
         }

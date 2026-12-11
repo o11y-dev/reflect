@@ -1096,14 +1096,14 @@ class ImprovementService:
                 session_id=example["session_id"],
                 polarity="supporting" if example.get("verification") == "passed" and not example.get("signals_truncated") else "counterexample",
                 summary_redacted=f"Candidate-cited procedure example; checks {example.get('verification', 'unknown')}; outcome {example.get('outcome', 'unknown')}.",
-                confidence=0.8,
+                rule_score=0.8,
             ) for example in evidence.get("examples", [])]
             if not refs:
                 refs = [EvidenceRef(
                     entity_type="tool_invocation", entity_id=invocation["id"],
                     session_id=invocation["session_id"], step_id=invocation["step_id"],
                     polarity="context", summary_redacted=f"Captured {invocation['tool']} invocation ({invocation['status']}).",
-                    confidence=0.0,
+                    rule_score=0.0,
                 ) for invocation in evidence.get("invocations", [])]
             if not refs:
                 refs = [EvidenceRef(
@@ -1111,7 +1111,7 @@ class ImprovementService:
                     session_id=sid if self.conn.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone() else None,
                     polarity="context",
                     summary_redacted="Cited session context for an unverified draft; no checked execution support.",
-                    confidence=0.0,
+                    rule_score=0.0,
                 ) for sid in sessions]
             procedure = content.get("procedure") or {}
             repo_id = procedure.get("repo_id") or evidence.get("repo_id")

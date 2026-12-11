@@ -245,11 +245,11 @@ def _outcomes_for_tool(tool_name: str, text: str, status: str) -> list[dict]:
     haystack = f"{tool_name}\n{text}".lower()
     outcomes: list[dict] = []
 
-    def add(label: str, confidence: float, evidence: str) -> None:
+    def add(label: str, rule_score: float, evidence: str) -> None:
         outcomes.append(
             {
                 "label": label,
-                "confidence": confidence,
+                "rule_score": rule_score,
                 "status": status,
                 "evidence": evidence[:220],
                 "evidence_class": "inferred",
@@ -529,7 +529,7 @@ def _derive_graph(
                         "label": workspace["label"],
                         "repo_id": workspace["repo_id"],
                         "source": workspace["source_key"],
-                        "confidence": workspace["confidence"],
+                        "rule_score": workspace["confidence"],
                     },
                     identity_key=str(workspace["id"]),
                     timestamp=timestamp,
@@ -541,7 +541,7 @@ def _derive_graph(
                     target_node_id=workspace_node,
                     kind="ran_in_workspace",
                     session_id=session_id,
-                    attrs={"confidence": workspace["confidence"]},
+                    attrs={"rule_score": workspace["confidence"]},
                     first_seen_at=session["started_at"],
                     last_seen_at=session["ended_at"],
                     timestamp=timestamp,
@@ -791,7 +791,7 @@ def _derive_graph(
                         kind="Subagent",
                         label=subagent_name,
                         session_id=session["id"],
-                        attrs={"source": "prompt_text", "confidence": "medium"},
+                        attrs={"source": "prompt_text", "evidence_basis": "keyword_mention"},
                         timestamp=timestamp,
                     )
                     nodes += int(inserted)
@@ -1086,7 +1086,7 @@ def _derive_graph(
                     target_node_id=outcome_node,
                     kind="suggests_outcome",
                     session_id=tool["session_id"],
-                    attrs={"tool_call_id": tool["id"], "confidence": outcome["confidence"]},
+                    attrs={"tool_call_id": tool["id"], "rule_score": outcome["rule_score"]},
                     first_seen_at=tool["created_at"],
                     last_seen_at=tool["updated_at"],
                     timestamp=timestamp,
@@ -1098,7 +1098,7 @@ def _derive_graph(
                     target_node_id=outcome_node,
                     kind="suggests_outcome",
                     session_id=tool["session_id"],
-                    attrs={"confidence": outcome["confidence"]},
+                    attrs={"rule_score": outcome["rule_score"]},
                     first_seen_at=tool["created_at"],
                     last_seen_at=tool["updated_at"],
                     timestamp=timestamp,

@@ -415,7 +415,7 @@ class MissingVerificationRule(BaseImprovementRule):
                             entity_id=row[0],
                             session_id=row[0],
                             summary_redacted=f"Session contains {row[1]} write/edit call(s) and no visible verification call",
-                            confidence=0.8,
+                            rule_score=0.8,
                         )
                         for row in evidence_rows[:20]
                     ],
@@ -655,7 +655,7 @@ class RepeatedExplorationRule(BaseImprovementRule):
                             entity_id=row[0],
                             session_id=row[0],
                             summary_redacted=f"Session made {row[1]} read/search calls",
-                            confidence=0.7,
+                            rule_score=0.7,
                         )
                         for row in evidence_rows[:20]
                     ],

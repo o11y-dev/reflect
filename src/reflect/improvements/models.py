@@ -168,7 +168,7 @@ class EvidenceRef(ReflectModel):
     llm_call_id: str | None = None
     file_id: str | None = None
     memory_id: str | None = None
-    confidence: float = Field(default=1.0, ge=0, le=1)
+    rule_score: float = Field(default=1.0, ge=0, le=1, description='Uncalibrated evidence rule weight, not a probability')
     attrs: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -474,7 +474,7 @@ class SkillUsageOccurrenceRecord(ReflectModel):
     workspace: str | None = None
     state: str
     outcome: str | None = None
-    confidence: float = Field(default=0, ge=0, le=1)
+    rule_score: float = Field(default=0, ge=0, le=1, description='Uncalibrated usage rule weight, not a probability')
     observed_at: str
     evidence: dict[str, Any] = Field(default_factory=dict)
 

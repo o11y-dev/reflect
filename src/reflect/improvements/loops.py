@@ -162,7 +162,7 @@ class LoopService:
                 occurrence_count=occurrence_count,
                 affected_session_count=len(session_ids),
                 state_change_count=0,
-                rule_score=max(match.confidence for _row, match in matches),
+                rule_score=max(match.rule_score for _row, match in matches),
                 evidence={
                     "agent": agent,
                     "command": command,

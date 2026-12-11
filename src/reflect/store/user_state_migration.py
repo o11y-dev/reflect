@@ -90,7 +90,7 @@ class UserStateMigration:
             if marker:
                 if Path(marker[0]).resolve() != self.state.path.resolve() or not self.state.path.exists():
                     raise RuntimeError('The authoritative user-state store is missing or does not match')
-                self._mark_ready()
+                self._mark_ready(source)
                 return False
             if snapshot_incomplete(source):
                 raise RuntimeError('User-state cutover requires a completed evidence snapshot')
@@ -106,10 +106,10 @@ class UserStateMigration:
                 raise
             finally:
                 source.execute('PRAGMA foreign_keys=ON')
-            self._mark_ready()
+            self._mark_ready(source)
             return True
 
-    def _mark_ready(self) -> None:
+    def _mark_ready(self, source: sqlite3.Connection) -> None:
         with closing(connect_sqlite(self.state.path, strict_durability=True)) as conn:
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if not tables >= (USER_TABLES | REVIEW_CONTEXT_TABLES):
@@ -121,6 +121,12 @@ class UserStateMigration:
                     if 'confidence' in {row[1] for row in conn.execute(f'PRAGMA table_info({_quoted(table)})')}:
                         conn.execute(f'ALTER TABLE {_quoted(table)} RENAME COLUMN confidence TO rule_score')
                 conn.execute("INSERT INTO user_state_metadata(key,value) VALUES ('context_schema_version',70) "
+                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            if version is None or version[0] < 71:
+                from reflect.store.migrate import _migrate_evidence_reference_scores
+
+                _migrate_evidence_reference_scores(conn, evidence=source)
+                conn.execute("INSERT INTO user_state_metadata(key,value) VALUES ('context_schema_version',71) "
                              "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             if conn.execute('PRAGMA foreign_key_check').fetchone():
                 raise RuntimeError('The migrated action store has broken references')

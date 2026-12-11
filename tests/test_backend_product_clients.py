@@ -510,7 +510,7 @@ def test_skill_cli_previews_and_dismisses_discovered_draft(product_backend, tmp_
     assert not Path(payload['target_path']).exists()
 
 
-@pytest.mark.parametrize('last_version', [61, 62, 66, 69])
+@pytest.mark.parametrize('last_version', [61, 62, 66, 69, 70])
 def test_discovery_queues_refresh_for_previously_published_old_schema(product_backend, tmp_path, last_version):
     from reflect.improvements.skill_usage import unresolved_skill_invocations
     from reflect.store.migrate import load_migrations
@@ -520,10 +520,15 @@ def test_discovery_queues_refresh_for_previously_published_old_schema(product_ba
     with closing(connect_sqlite(db)) as conn:
         # Remove post-version-66 columns as well as the migration records.
         # The published fixture must have the schema it claims to represent.
-        for table in ('observations', 'workflow_candidates', 'loop_patterns', 'execution_unit_archetypes'):
-            conn.execute(f'ALTER TABLE {table} RENAME COLUMN rule_score TO confidence')
-        for table in ('measurements', 'skill_measurements'):
-            conn.execute(f'ALTER TABLE {table} ADD COLUMN confidence REAL NOT NULL DEFAULT 0')
+        conn.execute('DROP TRIGGER evidence_revision_memories_update')
+        conn.execute('ALTER TABLE memories DROP COLUMN reported_confidence')
+        conn.execute('ALTER TABLE memories RENAME COLUMN legacy_confidence TO confidence')
+        conn.execute('ALTER TABLE memory_candidates RENAME COLUMN rule_score TO confidence')
+        if last_version < 70:
+            for table in ('observations', 'workflow_candidates', 'loop_patterns', 'execution_unit_archetypes'):
+                conn.execute(f'ALTER TABLE {table} RENAME COLUMN rule_score TO confidence')
+            for table in ('measurements', 'skill_measurements'):
+                conn.execute(f'ALTER TABLE {table} ADD COLUMN confidence REAL NOT NULL DEFAULT 0')
         if last_version < 67:
             conn.executescript('''
             DROP VIEW tool_invocations;
@@ -550,7 +555,7 @@ def test_discovery_queues_refresh_for_previously_published_old_schema(product_ba
                 list(unresolved_skill_invocations(conn))
     published = PublishedSnapshotStore(db, reserve_bytes=0)
     published.publish(evidence_revision=f'schema-{last_version}')
-    assert not published.has_migration(70)
+    assert not published.has_migration(71)
     response = asyncio.run(client.request('POST', '/api/skills/discover', body={
         'agent': 'codex', 'project_root': str(tmp_path),
     }))
@@ -576,7 +581,7 @@ def test_cold_discovery_accepts_scoped_dependency_before_evidence_exists(tmp_pat
     runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, runner, token='test', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'3'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'4'})
     assert client.get('/api/findings').status_code == 503
     monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name == 'codex' else None)
     harnesses = '/api/discovery/harnesses'

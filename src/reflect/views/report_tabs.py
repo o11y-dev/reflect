@@ -1645,8 +1645,7 @@ def _build_specs(conn: sqlite3.Connection, scoped_ids: list[str] | None) -> Spec
           s.source_path,
           s.updated_at,
           COUNT(DISTINCT r.id) AS requirement_count,
-          COUNT(DISTINCT e.id) AS evidence_count,
-          COALESCE(AVG(r.confidence), 0) AS avg_confidence
+          COUNT(DISTINCT e.id) AS evidence_count
         FROM specs s
         LEFT JOIN requirements r ON r.spec_id = s.id
         LEFT JOIN evidence e ON e.requirement_id = r.id
@@ -1663,7 +1662,6 @@ def _build_specs(conn: sqlite3.Connection, scoped_ids: list[str] | None) -> Spec
         SELECT
           id,
           content_preview_redacted,
-          confidence,
           source,
           last_seen_at,
           raw_attrs_json
@@ -1727,7 +1725,6 @@ def _build_specs(conn: sqlite3.Connection, scoped_ids: list[str] | None) -> Spec
             "updated_at": row["updated_at"],
             "requirements": int(row["requirement_count"] or 0),
             "evidence": int(row["evidence_count"] or 0),
-            "avg_confidence": float(row["avg_confidence"] or 0),
         }
         for row in specs
     ]
@@ -1753,7 +1750,6 @@ def _build_specs(conn: sqlite3.Connection, scoped_ids: list[str] | None) -> Spec
                 "updated_at": row["last_seen_at"] or "",
                 "requirements": 0,
                 "evidence": 0,
-                "avg_confidence": float(row["confidence"] or 0),
             }
         )
     spec_items.sort(key=lambda item: (str(item["updated_at"] or ""), str(item["title"] or "")), reverse=True)
@@ -1770,7 +1766,8 @@ def _build_memory(conn: sqlite3.Connection, scoped_ids: list[str] | None) -> Mem
     scope, params = _memory_scope_clause(scoped_ids)
     rows = _dict_rows(conn.execute(
         f"""
-        SELECT id, scope, type, sensitivity, source, confidence,
+        SELECT id, scope, type, sensitivity, source, reported_confidence, validation_status,
+               json_extract(source_metadata_json,'$.manual_note') AS manual_note,
                content_preview_redacted, last_seen_at, session_id,
                (
                  SELECT COUNT(*)
@@ -1839,7 +1836,10 @@ def _build_memory(conn: sqlite3.Connection, scoped_ids: list[str] | None) -> Mem
                 "type": row["type"],
                 "sensitivity": row["sensitivity"],
                 "source": row["source"],
-                "confidence": float(row["confidence"] or 0),
+                "reported_confidence": row['reported_confidence'],
+                "confidence_basis": 'reported_uncalibrated' if row['reported_confidence'] is not None else 'unavailable',
+                "validation_status": row['validation_status'],
+                "source_check": 'user_supplied' if row['manual_note'] else row['validation_status'],
                 "preview": row["content_preview_redacted"] or "",
                 "exposure_count": int(row["exposure_count"] or 0),
                 "last_seen_at": row["last_seen_at"] or "",

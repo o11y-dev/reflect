@@ -214,7 +214,6 @@ class MemoryService:
                     type=kind,
                     scope=scope,
                     source_metadata=source,
-                    confidence=1.0,
                     sensitivity="private" if scope == "user" else "unknown",
                 ),
                 semantic_domain="reflect_operational",
@@ -250,7 +249,7 @@ class MemoryService:
             self._generate_candidates(scope=scope, session_id=session_id, limit=limit)
         rows = self.conn.execute(
             """
-            SELECT id, scope, type, content_preview_redacted, confidence,
+            SELECT id, scope, type, content_preview_redacted, rule_score,
                    source_metadata_json, evidence_json, status, promoted_memory_id,
                    scope_kind, scope_id
             FROM memory_candidates
@@ -258,7 +257,7 @@ class MemoryService:
               AND (? = '' OR EXISTS (
                 SELECT 1 FROM json_each(evidence_json, '$.session_ids') WHERE value = ?
               ))
-            ORDER BY confidence DESC, updated_at DESC, id
+            ORDER BY rule_score DESC, updated_at DESC, id
             LIMIT ?
             """,
             ("repo" if scope.repo_id else "workspace", scope.repo_id or scope.workspace_id,
@@ -272,7 +271,8 @@ class MemoryService:
                     "scope": row[1],
                     "type": row[2],
                     "content": row[3],
-                    "confidence": row[4],
+                    "rule_score": row[4],
+                    "score_basis": "uncalibrated_rule_weight",
                     "source_metadata": _loads(row[5]),
                     "evidence": _loads(row[6]),
                     "status": row[7],
@@ -286,7 +286,7 @@ class MemoryService:
     def promote_candidate(self, candidate_id: str) -> dict:
         row = self.conn.execute(
             """
-            SELECT id, scope, type, content_preview_redacted, confidence,
+            SELECT id, scope, type, content_preview_redacted, rule_score,
                    source_metadata_json, evidence_json, status, promoted_memory_id
             FROM memory_candidates
             WHERE id = ?
@@ -310,14 +310,13 @@ class MemoryService:
             workspace_root=str(source_payload.get("workspace_root") or ""),
             session_id=str(source_payload.get("session_id") or ""),
             repo_id=str(source_payload.get("repo_id") or ""),
-            attrs=source_payload,
+            attrs={**source_payload, "candidate_rule_score": row[4]},
         )
         remembered = self.remember(
             MemoryItem(
                 content=str(row[3]),
                 type=str(row[2]),
                 scope=str(row[1]),
-                confidence=float(row[4] or 0.5),
                 source_metadata=source,
             ),
             semantic_domain="reflect_operational",
@@ -413,13 +412,13 @@ class MemoryService:
             self.conn.execute(
                 """
                 INSERT INTO memory_candidates(
-                  id, scope, type, content_preview_redacted, confidence,
+                  id, scope, type, content_preview_redacted, rule_score,
                   source_metadata_json, evidence_json, status, created_at, updated_at,
                   scope_kind, scope_id
                 ) VALUES (?, 'project', 'graph_pattern', ?, ?, ?, ?, 'candidate', ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                   content_preview_redacted = excluded.content_preview_redacted,
-                  confidence = excluded.confidence,
+                  rule_score = excluded.rule_score,
                   evidence_json = excluded.evidence_json,
                   updated_at = excluded.updated_at
                 """,

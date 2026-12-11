@@ -281,9 +281,9 @@ class TaskArchetypeService:
         ).fetchall()
         classified = 0
         excluded = 0
-        for execution_unit_id, text, source_confidence in rows:
+        for execution_unit_id, text, source_rule_score in rows:
             match = _classify_text(str(text))
-            rule_score = min(float(source_confidence or 0), match.rule_score)
+            rule_score = min(float(source_rule_score or 0), match.rule_score)
             eligible = rule_score >= 0.65 and not match.mixed
             self.conn.execute(
                 """
@@ -309,7 +309,7 @@ class TaskArchetypeService:
                             **GROUPING_BASIS,
                             "matched_terms": sorted(set(match.matched_terms)),
                             "runner_up_score": match.runner_up_score,
-                            "source_confidence": source_confidence,
+                            "source_rule_score": source_rule_score,
                             "task_intent": self.intent_for_execution(execution_unit_id).model_dump(mode="json"),
                         },
                         sort_keys=True,

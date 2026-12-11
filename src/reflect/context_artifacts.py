@@ -17,7 +17,7 @@ class ContextArtifactExposure:
     content_hash: str
     preview: str
 
-    def as_memory_attributes(self) -> dict[str, str | float]:
+    def as_memory_attributes(self) -> dict[str, str]:
         return {
             "gen_ai.memory.id": self.artifact_id,
             "gen_ai.memory.scope": self.scope,
@@ -26,7 +26,6 @@ class ContextArtifactExposure:
             "gen_ai.memory.source_path": str(self.source_path),
             "gen_ai.memory.content_hash": self.content_hash,
             "gen_ai.memory.content_preview": self.preview,
-            "gen_ai.memory.confidence": 1.0,
             "gen_ai.memory.sensitivity": "private" if self.scope == "user" else "unknown",
         }
 

@@ -13,6 +13,7 @@ from reflect.memory.models import (
     MemoryProviderHealth,
     MemorySearchResult,
     MemoryValidationResult,
+    confidence_metadata,
     utc_now,
 )
 
@@ -34,6 +35,8 @@ def _json_dict(value: object) -> dict[str, Any]:
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     payload = dict(row)
+    payload.pop('legacy_confidence', None)
+    payload.update(confidence_metadata(payload.get('reported_confidence')))
     payload["raw_attrs"] = _json_dict(payload.pop("raw_attrs_json", "{}"))
     payload["source_metadata"] = _json_dict(payload.pop("source_metadata_json", "{}"))
     return payload
@@ -126,7 +129,7 @@ class LocalSQLiteMemoryProvider:
             """
             INSERT INTO memories(
               id, scope, type, repo_id, file_id, session_id, step_id, spec_id,
-              content_hash, content_preview_redacted, confidence, sensitivity, source,
+              content_hash, content_preview_redacted, reported_confidence, sensitivity, source,
               expires_at, last_seen_at, raw_attrs_json, provider, provider_memory_id,
               provider_status, validation_status, source_metadata_json, created_at, updated_at
             ) VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
@@ -141,7 +144,7 @@ class LocalSQLiteMemoryProvider:
               spec_id = excluded.spec_id,
               content_hash = excluded.content_hash,
               content_preview_redacted = excluded.content_preview_redacted,
-              confidence = excluded.confidence,
+              reported_confidence = excluded.reported_confidence,
               sensitivity = excluded.sensitivity,
               source = excluded.source,
               expires_at = excluded.expires_at,
@@ -171,7 +174,7 @@ class LocalSQLiteMemoryProvider:
                 spec_id,
                 content_hash,
                 item.content[:1000],
-                item.confidence,
+                item.reported_confidence,
                 item.sensitivity,
                 source.source_kind,
                 item.expires_at,

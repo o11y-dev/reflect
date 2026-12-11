@@ -361,7 +361,7 @@ def test_cutover_boundary_failure_blocks_actions_until_recovered(tmp_path, monke
     state = UserStateStore(tmp_path / 'user-state.db')
     migration = UserStateMigration(path, state)
     ready = migration._mark_ready
-    monkeypatch.setattr(migration, '_mark_ready', lambda: (_ for _ in ()).throw(RuntimeError('boundary crash')))
+    monkeypatch.setattr(migration, '_mark_ready', lambda *_: (_ for _ in ()).throw(RuntimeError('boundary crash')))
     with pytest.raises(RuntimeError, match='boundary crash'):
         migration.run()
     with (pytest.raises(UserStateConflict, match='migration is not complete'),

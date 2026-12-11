@@ -102,7 +102,7 @@ class RecurringCommandMatch:
     command: str
     identity: str
     label: str
-    confidence: float
+    rule_score: float
     signal: str
 
 
@@ -136,7 +136,7 @@ class RecurringCommandRegistry:
                 command="/loop",
                 objective=slug.replace("_", " ").replace("-", " "),
                 identity=slug,
-                confidence=0.98,
+                rule_score=0.98,
                 signal="cursor_wake_sentinel",
             )
 
@@ -147,7 +147,7 @@ class RecurringCommandRegistry:
                 family="goal",
                 command="/goal",
                 objective=objective,
-                confidence=0.98,
+                rule_score=0.98,
                 signal="native_goal_tool",
             )
 
@@ -158,7 +158,7 @@ class RecurringCommandRegistry:
                 family="scheduled_loop",
                 command="CronCreate",
                 objective=objective,
-                confidence=0.97,
+                rule_score=0.97,
                 signal="native_recurring_cron_tool",
             )
 
@@ -180,7 +180,7 @@ class RecurringCommandRegistry:
                 family=family,
                 command=f"/{command}",
                 objective=objective or f"{command} maintenance",
-                confidence=0.94,
+                rule_score=0.94,
                 signal="documented_slash_command",
             )
         return None
@@ -192,7 +192,7 @@ class RecurringCommandRegistry:
         family: str,
         command: str,
         objective: str,
-        confidence: float,
+        rule_score: float,
         signal: str,
         identity: str | None = None,
     ) -> RecurringCommandMatch:
@@ -204,7 +204,7 @@ class RecurringCommandRegistry:
             command=command,
             identity=stable_identity,
             label=label,
-            confidence=confidence,
+            rule_score=rule_score,
             signal=signal,
         )
 

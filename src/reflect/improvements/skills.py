@@ -689,7 +689,7 @@ class SkillRegistryService:
                     "entity_type": str(item[1]),
                     "entity_id": str(item[2]),
                     "relationship": str(item[3]),
-                    "confidence": float(item[4]),
+                    "rule_score": float(item[4]),
                 }
                 for item in evidence_rows
             ],
@@ -699,7 +699,7 @@ class SkillRegistryService:
                     skill_version_id=item[1],
                     state=str(item[2]),
                     outcome=item[3],
-                    confidence=float(item[4]),
+                    rule_score=float(item[4]),
                     evidence=_loads(item[5], {}),
                     observed_at=str(item[6]),
                     title=item[7],

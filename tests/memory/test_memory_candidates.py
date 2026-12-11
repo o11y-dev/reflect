@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from reflect.memory import MemoryItem, MemoryService, MemorySourceMetadata
+from reflect.memory import MemoryService, MemorySourceMetadata
 from reflect.store.migrate import migrate
 from reflect.store.sqlite import connect_sqlite
 
@@ -138,12 +138,16 @@ def test_migration_quarantines_legacy_memories_and_regenerates_candidates(tmp_pa
             patch.setattr(migrations, "load_migrations", lambda: prior)
             migrate(conn)
         service = MemoryService(conn)
-        old = service.remember(MemoryItem(content="Legacy module memory", type="graph_pattern", scope="project",
-            source_metadata=MemorySourceMetadata(source_kind="graph_candidate", source_ref="candidate-old", workspace_root=str(tmp_path / "a"))))
+        old = {"id": "memory-old"}
+        source = MemorySourceMetadata(source_kind="graph_candidate", source_ref="candidate-old", workspace_root=str(tmp_path / "a"))
+        conn.execute("""INSERT INTO memories(id,scope,type,content_preview_redacted,source,
+            source_metadata_json,created_at,updated_at) VALUES(?,'project','graph_pattern',
+            'Legacy module memory','graph_candidate',?,'now','now')""",
+            (old['id'], json.dumps(source.to_json_dict())))
         conn.execute("UPDATE memories SET validation_status='validated' WHERE id=?", (old["id"],))
         conn.execute("INSERT INTO memory_candidates(id, scope, type, content_preview_redacted, status, promoted_memory_id, created_at, updated_at) VALUES ('candidate-old', 'project', 'graph_pattern', 'old', 'promoted', ?, 'now', 'now')", (old["id"],))
         conn.commit()
-        assert migrate(conn) == [37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70]
+        assert migrate(conn) == [37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]
         assert migrate(conn) == []
         assert service.inspect(old["id"])["validation_status"] == "needs_review"
         assert service.validate(old["id"])["status"] == "needs_review"

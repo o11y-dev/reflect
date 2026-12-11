@@ -52,7 +52,7 @@ def test_upgrade_keeps_raw_evidence_and_withdraws_unmatched_family(tmp_path, fea
         conn.execute("INSERT INTO task_archetypes(id,name,description,created_at,updated_at) VALUES('implementation','implementation','Prototype','now','now')")
         conn.execute("INSERT INTO execution_unit_archetypes VALUES('u','implementation',0.35,0,?, 'now','now')", (json.dumps(features),))
         before = conn.execute('SELECT * FROM steps').fetchall()
-        assert migrate(conn) == [70]
+        assert migrate(conn) == [70, 71]
         assert conn.execute('SELECT * FROM steps').fetchall() == before
         family, score, raw = conn.execute('SELECT task_archetype_id,rule_score,features_json FROM execution_unit_archetypes').fetchone()
         assert family is None
@@ -68,16 +68,17 @@ def test_old_api_clients_get_a_version_mismatch(tmp_path):
     try:
         response = client.get('/api/backend', headers={'X-Reflect-API-Version': '2'})
         assert response.status_code == 409
-        current = client.get('/api/backend', headers={'X-Reflect-API-Version': '3'})
+        current = client.get('/api/backend', headers={'X-Reflect-API-Version': '4'})
         assert current.status_code == 200
-        assert current.json()['api_version'] == 3
+        assert current.json()['api_version'] == 4
         client.headers.pop('x-reflect-api-version', None)
         assert client.get('/api/jobs').status_code == 409
     finally:
         client.close()
 
 
-def test_old_publication_is_preparing_until_upgraded(tmp_path):
+@pytest.mark.parametrize('last_version', [69, 70])
+def test_old_publication_is_preparing_until_upgraded(tmp_path, last_version):
     import pytest
 
     from reflect.store.snapshots import PublishedSnapshotStore, SnapshotReadContext
@@ -85,7 +86,7 @@ def test_old_publication_is_preparing_until_upgraded(tmp_path):
 
     db = tmp_path / 'old.db'
     with connect_sqlite(db) as conn:
-        with patch('reflect.store.migrate.load_migrations', return_value=[m for m in load_migrations() if m.version <= 69]):
+        with patch('reflect.store.migrate.load_migrations', return_value=[m for m in load_migrations() if m.version <= last_version]):
             migrate(conn)
         mark_snapshot(conn, ready=True)
     publications = PublishedSnapshotStore(db, reserve_bytes=0)
@@ -118,9 +119,13 @@ def test_upgrade_preserves_frozen_members_during_revalidation(tmp_path):
         for table in ('measurements','skill_measurements'):
             conn.execute(f'ALTER TABLE {table} ADD COLUMN confidence REAL NOT NULL DEFAULT 0')
         conn.execute("UPDATE measurements SET cohort_json=json_set(cohort_json,'$.policy_version',2)")
-        conn.execute('DELETE FROM schema_migrations WHERE version=70')
+        conn.execute('DROP TRIGGER evidence_revision_memories_update')
+        conn.execute('ALTER TABLE memories DROP COLUMN reported_confidence')
+        conn.execute('ALTER TABLE memories RENAME COLUMN legacy_confidence TO confidence')
+        conn.execute('ALTER TABLE memory_candidates RENAME COLUMN rule_score TO confidence')
+        conn.execute('DELETE FROM schema_migrations WHERE version>=70')
         conn.commit()
-        assert migrate(conn) == [70]
+        assert migrate(conn) == [70, 71]
         stored = json.loads(conn.execute('SELECT cohort_json FROM measurements WHERE id=?', (first['id'],)).fetchone()[0])
         assert stored['before_execution_unit_ids'] == before
         assert stored['after_execution_unit_ids'] == after

@@ -890,7 +890,11 @@ def _insert_memory_record(
     memory_id = attrs.get("gen_ai.memory.id")
     if not memory_id:
         return
-    from reflect.memory.models import MemorySourceMetadata
+    from reflect.memory.models import (
+        GENERATED_MEMORY_SOURCES,
+        MemorySourceMetadata,
+        confidence_metadata,
+    )
 
     source_path = str(attrs.get("gen_ai.memory.source_path") or attrs.get("path") or "")
     source = MemorySourceMetadata(
@@ -904,7 +908,7 @@ def _insert_memory_record(
         """
         INSERT INTO memories(
           id, scope, type, session_id, step_id, content_hash,
-          content_preview_redacted, confidence, sensitivity, source, expires_at,
+          content_preview_redacted, reported_confidence, sensitivity, source, expires_at,
           last_seen_at, raw_attrs_json, source_metadata_json, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
@@ -918,6 +922,9 @@ def _insert_memory_record(
           source_metadata_json = CASE WHEN memories.source = 'filesystem_instruction_scan'
             THEN memories.source_metadata_json
             ELSE json_patch(memories.source_metadata_json, excluded.source_metadata_json) END,
+          reported_confidence = CASE WHEN memories.source = excluded.source
+            THEN COALESCE(excluded.reported_confidence, memories.reported_confidence)
+            ELSE memories.reported_confidence END,
           last_seen_at = CASE
             WHEN memories.last_seen_at IS NULL THEN excluded.last_seen_at
             WHEN excluded.last_seen_at IS NULL THEN memories.last_seen_at
@@ -933,7 +940,8 @@ def _insert_memory_record(
             step_id,
             attrs.get("gen_ai.memory.content_hash"),
             attrs.get("gen_ai.memory.content_preview"),
-            float(attrs.get("gen_ai.memory.confidence") or 0.5),
+            confidence_metadata(None if source.source_kind in GENERATED_MEMORY_SOURCES
+                                else attrs.get('gen_ai.memory.confidence'))['reported_confidence'],
             attrs.get("gen_ai.memory.sensitivity") or "unknown",
             attrs.get("gen_ai.memory.source") or "opentelemetry_hook",
             attrs.get("gen_ai.memory.expires_at"),

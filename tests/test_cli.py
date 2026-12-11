@@ -2438,7 +2438,6 @@ class TestDoctor:
             "support_status": "Supported",
             "telemetry_path": "Hooks + configuration snapshots",
             "mcp_client": "Editor config",
-            "confidence": "Medium",
         }
         assert "Planned" not in result.output
 

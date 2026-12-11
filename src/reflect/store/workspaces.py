@@ -106,7 +106,7 @@ class WorkspaceIdentity:
     root_path: str
     label: str
     source_key: str
-    confidence: float
+    rule_score: float
     repo_root: str = ""
     repo_owner: str = ""
     repo_name: str = ""
@@ -197,12 +197,12 @@ class WorkspaceResolver:
             return None
 
         _, root_path, source_key, occurrences, repo_root = max(resolved)
-        confidence = 0.98 if repo_root else min(0.94, 0.66 + min(occurrences, 28) / 100)
+        rule_score = 0.98 if repo_root else min(0.94, 0.66 + min(occurrences, 28) / 100)
         return WorkspaceIdentity(
             root_path=root_path,
             label=Path(root_path).name or root_path,
             source_key=source_key,
-            confidence=confidence,
+            rule_score=rule_score,
             repo_root=repo_root,
         )
 
@@ -264,7 +264,7 @@ class WorkspaceStore:
                 identity.label,
                 repo_id or None,
                 identity.source_key,
-                identity.confidence,
+                identity.rule_score,
                 json.dumps({"root_path": identity.root_path}, sort_keys=True),
                 timestamp,
                 timestamp,
