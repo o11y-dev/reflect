@@ -203,9 +203,9 @@ class DashboardImprovementAdapter:
                 usage["outcome"] = None
             for measurement in detail["measurements"]:
                 measurement["recorded_result"] = {
-                    field: measurement[field] for field in ("before_value", "after_value", "verdict", "confidence")
+                    field: measurement[field] for field in ("before_value", "after_value", "verdict")
                 }
-                measurement.update(before_value=None, after_value=None, verdict="validation_pending", confidence=0.0)
+                measurement.update(before_value=None, after_value=None, verdict="validation_pending")
             return _recorded_evidence(detail)
         return detail
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
+import pytest
+
 from reflect.conversation_adapters import DEFAULT_CONVERSATION_ADAPTERS
 from reflect.opencode_store import OpenCodeSessionStore
 from reflect.parsing import _discover_rich_session_files, _iter_opencode_session_spans
@@ -10,6 +12,30 @@ from reflect.store.ingest import ingest_native_session_file
 from reflect.store.migrate import migrate
 from reflect.store.normalize import normalize_pending_raw_events
 from reflect.store.sqlite import connect_sqlite
+
+
+@pytest.mark.parametrize('times,expected_duration', [
+    ({'start':1_780_000_001_200},None),
+    ({'end':1_780_000_002_200},None),
+    ({'start':1_780_000_001_200,'end':1_780_000_001_200},0),
+])
+def test_tool_timing_requires_captured_endpoints(tmp_path,times,expected_duration):
+    path = tmp_path / 'opencode.db'
+    _write_opencode_store(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE part SET data=json_set(data,'$.state.time',json(?)) WHERE id='part-tool'",
+                     (json.dumps(times),))
+    transcript = DEFAULT_CONVERSATION_ADAPTERS.load('open-session-1','opencode',path)
+    call = next(event for event in transcript.events if event.type == 'tool_call')
+    result = next(event for event in transcript.events if event.type == 'tool_result')
+    assert result.duration_ms == expected_duration
+    if 'end' not in times:
+        assert result.time_provenance in {'unavailable','inferred'}
+        assert transcript.warnings
+    if 'start' not in times:
+        assert call.time_provenance in {'unavailable','inferred'}
+    if expected_duration == 0:
+        assert call.time_provenance == result.time_provenance == 'observed'
 
 
 def _write_opencode_store(path, *, directory="/work/repo", tool_name="bash"):

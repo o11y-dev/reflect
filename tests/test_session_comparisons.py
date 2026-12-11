@@ -30,9 +30,9 @@ def session(db, ident, tokens=100, *, profile='one', model='model', parent=None,
     if complete:
         attrs.update({'gen_ai.usage.cache_read.input_tokens':0,'gen_ai.usage.cache_creation.input_tokens':0})
     db.execute("INSERT INTO llm_calls(id,step_id,session_id,request_model,input_tokens,output_tokens,estimated_cost_usd,raw_attrs_json,created_at,updated_at) VALUES(?,?,?,?,?,10,?,?,?,?)",(ident,ident,ident,model,tokens,tokens/1000,json.dumps(attrs),NOW,NOW))
-    assessment = {'assessment':{'version':2,'boundary':'closed' if closed else 'open_or_ambiguous','verification':'unknown'}}
+    assessment = {'assessment':{'version':3,'boundary':'closed' if closed else 'open_or_ambiguous','verification':'unknown'}}
     db.execute("INSERT INTO execution_units(id,session_id,source,started_at,ended_at,boundary_json,created_at,updated_at) VALUES(?,?,'native',?,?,?,?,?)",(ident,ident,NOW,END,json.dumps(assessment),NOW,NOW))
-    db.execute("INSERT INTO execution_unit_archetypes(execution_unit_id,task_archetype_id,confidence,mixed,classified_at,updated_at) VALUES(?,'task',0.9,0,?,?)",(ident,NOW,NOW))
+    db.execute("INSERT INTO execution_unit_archetypes(execution_unit_id,task_archetype_id,rule_score,mixed,classified_at,updated_at) VALUES(?,'task',0.9,0,?,?)",(ident,NOW,NOW))
     if profile:
         ContextEvidenceStore(db).record(source_event_id=ident,session_id=ident,source='native',artifact_id='instructions',kind='instruction',observed_at=NOW,content_hash=profile,scope='session')
 

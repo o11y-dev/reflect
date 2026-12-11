@@ -111,7 +111,7 @@ def _scoped_service(tmp_path):
             metric_direction="lower_is_better",
             impact_score=90,
             severity=Severity.CRITICAL,
-            confidence=0.9,
+            rule_score=0.9,
             occurrence_count=25,
             affected_session_count=25,
             evidence=[
@@ -143,7 +143,7 @@ def _scoped_service(tmp_path):
             metric_direction="lower_is_better",
             impact_score=100,
             severity=Severity.CRITICAL,
-            confidence=0.99,
+            rule_score=0.99,
             evidence=[
                 EvidenceRef(
                     entity_type="session",
@@ -368,7 +368,7 @@ def test_scoped_prevalence_is_ranked_before_limit(tmp_path):
                     metric_direction="lower_is_better",
                     impact_score=100,
                     severity=Severity.CRITICAL,
-                    confidence=0.99,
+                    rule_score=0.99,
                     evidence=[
                         EvidenceRef(
                             entity_type="session",

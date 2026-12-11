@@ -79,10 +79,10 @@ def test_agent_skill_search_filters_existing_registry_without_refreshing(tmp_pat
             """
             INSERT INTO skill_measurements(
               id, skill_id, skill_version_id, metric_name, before_value,
-              after_value, verdict, confidence, measured_at, details_json,
+              after_value, verdict, measured_at, details_json,
               created_at, updated_at
             ) VALUES ('measurement-1', ?, ?, 'verification_pass_rate',
-                      0.5, 1.0, 'improved', 0.9, ?, '{}', ?, ?)
+                      0.5, 1.0, 'improved', ?, '{}', ?, ?)
             """,
             (release_skill.skill.id, release_version_id, now, now, now),
         )
@@ -168,10 +168,10 @@ def test_context_impact_lists_and_explains_persisted_measurements(tmp_path):
             INSERT INTO measurements(
               id, intervention_id, metric_name, cohort_json, before_value,
               after_value, before_count, after_count, delta, verdict,
-              confidence, confounders_json, measured_at, created_at, updated_at
+              confounders_json, measured_at, created_at, updated_at
             ) VALUES (
               'impact-1', ?, 'unverified_change_sessions', ?, 1.0,
-              0.0, 1, 1, -1.0, 'improved', 0.9, '[]', ?, ?, ?
+              0.0, 1, 1, -1.0, 'improved', '[]', ?, ?, ?
             )
             """,
             (
@@ -224,8 +224,8 @@ def test_context_impact_lists_and_explains_persisted_measurements(tmp_path):
         # list cap; exact lookup must not validate 500 unrelated measurements.
         conn.execute("""WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value+1 FROM n WHERE value<501)
             INSERT INTO measurements(id,intervention_id,metric_name,cohort_json,before_count,after_count,
-                verdict,confidence,confounders_json,measured_at,created_at,updated_at)
-            SELECT 'newer-'||value,intervention_id,metric_name,'{}',0,0,'insufficient_data',0,'[]',
+                verdict,confounders_json,measured_at,created_at,updated_at)
+            SELECT 'newer-'||value,intervention_id,metric_name,'{}',0,0,'insufficient_data','[]',
                 strftime('%Y-%m-%dT%H:%M:%SZ','2026-11-01','+'||value||' seconds'),created_at,updated_at
                 FROM measurements,n WHERE id='impact-1'""")
         assert service.impact(impact_id="impact-1")["impact_check"]["id"] == "impact-1"
@@ -258,7 +258,7 @@ def test_agent_pattern_inspection_and_explain_cover_workflows_and_loops(tmp_path
             INSERT INTO loop_patterns(
               id, fingerprint, kind, title, summary, scope_type, scope_id,
               occurrence_count, affected_session_count, state_change_count,
-              confidence, status, evidence_json, first_seen_at, last_seen_at,
+              rule_score, status, evidence_json, first_seen_at, last_seen_at,
               created_at, updated_at
             ) VALUES (?, 'release-retry', 'stalled', 'Release retry loop',
                       'Repeated release validation without a state change.',

@@ -29,6 +29,14 @@ def test_mentions_and_composite_commands_are_not_successful_checks(command):
     assert check_command(command) is None
 
 
+@pytest.mark.parametrize('command',['dotnet test -t','npm run test --if-present'])
+def test_nonexecuting_new_check_variants_cannot_pass_verification(command):
+    assert check_command(command) is None
+    result = assess_execution(tools=[tool('noop',command,'10:01',0)],edits=[],closed=True,input_identity=['u'])
+    assert result['verification'] == 'unknown'
+    assert result['checks'] == []
+
+
 def test_embedded_payloads_and_scripts_are_rejected_before_shell_parsing(monkeypatch):
     def unexpected_parse(_command):
         raise AssertionError("unsupported scripts must not reach shlex")
@@ -151,3 +159,35 @@ def test_normalized_cwd_and_scope_allow_matching_recovery():
     result = assess_execution(tools=[first, second], edits=[], closed=True, input_identity=['unit'])
     assert result['verification'] == 'passed'
     assert result['check_count'] == 1
+
+
+@pytest.mark.parametrize('command', [
+    'npm run test -- --runInBand', 'pnpm run lint', 'yarn run build',
+    'npm run typecheck', 'pnpm run check', 'bun test tests/unit',
+    'dotnet test app.sln', 'mvn test', 'mvn verify', 'npx vitest run',
+    'MODE=test poetry run npm run test',
+])
+@pytest.mark.parametrize(('code', 'expected'), [(0, 'passed'), (1, 'failed'), (None, 'unknown')])
+def test_explicit_check_forms_require_their_own_terminal_result(command, code, expected):
+    assessment = assess_execution(
+        tools=[tool('check', command, '10:01', code)],
+        edits=[], closed=True, input_identity=['unit'],
+    )
+    assert assessment['verification'] == expected
+    assert assessment['check_count'] == 1
+    assert assessment['outcome'] == 'unknown'
+
+
+@pytest.mark.parametrize('command', [
+    'echo "npm run test"', 'npm run deploy', 'bun test --help',
+    'dotnet test --list-tests', 'npx vitest run --version',
+    'mvn test -DskipTests', 'mvn verify -Dmaven.test.skip=true',
+    'npm run test && npm run build', 'npm run test; true',
+])
+def test_nonexecuting_or_ambiguous_check_forms_remain_unknown(command):
+    assessment = assess_execution(
+        tools=[tool('not-a-check', command, '10:01', 0)],
+        edits=[], closed=True, input_identity=['unit'],
+    )
+    assert assessment['verification'] == 'unknown'
+    assert assessment['check_count'] == 0

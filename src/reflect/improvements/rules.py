@@ -156,7 +156,7 @@ class RepeatedToolFailureRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id, "tool_name": tool_name},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.95, 0.52 + affected_sessions * 0.06 + min(0.12, rate)),
+                    rule_score=min(0.95, 0.52 + affected_sessions * 0.06 + min(0.12, rate)),
                     occurrence_count=failures,
                     affected_session_count=affected_sessions,
                     evidence=[
@@ -265,7 +265,7 @@ class RetryLoopRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id, "tool_name": tool_key},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.96, 0.7 + affected_sessions * 0.05),
+                    rule_score=min(0.96, 0.7 + affected_sessions * 0.05),
                     occurrence_count=repeated_calls,
                     affected_session_count=affected_sessions,
                     evidence=[
@@ -406,7 +406,7 @@ class MissingVerificationRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.88, 0.52 + affected_sessions * 0.06),
+                    rule_score=min(0.88, 0.52 + affected_sessions * 0.06),
                     occurrence_count=affected_sessions,
                     affected_session_count=affected_sessions,
                     evidence=[
@@ -516,7 +516,7 @@ class ContextExplosionRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id, "method": "median_x_2.5"},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.94, 0.58 + len(values) * 0.025),
+                    rule_score=min(0.94, 0.58 + len(values) * 0.025),
                     occurrence_count=len(outliers),
                     affected_session_count=len(outliers),
                     evidence=[
@@ -646,7 +646,7 @@ class RepeatedExplorationRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id, "minimum_reads": 8},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.82, 0.48 + affected_sessions * 0.05),
+                    rule_score=min(0.82, 0.48 + affected_sessions * 0.05),
                     occurrence_count=reads,
                     affected_session_count=affected_sessions,
                     evidence=[
@@ -760,7 +760,7 @@ class UserCorrectionRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id, "outcome": "corrected"},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.98, 0.8 + affected_sessions * 0.03),
+                    rule_score=min(0.98, 0.8 + affected_sessions * 0.03),
                     occurrence_count=corrections,
                     affected_session_count=affected_sessions,
                     evidence=[
@@ -877,7 +877,7 @@ class IgnoredConstraintRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.94, 0.68 + affected_sessions * 0.05),
+                    rule_score=min(0.94, 0.68 + affected_sessions * 0.05),
                     occurrence_count=violations,
                     affected_session_count=affected_sessions,
                     evidence=[
@@ -977,7 +977,7 @@ class SuccessfulRecoveryRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.9, 0.62 + affected_sessions * 0.05),
+                    rule_score=min(0.9, 0.62 + affected_sessions * 0.05),
                     occurrence_count=recoveries,
                     affected_session_count=affected_sessions,
                     evidence=[
@@ -1058,7 +1058,7 @@ class HighPerformingWorkflowRule(BaseImprovementRule):
                     "task_archetype_id": procedure["task_archetype_id"], "milestone_roles": roles,
                     "signature_hash": signature, "procedure": procedure, "selection": bundle["selection"]},
                 impact_score=min(75, 30 + procedure["session_count"] * 5), severity=_severity(50),
-                confidence=min(.9, .55 + len(procedure["checked_session_ids"]) * .05),
+                rule_score=min(.9, .55 + len(procedure["checked_session_ids"]) * .05),
                 occurrence_count=procedure["execution_count"], affected_session_count=procedure["session_count"],
                 evidence=[EvidenceRef(entity_type="execution_unit", entity_id=example["execution_unit_id"],
                     session_id=example["session_id"], polarity=polarity,
@@ -1182,7 +1182,7 @@ class CorrectNoChangeRule(BaseImprovementRule):
                     baseline_query={"repo_id": repo_id, "outcome": "no-change-correct"},
                     impact_score=impact,
                     severity=_severity(impact),
-                    confidence=min(0.98, 0.82 + affected_sessions * 0.03),
+                    rule_score=min(0.98, 0.82 + affected_sessions * 0.03),
                     occurrence_count=affected_sessions,
                     affected_session_count=affected_sessions,
                     evidence=[

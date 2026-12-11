@@ -323,7 +323,7 @@ def install_product_resources(app, runner):
             include_native_sessions=not explicit_source).model_dump()
         if body.refresh:
             dependency = ('refresh', source_refresh)
-        elif not application.publications.has_migration(67):
+        elif not application.publications.has_migration(70):
             dependency = ('refresh', source_refresh if explicit_source else runner.refresh_arguments or
                           RefreshArguments(include_native_sessions=False).model_dump())
         job = runner.jobs.submit('skill_discovery', arguments,

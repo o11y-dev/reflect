@@ -112,7 +112,7 @@ def dashboard(tmp_path):
     ) as server:
         try:
             # Prime the real response cache for this exact scope before publishing new evidence.
-            with httpx.Client(base_url=url, trust_env=False) as client:
+            with httpx.Client(base_url=url, trust_env=False, headers={"X-Reflect-API-Version":"3"}) as client:
                 deadline = time.monotonic() + 30
                 while time.monotonic() < deadline:
                     assert server.poll() is None, f"Report server exited with {server.returncode}"

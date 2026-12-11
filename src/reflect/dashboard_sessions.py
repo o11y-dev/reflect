@@ -281,6 +281,8 @@ def _iso_to_epoch_ns(value: object) -> int:
 
 
 def _conversation_event_time_ns(event: dict[str, object]) -> int:
+    if event.get('time_provenance') in {'inferred', 'unavailable'}:
+        return 0
     return _iso_to_epoch_ns(event.get("timestamp") or event.get("ts"))
 
 
@@ -350,14 +352,21 @@ def _merge_native_conversation_events(
         enriched = dict(merged[match_index])
         for field in text_fields:
             value = native_event.get(field)
+            if field == 'timestamp' and not native_time:
+                continue
             if value not in (None, ""):
                 enriched[field] = value
+                if field == 'timestamp':
+                    enriched.pop('ts', None)
+                    enriched['time_provenance'] = native_event.get('time_provenance', 'observed')
         for field in numeric_fields:
             value = native_event.get(field)
-            if isinstance(value, (int, float)) and value > 0:
+            if isinstance(value, (int, float)) and (value > 0 or field == 'duration_ms'):
                 enriched[field] = value
         merged[match_index] = enriched
 
+    if any(not _conversation_event_time_ns(event) for event in merged):
+        return merged
     return sorted(
         merged,
         key=lambda event: _conversation_event_time_ns(event) or 2**63,
@@ -1021,11 +1030,28 @@ def load_session_detail(
             for name, count in skill_view["skill_attempts_by_count"].items()
         ]
         derived: dict[str, object] = {}
+        from reflect.views.file_activity import read_file_activity
+
+        file_activity = read_file_activity(conn, session_id).model_dump()
+        token_usage = None
         if usage_state == "ready":
             from reflect.store.git_activity import git_activity
             from reflect.views.measurements import build_measurements
 
             measurements = build_measurements(conn, session_ids={session_id}).model_dump()
+            usage = measurements['sessions'].get(session_id, {})
+            if usage.get('observed_usage'):
+                from reflect.store.cursor_usage import CURSOR_TOKEN_ESTIMATE_ALGORITHM
+
+                estimated = bool(usage.get('estimated_usage'))
+                all_estimated = estimated and usage['estimated_usage'] == usage['observed_usage']
+                token_usage = {
+                    'input_tokens': usage['input_tokens'] if all_estimated or usage['token_bucket_records']['input_tokens'] == usage['observed_usage'] else None,
+                    'output_tokens': usage['output_tokens'] if all_estimated or usage['token_bucket_records']['output_tokens'] == usage['observed_usage'] else None,
+                    'provenance': 'estimated_cursor_transcript' if estimated else 'local_telemetry',
+                    'algorithm': CURSOR_TOKEN_ESTIMATE_ALGORITHM if estimated else None,
+                    'scope': 'session_lifetime',
+                }
             derived = {
                 "measurements": measurements,
                 "pricing_coverage": measurements["coverage"],
@@ -1094,7 +1120,13 @@ def load_session_detail(
         event_lc = event_type.lower()
         is_prompt_event = "userpromptsubmit" in event_lc or event_lc.endswith(".prompt")
         is_response_event = event_lc == "stop" or event_lc.endswith(".stop")
-        base_ts = step["started_at"] or ""
+        base_ts = step["started_at"] or None
+        base_time_provenance = str(attrs.get('reflect.time.provenance') or ('observed' if base_ts else 'unavailable'))
+        if base_time_provenance == 'synthetic':
+            base_time_provenance = 'inferred'
+        if base_time_provenance not in {'observed', 'inferred'}:
+            base_time_provenance = 'unavailable'
+            base_ts = None
         generation_id = str(
             sql_attr(attrs, "gen_ai.client.generation_id", "gen_ai.generation.id") or ""
         )
@@ -1122,6 +1154,7 @@ def load_session_detail(
                     {
                         "type": "prompt",
                         "ts": base_ts,
+                        "time_provenance": base_time_provenance,
                         "preview": prompt
                         or "Prompt text was not captured for this turn; metadata is available.",
                         "content_hash": prompt_hash,
@@ -1140,6 +1173,7 @@ def load_session_detail(
                 {
                     "type": "response",
                     "ts": base_ts,
+                    "time_provenance": base_time_provenance,
                     "preview": response_fact.get("content_preview_redacted")
                     or "Assistant turn completed, but response text was not captured.",
                     "content_hash": response_hash,
@@ -1162,6 +1196,7 @@ def load_session_detail(
                         {
                             "type": "response",
                             "ts": base_ts,
+                            "time_provenance": base_time_provenance,
                             "model": model,
                             "input_tokens": call["input_tokens"],
                             "output_tokens": call["output_tokens"],
@@ -1185,6 +1220,7 @@ def load_session_detail(
                         "invocation": _conversation_invocation(tool, tool_attrs, event_type),
                         "children": child_calls.get(tool["id"], []),
                         "ts": base_ts,
+                        "time_provenance": base_time_provenance,
                         "tool_name": tool["tool_name"],
                         "tool_use_id": tool_use_id,
                         "preview": tool["input_preview_redacted"]
@@ -1202,11 +1238,12 @@ def load_session_detail(
                         {
                             "type": "tool_result",
                             "ts": step["ended_at"] or base_ts,
+                            "time_provenance": tool_attrs.get("reflect.tool.result_time_provenance", base_time_provenance),
                             "tool_name": tool["tool_name"],
                             "tool_use_id": tool_use_id,
                             "success": None if tool_attrs.get("reflect.tool.terminal") is False
                             else {"ok": True, "error": False}.get(tool["status"]),
-                            "duration_ms": tool["duration_ms"] or 0,
+                            "duration_ms": tool["duration_ms"],
                             "preview": tool["output_preview_redacted"]
                             or _sql_attr_text(
                                 tool_attrs,
@@ -1224,6 +1261,7 @@ def load_session_detail(
                 {
                     "type": "mcp_call",
                     "ts": base_ts,
+                    "time_provenance": base_time_provenance,
                     "tool_name": mcp["tool_name"] or "",
                     "server": mcp["server_name"] or "",
                     # The tool_call row already owns the invocation details.
@@ -1240,6 +1278,7 @@ def load_session_detail(
                     if str(agent_event.get("event_name") or "").lower().endswith("stop")
                     else "subagent_start",
                     "ts": base_ts,
+                    "time_provenance": base_time_provenance,
                     "subagent_type": agent_event.get("agent_type") or "Role not recorded",
                     "agent_id": agent_event.get("agent_id") or "",
                     "parent_agent_id": agent_event.get("parent_agent_id") or "",
@@ -1418,6 +1457,8 @@ def load_session_detail(
         ),
         "conversation": conversation,
         "conversation_source": conversation_source,
+        "file_activity": file_activity,
+        "token_usage": token_usage,
         **focus,
         **derived,
         "tool_inventory": tool_inventory,

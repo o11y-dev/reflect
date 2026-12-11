@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from reflect.heuristics import GROUPING_BASIS
 from reflect.schema.base import ReflectModel
 
 
@@ -175,7 +176,10 @@ class TaskIntent(ReflectModel):
     family: str | None = None
     source_refs: list[EvidenceRef] = Field(default_factory=list)
     target_refs: list[str] = Field(default_factory=list)
-    state: Literal["identified", "mixed", "unknown"] = "unknown"
+    state: Literal["identified", "inferred", "mixed", "unknown"] = "unknown"
+    basis: Literal['declared', 'keyword_rules', 'unknown'] = 'unknown'
+    rule_version: int | None = None
+    matched_terms: list[str] = Field(default_factory=list)
     reason: str
 
 
@@ -223,7 +227,7 @@ class ObservationDraft(ReflectModel):
     baseline_query: dict[str, Any] = Field(default_factory=dict)
     impact_score: float = Field(ge=0, le=100)
     severity: Severity
-    confidence: float = Field(ge=0, le=1)
+    rule_score: float = Field(ge=0, le=1)
     occurrence_count: int = Field(default=1, ge=0)
     affected_session_count: int = Field(default=1, ge=0)
     actionability: str = "review"
@@ -303,6 +307,7 @@ class WorkflowLifecycleProjection(ReflectModel):
 
 
 class WorkflowCandidateRecord(ReflectModel):
+    grouping_basis: dict[str, Any] = Field(default_factory=lambda: dict(GROUPING_BASIS))
     id: str
     observation_id: str
     action_type: str
@@ -314,7 +319,7 @@ class WorkflowCandidateRecord(ReflectModel):
     contract_signature: str
     revision_hash: str
     support_execution_unit_count: int = Field(default=0, ge=0)
-    confidence: float = Field(ge=0, le=1)
+    rule_score: float = Field(ge=0, le=1)
     target_metric: str
     target_value: float | None = None
     measurement_window: int = Field(default=10, ge=1)
@@ -451,7 +456,6 @@ class SkillMeasurementRecord(ReflectModel):
     before_value: float | None = None
     after_value: float | None = None
     verdict: str
-    confidence: float = Field(default=0, ge=0, le=1)
     measured_at: str
     details: dict[str, Any] = Field(default_factory=dict)
 
@@ -497,7 +501,7 @@ class LoopRecord(ReflectModel):
     occurrence_count: int = Field(default=0, ge=0)
     affected_session_count: int = Field(default=0, ge=0)
     state_change_count: int = Field(default=0, ge=0)
-    confidence: float = Field(default=0, ge=0, le=1)
+    rule_score: float = Field(default=0, ge=0, le=1)
     status: LoopStatus
     evidence: dict[str, Any] = Field(default_factory=dict)
     first_seen_at: str
@@ -542,7 +546,7 @@ class AskEvidence(ReflectModel):
     kind: str
     id: str
     summary: str
-    confidence: float = Field(ge=0, le=1)
+    rule_score: float = Field(ge=0, le=1)
 
 
 class AskAnswer(ReflectModel):
@@ -550,7 +554,7 @@ class AskAnswer(ReflectModel):
     answer: str
     guidance: list[str]
     evidence: list[AskEvidence]
-    confidence: float = Field(ge=0, le=1)
+    rule_score: float = Field(ge=0, le=1)
     workflow_id: str | None = None
     freshness: str | None = None
     constraints: list[str] = Field(default_factory=list)

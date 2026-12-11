@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
+from reflect.heuristics import GROUPING_BASIS, GROUPING_RULE_VERSION
 from reflect.improvements.analysis_scope import AnalysisScope
 from reflect.improvements.contracts import (
     ContractEvaluationService,
@@ -53,8 +54,8 @@ _ARCHETYPES: dict[str, dict[str, Any]] = {
 
 @dataclass(frozen=True, slots=True)
 class _ArchetypeMatch:
-    archetype_id: str
-    confidence: float
+    archetype_id: str | None
+    rule_score: float
     matched_terms: list[str]
     runner_up_score: int
     mixed: bool
@@ -77,7 +78,7 @@ def _classify_text(text: str) -> _ArchetypeMatch:
     runner_up_score = ranked[1][1] if len(ranked) > 1 else 0
     mixed = bool(score > 0 and runner_up_score >= max(2, score * 0.75))
     if score <= 0:
-        return _ArchetypeMatch("implementation", 0.35, [], runner_up_score, False)
+        return _ArchetypeMatch(None, 0.0, [], runner_up_score, False)
     matched_terms = [
         term.strip()
         for term in _ARCHETYPES[archetype_id]["terms"]
@@ -93,7 +94,7 @@ def _classify_text(text: str) -> _ArchetypeMatch:
 
 
 class TaskArchetypeService:
-    """Classify execution units into comparable work archetypes."""
+    """Group execution units with explicit keyword rules."""
 
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
@@ -118,7 +119,7 @@ class TaskArchetypeService:
             'research': r'research|explore',
             'ticket_creation': r'(?:create|draft|file|open) (?:the |a )?(?:ticket|issue)',
         }
-        families, refs = set(), []
+        families, refs, matched_terms = set(), [], set()
         for step_id, session_id, text in rows:
             if not text:
                 continue
@@ -130,15 +131,18 @@ class TaskArchetypeService:
                 clean, re.I)}
             if matched:
                 families.update(matched)
+                matched_terms.update(re.search(actions[family], clean, re.I).group(0).lower() for family in matched)
                 refs.append(EvidenceRef(entity_type='step',entity_id=step_id,step_id=step_id,
                                         session_id=session_id,summary_redacted='Captured user task instruction.'))
         # Validation is commonly a step within another explicitly requested task.
         if len(families)>1:
             families.discard('testing')
-        state = 'identified' if len(families)==1 else 'mixed' if families else 'unknown'
-        return TaskIntent(family=next(iter(families)) if state=='identified' else None,
+        state = 'inferred' if len(families)==1 else 'mixed' if families else 'unknown'
+        return TaskIntent(family=next(iter(families)) if state=='inferred' else None,
                           state=state,source_refs=refs,
-                          reason='Captured task instruction' if state=='identified' else
+                          basis='keyword_rules',rule_version=GROUPING_RULE_VERSION,
+                          matched_terms=sorted(matched_terms),
+                          reason='Heuristic match to captured task instruction' if state=='inferred' else
                           'Multiple requested task families' if state=='mixed' else 'No explicit task instruction captured')
 
     def refresh(self, *, session_ids: set[str] | None = None,
@@ -279,17 +283,17 @@ class TaskArchetypeService:
         excluded = 0
         for execution_unit_id, text, source_confidence in rows:
             match = _classify_text(str(text))
-            confidence = min(float(source_confidence or 0), match.confidence)
-            eligible = confidence >= 0.65 and not match.mixed
+            rule_score = min(float(source_confidence or 0), match.rule_score)
+            eligible = rule_score >= 0.65 and not match.mixed
             self.conn.execute(
                 """
                 INSERT INTO execution_unit_archetypes(
-                  execution_unit_id, task_archetype_id, confidence, mixed,
+                  execution_unit_id, task_archetype_id, rule_score, mixed,
                   features_json, classified_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(execution_unit_id) DO UPDATE SET
                   task_archetype_id = excluded.task_archetype_id,
-                  confidence = excluded.confidence,
+                  rule_score = excluded.rule_score,
                   mixed = excluded.mixed,
                   features_json = excluded.features_json,
                   classified_at = excluded.classified_at,
@@ -298,10 +302,11 @@ class TaskArchetypeService:
                 (
                     execution_unit_id,
                     match.archetype_id,
-                    confidence,
+                    rule_score,
                     int(match.mixed),
                     json.dumps(
                         {
+                            **GROUPING_BASIS,
                             "matched_terms": sorted(set(match.matched_terms)),
                             "runner_up_score": match.runner_up_score,
                             "source_confidence": source_confidence,
@@ -353,7 +358,7 @@ class TaskArchetypeService:
             """,
             (observation_id, observation_id, observation_id),
         ).fetchone()
-        return str(row[0]) if row else None
+        return str(row[0]) if row and row[0] else None
 
 
 class WorkflowAdherenceService:

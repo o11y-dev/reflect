@@ -26,7 +26,9 @@ def prompt(conn, unit, text):
 def test_intent_is_supported_by_own_captured_user_request(conn):
     prompt(conn,'s1','Please review this merge request.')
     result=TaskArchetypeService(conn).intent_for_execution('s1')
-    assert result.state == 'identified'
+    assert result.state == 'inferred'
+    assert result.basis == 'keyword_rules'
+    assert result.matched_terms == ['review']
     assert result.family == 'review'
     assert result.source_refs[0].step_id == 's1p'
     assert TaskArchetypeService(conn).intent_for_execution('s2').state == 'unknown'

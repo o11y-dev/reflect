@@ -129,23 +129,24 @@ assert.ok(!visible.includes('20%'));
     )
 
 
-def test_findings_separate_priority_and_detection_confidence_from_outcomes():
+def test_findings_separate_priority_and_rule_basis_from_outcomes():
     _run_impact_contract(r"""
 const findings={innerHTML:''},getElementById=context.document.getElementById;
 context.document.getElementById=id=>id==='finding-ledger'?findings:getElementById(id);
 context.IMPROVEMENT_DATA.resources.findings={state:'ready',loaded:true};
-context.IMPROVEMENT_DATA.observations=[{id:'finding-one',title:'Repeated retries',impact_score:86,confidence:0.95}];
+context.IMPROVEMENT_DATA.observations=[{id:'finding-one',title:'Repeated retries',impact_score:86,rule_score:0.95}];
 context.buildImprovementSurfaces();
 assert.match(findings.innerHTML,/>Priority 86\/100</);
-assert.match(findings.innerHTML,/>95% detection confidence(?:<| ·)/);
-assert.match(findings.innerHTML,/not a measured outcome/);
+assert.match(findings.innerHTML,/Rule-based detector/);
+assert.doesNotMatch(findings.innerHTML,/detection confidence/);
+assert.match(findings.innerHTML,/not probabilities or measured outcomes/);
 assert.match(findings.innerHTML,/data-ledger-action="create-from-finding" data-observation-id="finding-one">Create workflow</);
 assert.match(findings.innerHTML,/data-observation-id="finding-one"/);
 assert.ok(!findings.innerHTML.includes('impact 86'));
-Object.assign(context.IMPROVEMENT_DATA.observations[0],{impact_score:null,confidence:null});
+Object.assign(context.IMPROVEMENT_DATA.observations[0],{impact_score:null,rule_score:null});
 context.buildImprovementSurfaces();
 assert.match(findings.innerHTML,/Priority unavailable/);
-assert.match(findings.innerHTML,/Detection confidence unavailable/);
+assert.match(findings.innerHTML,/Rule-based detector/);
 assert.ok(!findings.innerHTML.includes('Priority 0/100'));
 assert.ok(!findings.innerHTML.includes('0% detection confidence'));
 Object.assign(context.IMPROVEMENT_DATA.observations[0],{candidate_id:'linked-draft',candidate_status:'pending'});
