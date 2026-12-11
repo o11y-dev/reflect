@@ -711,7 +711,7 @@ function initGraphs() {
     try {
       const url = new URL('/api/explore/graph', window.location.href);
       url.searchParams.set('session', selectedSession);
-      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'3'}});
+      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'4'}});
       if (!response.ok) throw new Error('workspace-graph-fetch-failed');
       const payload = await response.json();
       if (disposed || requestId !== workspaceRequest) return;

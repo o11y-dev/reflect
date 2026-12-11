@@ -37,6 +37,7 @@ from reflect.inspection import (
     SkillInspectionAnswer,
 )
 from reflect.memory import MemoryService
+from reflect.memory.models import confidence_metadata
 from reflect.schema.base import ReflectModel
 from reflect.task_runs import (
     MCPSelectedMemoryRef,
@@ -59,7 +60,8 @@ class ContextMemory(ReflectModel):
     scope: str = ""
     provider: str
     provenance: str
-    confidence: float = 0.5
+    reported_confidence: float | None = None
+    confidence_basis: str = 'unavailable'
     score: float = 0.0
     validation_status: str = ""
     source_kind: str = ""
@@ -211,13 +213,11 @@ class ReflectContextService:
                 )
 
             answer_text = answer.answer
-            confidence = answer.rule_score
             if memories and not answer.evidence:
                 answer_text = (
                     f"Reflect found {len(memories)} scoped memory item(s), but no matching approved workflow. "
                     "Treat memory as context and verify it against the current repository state."
                 )
-                confidence = min(0.8, sum(memory.confidence for memory in memories) / len(memories))
             elif memories:
                 answer_text = (
                     f"Reflect found {len(answer.evidence)} workflow or observation item(s) and "
@@ -226,10 +226,9 @@ class ReflectContextService:
                 )
 
             return ReflectContextAnswer(
-                **answer.model_dump(exclude={"answer", "evidence", "rule_score", "limitations"}),
+                **answer.model_dump(exclude={"answer", "evidence", "limitations"}),
                 answer=answer_text,
                 evidence=answer.evidence,
-                rule_score=confidence,
                 limitations=list(dict.fromkeys(limitations)),
                 memories=memories,
             )
@@ -678,7 +677,7 @@ class ReflectContextService:
                     "provider": memory.get("provider"),
                     "provider_memory_id": memory.get("provider_memory_id"),
                     "provider_status": memory.get("provider_status"),
-                    "confidence": memory.get("confidence"),
+                    **confidence_metadata(memory.get('reported_confidence')),
                     "validation_status": memory.get("validation_status"),
                     "stale_reason": memory.get("stale_reason") or "",
                     "source_metadata": source,
@@ -847,7 +846,7 @@ class ReflectContextService:
             scope=str(row.get("scope") or ""),
             provider=provider,
             provenance="local_memory" if provider == "local_sqlite" else "provider_memory",
-            confidence=float(row.get("confidence") or 0.5),
+            **confidence_metadata(row.get('reported_confidence')),
             score=float(row.get("score") or 0.0),
             validation_status=str(row.get("validation_status") or ""),
             source_kind=str(source.get("source_kind") or row.get("source") or ""),

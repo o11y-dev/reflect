@@ -832,7 +832,6 @@ def analyze_telemetry(
                 **cost_values,
                 "pricing_source": pricing_source,
                 "pricing_model_key": next(iter(model_keys)) if len(model_keys) == 1 else "",
-                "pricing_confidence": min(resolution.confidence for resolution in resolutions),
                 "pricing_unit": pricing_table.pricing_unit,
             }
             for attr, value in cost_values.items():

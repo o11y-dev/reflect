@@ -418,6 +418,115 @@ def _repair_context_events(conn: sqlite3.Connection) -> None:
                   AND restored.session_id=old.session_id AND restored.step_id=old.step_id)""", (memory_id,session_id))
 
 
+def _migrate_memory_confidence(conn: sqlite3.Connection) -> None:
+    """Recover explicit telemetry scores without certifying legacy defaults."""
+    from reflect.memory.models import GENERATED_MEMORY_SOURCES, confidence_metadata
+    from reflect.utils import _json_loads
+
+    last_rowid = 0
+    while rows := conn.execute('SELECT rowid,id,source,raw_attrs_json FROM memories WHERE rowid>? ORDER BY rowid LIMIT 256',
+                               (last_rowid,)).fetchall():
+        last_rowid = rows[-1][0]
+        values = []
+        for _, memory_id, source, raw in rows:
+            try:
+                attrs = _json_loads(raw)
+            except (TypeError, ValueError):
+                attrs = {}
+            value = attrs.get('gen_ai.memory.confidence') if isinstance(attrs, dict) and source not in GENERATED_MEMORY_SOURCES else None
+            values.append((confidence_metadata(value)['reported_confidence'], memory_id))
+        conn.executemany('UPDATE memories SET reported_confidence=? WHERE id=?', values)
+
+    # Older upserts kept the first memory attrs. Recover later explicit values
+    # from retained canonical events without modifying their original payloads.
+    cursor = conn.execute("""SELECT m.id,st.raw_attrs_json FROM (SELECT id,started_at,
+        CASE WHEN json_valid(raw_attrs_json) THEN raw_attrs_json ELSE '{}' END AS raw_attrs_json FROM main.steps) st JOIN main.memories m
+        ON m.id=json_extract(st.raw_attrs_json,'$."gen_ai.memory.id"')
+        WHERE m.source NOT IN ('filesystem_instruction_scan','codex_session_context','graph_candidate')
+          AND m.source=COALESCE(json_extract(st.raw_attrs_json,'$."gen_ai.memory.source"'),'opentelemetry_hook')
+          AND json_type(st.raw_attrs_json,'$."gen_ai.memory.confidence"') IS NOT NULL
+        ORDER BY st.started_at,st.id""")
+    while rows := cursor.fetchmany(256):
+        values = []
+        for memory_id, raw in rows:
+            score = confidence_metadata(_json_loads(raw).get('gen_ai.memory.confidence'))['reported_confidence']
+            if score is not None:
+                values.append((score, memory_id))
+        conn.executemany('UPDATE memories SET reported_confidence=? WHERE id=?', values)
+
+
+def _migrate_evidence_reference_scores(conn: sqlite3.Connection, *, evidence: sqlite3.Connection | None = None) -> None:
+    """Upgrade owned evidence envelopes, preserving prose and captured attrs."""
+    from reflect.improvements.workflow_identity import workflow_revision_hash
+    from reflect.utils import _json_dumps, _json_loads
+
+    def rewrite(document: object) -> bool:
+        if not isinstance(document, dict):
+            return False
+        changed = False
+        refs = document.get('source_refs')
+        for ref in refs if isinstance(refs, list) else ():
+            if isinstance(ref, dict) and 'entity_type' in ref and 'entity_id' in ref and 'confidence' in ref:
+                ref['rule_score'] = ref.pop('confidence')
+                changed = True
+        for key in ('task_intent', 'procedure_definition', 'procedure'):
+            changed = rewrite(document.get(key)) or changed
+        steps = document.get('steps')
+        for step in steps if isinstance(steps, list) else ():
+            changed = rewrite(step) or changed
+        return changed
+
+    tables = {row[0] for row in conn.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
+    for table, column in (
+        ('observations', 'baseline_query_json'), ('execution_unit_archetypes', 'features_json'),
+        ('workflow_candidates', 'content_json'), ('workflow_versions', 'content_json'),
+        ('skill_versions', 'workflow_json'), ('workflow_drafts', 'content_json'),
+    ):
+        if table not in tables:
+            continue
+        last_rowid = 0
+        candidate = table == 'workflow_candidates'
+        fields = ',id,title,revision_hash,provenance_json' if candidate else ''
+        while rows := conn.execute(f'SELECT rowid,{column}{fields} FROM main.{table} WHERE rowid>? ORDER BY rowid LIMIT 256',
+                                   (last_rowid,)).fetchall():
+            last_rowid = rows[-1][0]
+            for rowid, raw, *details in rows:
+                try:
+                    document = _json_loads(raw)
+                except (ValueError, TypeError):
+                    continue
+                changed = rewrite(document)
+                if table == 'execution_unit_archetypes' and isinstance(document, dict) and 'source_confidence' in document:
+                    document['source_rule_score'] = document.pop('source_confidence')
+                    changed = True
+                if not changed:
+                    continue
+                if candidate:
+                    candidate_id, title, previous_revision, raw_provenance = details
+                    provenance = _json_loads(raw_provenance)
+                    # Review ownership refers to the generated evidence revision,
+                    # which can differ from an independently edited saved draft.
+                    provenance['confidence_contract_previous_revision'] = previous_revision
+                    revision = workflow_revision_hash(title, document)
+                    conn.execute('UPDATE main.workflow_candidates SET content_json=?,revision_hash=?,provenance_json=? WHERE id=?',
+                                 (_json_dumps(document), revision, _json_dumps(provenance), candidate_id))
+                    if 'workflow_review_ownership' in tables:
+                        conn.execute('UPDATE main.workflow_review_ownership SET evidence_revision_hash=? '
+                                     'WHERE candidate_id=? AND evidence_revision_hash=?',
+                                     (revision, candidate_id, previous_revision))
+                else:
+                    # Workflow/skill artifact hashes identify rendered instructions;
+                    # reference metadata does not change those installed bytes.
+                    conn.execute(f'UPDATE main.{table} SET {column}=? WHERE rowid=?', (_json_dumps(document), rowid))
+    if evidence is not None and 'workflow_review_ownership' in tables:
+        for candidate_id, previous in conn.execute('SELECT candidate_id,evidence_revision_hash FROM main.workflow_review_ownership').fetchall():
+            source = evidence.execute("SELECT revision_hash,json_extract(provenance_json,'$.confidence_contract_previous_revision') "
+                                      'FROM workflow_candidates WHERE id=?', (candidate_id,)).fetchone()
+            if source and previous == source[1]:
+                conn.execute('UPDATE main.workflow_review_ownership SET evidence_revision_hash=? WHERE candidate_id=?',
+                             (source[0], candidate_id))
+
+
 def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
     """Apply pending migrations, optionally inside a caller-owned transaction."""
     from reflect.improvements.workflow_identity import workflow_identity_from_json
@@ -621,7 +730,10 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
                     projector.refresh(session_ids=selected, step_ids=None, now=now)
                     ContextEvidenceProjector(conn).refresh(selected)
                 PendingRefreshState(conn).mark(set(affected), phases=('graph', 'improvements'))
-            if migration.version == 70:
+            if migration.version == 71:
+                _migrate_memory_confidence(conn)
+                _migrate_evidence_reference_scores(conn)
+            if migration.version in (70, 71):
                 from reflect.store.evidence_revision import install_evidence_revision_tracking
 
                 install_evidence_revision_tracking(conn)

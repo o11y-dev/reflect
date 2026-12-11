@@ -50,7 +50,9 @@
 
 ### Changed
 
-- Label automatic task groups and workflow matching as keyword heuristics, with rule versions and matched terms. Rule weights are exposed as `rule_score`; Impact comparisons show observed sample counts and a 10% decision policy instead of synthetic confidence percentages. Backend API version 3 and schema 70 upgrade these contracts while retaining saved reviews and frozen comparison membership.
+- Remove unsupported confidence claims from memory, pricing, specs and agent support. Memory shows source-check state; explicitly supplied scores remain nullable `reported_confidence` with a `reported_uncalibrated` basis, preserving real zeroes. Evidence, skill, workspace and execution weights use `rule_score` without changing their ranking policies. Schema 71 retains legacy memory values and raw evidence; backend API version 4 requires upgraded clients and publications.
+
+- Label automatic task groups and workflow matching as keyword heuristics, with rule versions and matched terms. Rule weights are exposed as `rule_score`; Impact comparisons show observed sample counts and a 10% decision policy instead of synthetic confidence percentages. Saved reviews and frozen comparison membership survive the upgrade.
 
 - Open captured sessions on Conversation; session assessments and outcome feedback remain available in Summary.
 - Withdraw the keyword-based mission prototype and its stored predictions through a one-way migration.

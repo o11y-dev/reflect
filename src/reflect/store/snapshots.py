@@ -255,7 +255,7 @@ class SnapshotReadContext:
             self.snapshot = self._stack.enter_context(PublishedSnapshotStore(self.db_path).acquire(self._requested_snapshot))
             self.connection = connect_sqlite_read_only(self.snapshot.path, immutable=True)
             self.connection.shared = True
-            if not self.connection.execute('SELECT 1 FROM schema_migrations WHERE version=70').fetchone():
+            if not self.connection.execute('SELECT 1 FROM schema_migrations WHERE version=71').fetchone():
                 raise SnapshotNotReadyError('The published snapshot needs an upgrade. Refresh to prepare current evidence.')
             row = self.connection.execute("SELECT value FROM main.store_metadata WHERE key='user_state_cutover_v1'").fetchone()
             if row:

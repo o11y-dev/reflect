@@ -60,7 +60,7 @@ class SkillSourceExecutionUnit(ReflectModel):
     execution_unit_id: str
     session_id: str
     relationship: str
-    confidence: float = Field(ge=0, le=1)
+    rule_score: float = Field(ge=0, le=1)
     source: str
     title: str | None = None
     agent: str | None = None
@@ -261,7 +261,7 @@ class AgentInspectionService:
                 execution_unit_id=str(row[0]),
                 session_id=str(row[1]),
                 relationship=str(row[2]),
-                confidence=float(row[3]),
+                rule_score=float(row[3]),
                 source=str(row[4]),
                 title=str(row[5]) if row[5] else None,
                 agent=str(row[6]) if row[6] else None,

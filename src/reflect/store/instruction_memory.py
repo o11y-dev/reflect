@@ -207,7 +207,7 @@ def upsert_instruction_memories(
         conn.execute(
             """
             INSERT INTO memories(
-              id, scope, type, content_hash, content_preview_redacted, confidence,
+              id, scope, type, content_hash, content_preview_redacted, reported_confidence,
               sensitivity, source, last_seen_at, raw_attrs_json, source_metadata_json, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
@@ -215,7 +215,7 @@ def upsert_instruction_memories(
               type = excluded.type,
               content_hash = excluded.content_hash,
               content_preview_redacted = excluded.content_preview_redacted,
-              confidence = excluded.confidence,
+              reported_confidence = excluded.reported_confidence,
               sensitivity = excluded.sensitivity,
               source = excluded.source,
               last_seen_at = excluded.last_seen_at,
@@ -229,7 +229,7 @@ def upsert_instruction_memories(
                 kind,
                 content_hash,
                 redacted,
-                1.0,
+                None,
                 "private" if scope == "user" else "unknown",
                 "filesystem_instruction_scan",
                 raw_attrs["mtime"],

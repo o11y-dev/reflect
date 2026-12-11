@@ -1335,7 +1335,7 @@ class ImprovementRepository:
                     item.file_id,
                     item.memory_id,
                     item.summary_redacted,
-                    item.confidence,
+                    item.rule_score,
                     _json(item.attrs),
                     now,
                 ),
@@ -1498,7 +1498,7 @@ class ImprovementRepository:
                 llm_call_id=row[7],
                 file_id=row[8],
                 memory_id=row[9],
-                confidence=float(row[10]),
+                rule_score=float(row[10]),
                 attrs=_loads(row[11], {}),
             )
             for row in rows

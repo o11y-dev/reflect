@@ -122,7 +122,7 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":120,"cached_in
         history.click()
         expect(page.get_by_text("120 input tokens", exact=False)).to_be_visible()
         history.click()
-        jobs = page.request.get(url + "/api/jobs?kind=skill_discovery", headers={"X-Reflect-API-Version":"3"}).json()["jobs"]
+        jobs = page.request.get(url + "/api/jobs?kind=skill_discovery", headers={"X-Reflect-API-Version":"4"}).json()["jobs"]
         assert jobs[0]["result"]["authoring_usage"] == {
             "status": "reported", "provenance": "codex_jsonl", "input_tokens": 120,
             "cached_input_tokens": 20, "output_tokens": 3,

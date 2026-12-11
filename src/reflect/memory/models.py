@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+GENERATED_MEMORY_SOURCES = frozenset(
+    {"filesystem_instruction_scan", "codex_session_context", "graph_candidate"}
+)
 
 
 class MemoryValidationError(ValueError):
@@ -12,6 +17,23 @@ class MemoryValidationError(ValueError):
 
 def utc_now() -> str:
     return datetime.now(tz=UTC).isoformat()
+
+
+def confidence_metadata(value: object) -> dict[str, Any]:
+    """Normalize a supplied score without asserting accuracy or calibration."""
+    score = None
+    if value is not None and not isinstance(value, bool):
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        else:
+            if math.isfinite(number) and 0 <= number <= 1:
+                score = number
+    return {
+        "reported_confidence": score,
+        "confidence_basis": "reported_uncalibrated" if score is not None else "unavailable",
+    }
 
 
 @dataclass(frozen=True)
@@ -87,7 +109,7 @@ class MemoryItem:
     scope: str
     source_metadata: MemorySourceMetadata
     id: str = ""
-    confidence: float = 0.5
+    reported_confidence: float | None = None
     sensitivity: str = "unknown"
     provider: str = "local_sqlite"
     repo_id: str = ""
@@ -99,6 +121,11 @@ class MemoryItem:
 
     def validate_for_write(self) -> None:
         self.source_metadata.validate_for_write()
+        if (
+            self.reported_confidence is not None
+            and confidence_metadata(self.reported_confidence)["reported_confidence"] is None
+        ):
+            raise MemoryValidationError("A reported confidence must be a finite number in 0..1")
         if not self.content.strip():
             raise MemoryValidationError("Memory content cannot be empty")
         if not self.type.strip():
@@ -136,7 +163,7 @@ class MemoryCandidate:
     content: str
     type: str
     scope: str
-    confidence: float
+    rule_score: float
     source_metadata: dict[str, Any]
     evidence: dict[str, Any]
     status: str = "candidate"
