@@ -13,7 +13,7 @@ def _guidance_connection():
             id TEXT, repo_id TEXT, mcp_task_run_id TEXT, outcome TEXT,
             verification_passed INTEGER, eligible INTEGER, status TEXT, started_at TEXT);
         CREATE TABLE execution_unit_archetypes (
-            execution_unit_id TEXT, task_archetype_id TEXT, mixed INTEGER, confidence REAL);
+            execution_unit_id TEXT, task_archetype_id TEXT, mixed INTEGER, rule_score REAL);
         CREATE TABLE mcp_task_runs (id TEXT, status TEXT, skill_usage_recorded_count INTEGER);
         CREATE TABLE execution_unit_steps (execution_unit_id TEXT, step_id TEXT);
         CREATE TABLE llm_calls (

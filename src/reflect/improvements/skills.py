@@ -351,7 +351,7 @@ class SkillRegistryService:
         rows = self.conn.execute(
             """
             SELECT m.id, identity.skill_id, sv.id, m.metric_name, m.before_value,
-                   m.after_value, m.verdict, m.confidence, m.measured_at,
+                   m.after_value, m.verdict, m.measured_at,
                    m.cohort_json, m.before_count, m.after_count, m.delta,
                    EXISTS (SELECT 1 FROM skill_installations si
                            WHERE si.skill_id=identity.skill_id AND si.path=i.target_path)
@@ -372,7 +372,7 @@ class SkillRegistryService:
         synced = 0
         for source_id, candidates in by_source.items():
             measurement_id = f"skill_measurement_{_hash(source_id)[:24]}"
-            exact_path = [row for row in candidates if row[13]]
+            exact_path = [row for row in candidates if row[12]]
             exact_hash = [row for row in candidates if row[2]]
             resolved = exact_path or exact_hash or candidates
             if len(resolved) != 1:
@@ -383,26 +383,25 @@ class SkillRegistryService:
             row = resolved[0]
             details = {
                 "source_measurement_id": str(row[0]),
-                "cohort": _loads(row[9], {}),
-                "before_count": int(row[10]),
-                "after_count": int(row[11]),
-                "delta": row[12],
+                "cohort": _loads(row[8], {}),
+                "before_count": int(row[9]),
+                "after_count": int(row[10]),
+                "delta": row[11],
                 "version_attribution": "captured_applied_hash" if row[2] else "unknown",
             }
             self.conn.execute(
                 """
                 INSERT INTO skill_measurements(
                   id, skill_id, skill_version_id, metric_name, before_value,
-                  after_value, verdict, confidence, measured_at, details_json,
+                  after_value, verdict, measured_at, details_json,
                   created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                   skill_id = excluded.skill_id,
                   skill_version_id = excluded.skill_version_id,
                   before_value = excluded.before_value,
                   after_value = excluded.after_value,
                   verdict = excluded.verdict,
-                  confidence = excluded.confidence,
                   measured_at = excluded.measured_at,
                   details_json = excluded.details_json,
                   updated_at = excluded.updated_at
@@ -415,10 +414,9 @@ class SkillRegistryService:
                     row[4],
                     row[5],
                     str(row[6]),
-                    float(row[7]),
-                    str(row[8]),
+                    str(row[7]),
                     _json(details),
-                    str(row[8]),
+                    str(row[7]),
                     utc_now(),
                 ),
             )
@@ -652,7 +650,7 @@ class SkillRegistryService:
         measurement_rows = self.conn.execute(
             """
             SELECT id, skill_id, skill_version_id, metric_name, before_value,
-                   after_value, verdict, confidence, measured_at, details_json
+                   after_value, verdict, measured_at, details_json
             FROM skill_measurements WHERE skill_id = ? ORDER BY measured_at DESC
             LIMIT 500
             """,
@@ -725,11 +723,11 @@ class SkillRegistryService:
     def _measurement_record(self, row: tuple, *, recorded_only: bool = False) -> SkillMeasurementRecord:
         from reflect.improvements.measurement import MeasurementService
 
-        details = _loads(row[9], {})
+        details = _loads(row[8], {})
         source_id = details.get("source_measurement_id")
         current = MeasurementService(self.conn).list(measurement_id=source_id, limit=1) if source_id and not recorded_only else []
         values = current[0] if current else {
-            "before_value": row[4], "after_value": row[5], "verdict": row[6], "confidence": row[7],
+            "before_value": row[4], "after_value": row[5], "verdict": row[6],
         }
         if current:
             details = {**details, "cohort": values["cohort"], "delta": values["delta"]}
@@ -738,8 +736,8 @@ class SkillRegistryService:
         return SkillMeasurementRecord(
             id=row[0], skill_id=row[1], skill_version_id=row[2], metric_name=row[3],
             before_value=values["before_value"], after_value=values["after_value"],
-            verdict=values["verdict"], confidence=values["confidence"],
-            measured_at=row[8], details=details,
+            verdict=values["verdict"],
+            measured_at=row[7], details=details,
         )
 
     def workflow_candidate_for(self, skill_id_or_slug: str) -> str:

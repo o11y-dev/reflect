@@ -152,10 +152,10 @@ def test_migration_queues_only_changed_boundaries_and_keeps_late_revision(legacy
     old_revision = PendingRefreshSnapshot(entries=(("improvements", "session", "old", True),))
     usage_before = conn.execute("SELECT COUNT(*),SUM(input_tokens) FROM llm_calls").fetchone()
     conn.execute("DROP VIEW temp.tool_invocations")
-    assert migrate(conn) == [43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69]
-    assert state.capture().pending_for("improvements", include_deferred=False) == {"session"}
+    assert migrate(conn) == [43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70]
+    assert state.capture().pending_for("improvements", include_deferred=False) == {"session", "untouched"}
     state.acknowledge(old_revision, "improvements")
-    assert state.capture().pending_for("improvements") == {"session"}
+    assert state.capture().pending_for("improvements") == {"session", "untouched"}
     assert migrate(conn) == []
     migrated = state.capture()
     ExecutionUnitService(conn).refresh(session_ids={"session"})
@@ -175,7 +175,7 @@ def test_migration_reopens_submillisecond_work_after_premature_stop(legacy_conn)
     ExecutionUnitService(conn).refresh()
     conn.execute("UPDATE execution_units SET boundary_json=json_set(boundary_json,'$.assessment.boundary','closed')")
     conn.execute("DROP VIEW temp.tool_invocations")
-    assert migrate(conn) == [43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69]
+    assert migrate(conn) == [43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70]
     assert PendingRefreshState(conn).capture().pending_for("improvements") == {"session"}
     ExecutionUnitService(conn).refresh()
     assert assessment(conn)[0]["boundary"] == "open_or_ambiguous"
@@ -191,7 +191,7 @@ def test_migration_tolerates_nonobject_attrs_and_empty_end(legacy_conn):
     ExecutionUnitService(conn).refresh()
     conn.execute("UPDATE execution_units SET boundary_json=json_set(boundary_json,'$.assessment.boundary','open_or_ambiguous')")
     conn.execute("DROP VIEW temp.tool_invocations")
-    assert migrate(conn) == [43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69]
+    assert migrate(conn) == [43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70]
     assert PendingRefreshState(conn).capture().pending_for("improvements") == {"session"}
     ExecutionUnitService(conn).refresh()
     assert assessment(conn, source="session_fallback")[0]["boundary"] == "closed"

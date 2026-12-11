@@ -11,6 +11,7 @@ from pathlib import Path
 from reflect.store.pending_refresh import PendingRefreshState
 from reflect.utils import _flatten_text_content, _load_json_lines
 
+CURSOR_TOKEN_ESTIMATE_ALGORITHM = 'characters_div4_v1'
 
 def _stable_id(prefix: str, *parts: object) -> str:
     payload = ":".join(str(part or "") for part in parts)
@@ -160,7 +161,7 @@ def _insert_provenance_step(
         "reflect.adapter.name": "cursor_native_session",
         "reflect.adapter.source": "cursor_transcript",
         "reflect.token.source": "estimated_cursor_transcript",
-        "reflect.token.estimate_algorithm": "len(text)/4",
+        "reflect.token.estimate_algorithm": CURSOR_TOKEN_ESTIMATE_ALGORITHM,
         "reflect.token.scope": "session",
         "reflect.token.input_tokens": input_tokens,
         "reflect.token.output_tokens": output_tokens,

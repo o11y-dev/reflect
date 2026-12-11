@@ -195,7 +195,7 @@ class ProcedureEvidenceRepository:
             params.extend(sorted(session_ids))
         rows = self.conn.execute(f"""
             SELECT eu.id,eu.session_id,eu.repo_id,eu.workspace_id,eu.eligible,eu.status,
-                   eu.boundary_json,eua.task_archetype_id,eua.mixed,eua.confidence,
+                   eu.boundary_json,eua.task_archetype_id,eua.mixed,eua.rule_score,
                    COALESCE(w.root_path,''), ({EXECUTION_EVIDENCE_CURRENT_SQL}) AS evidence_current,
                    ({EXECUTION_INPUTS_CURRENT_SQL}) AS inputs_current
             FROM {execution_table} eu
@@ -259,12 +259,12 @@ class ProcedureEvidenceRepository:
                        'verification': verification, 'outcome': outcome, 'checks': checks[:10],
                        'assessment_fingerprint': assessment_fingerprint(assessment),
                        'signals_truncated': truncated}
-            group['intent_complete'] &= intent.state == 'identified' and intent.family == row[7]
+            group['intent_complete'] &= intent.state in {'identified', 'inferred'} and intent.family == row[7]
             if root:
                 group['independent_sessions'].append(root)
                 if verification == 'passed' and not truncated:
                     group['checked_independent_sessions'].append(root)
-            if group['procedure_definition'] is None and intent.state == 'identified':
+            if group['procedure_definition'] is None and intent.state in {'identified', 'inferred'}:
                 observed = []
                 for operation in operations:
                     refs = [EvidenceRef(entity_type='step',entity_id=signal.step_id,step_id=signal.step_id,

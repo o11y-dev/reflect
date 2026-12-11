@@ -505,7 +505,7 @@ class ImprovementService:
                         0 if item.candidate_id else 1,
                         -(item.affected_session_ratio or 0.0),
                         -self.repository._timestamp(item.latest_source_at),
-                        -item.confidence,
+                        -item.rule_score,
                         -item.impact_score,
                         item.id,
                     ),
@@ -557,7 +557,7 @@ class ImprovementService:
                         (item.severity for item in members),
                         key=lambda value: severity_priority.get(value.value, -1),
                     ),
-                    "confidence": max(item.confidence for item in members),
+                    "rule_score": max(item.rule_score for item in members),
                     "affected_session_count": linked_sessions,
                     "scope_affected_session_count": linked_sessions if scope else None,
                     "eligible_session_count": (
@@ -588,7 +588,7 @@ class ImprovementService:
                 0 if item.candidate_id else 1,
                 -(item.affected_session_ratio or 0.0),
                 -self.repository._timestamp(item.latest_source_at),
-                -item.confidence,
+                -item.rule_score,
                 -item.impact_score,
                 item.title,
             )
@@ -734,7 +734,7 @@ class ImprovementService:
                     kind="workflow",
                     id=candidate.id,
                     summary=f"{candidate.title} ({candidate.lifecycle.display})",
-                    confidence=candidate.confidence,
+                    rule_score=candidate.rule_score,
                 )
             )
         for observation in selected_observations:
@@ -743,7 +743,7 @@ class ImprovementService:
                     kind="observation",
                     id=observation.id,
                     summary=observation.summary,
-                    confidence=observation.confidence,
+                    rule_score=observation.rule_score,
                 )
             )
         if not guidance and selected_observations:
@@ -763,20 +763,20 @@ class ImprovementService:
         if not evidence:
             limitations.append("No sufficiently matching local observation or workflow was found.")
             answer = "Reflect does not yet have enough local evidence to answer this confidently."
-            confidence = 0.0
+            rule_score = 0.0
         else:
             answer = (
                 f"Reflect found {len(evidence)} local evidence item(s). "
                 "Use the bounded workflow below and verify it against the current repository state."
             )
-            confidence = min(0.95, sum(item.confidence for item in evidence) / len(evidence))
+            rule_score = min(0.95, sum(item.rule_score for item in evidence) / len(evidence))
         selected_workflow = selected_candidates[0] if selected_candidates else None
         return AskAnswer(
             question=question,
             answer=answer,
             guidance=list(dict.fromkeys(guidance))[:8],
             evidence=evidence,
-            confidence=confidence,
+            rule_score=rule_score,
             workflow_id=selected_workflow.id if selected_workflow else None,
             freshness=selected_workflow.updated_at if selected_workflow else None,
             constraints=list(dict.fromkeys(constraints)),
@@ -1090,7 +1090,7 @@ class ImprovementService:
             evidence = content["evidence"]
             support = evidence["checked_execution_count"]
             sessions = evidence["session_ids"]
-            confidence = min(0.85, 0.5 + support * 0.03) if support else 0.0
+            rule_score = min(0.85, 0.5 + support * 0.03) if support else 0.0
             refs = [EvidenceRef(
                 entity_type="execution_unit", entity_id=example["execution_unit_id"],
                 session_id=example["session_id"],
@@ -1132,7 +1132,7 @@ class ImprovementService:
                 metric_unit="execution_units", metric_direction="higher_is_better",
                 impact_score=min(75.0, support * 5.0),
                 severity=Severity.MEDIUM if support >= 3 else Severity.LOW,
-                confidence=confidence, occurrence_count=len(evidence["execution_ids"]),
+                rule_score=rule_score, occurrence_count=len(evidence["execution_ids"]),
                 affected_session_count=len(sessions), evidence=refs,
             )
             observation_id = self.repository.upsert_observation(draft, now=now)
@@ -1146,7 +1146,7 @@ class ImprovementService:
             candidate_ids.append(self.repository.stage_candidate(
                 observation_id, title=f"Workflow: {content['slug']}",
                 hypothesis=("Review this instruction draft before use; outcome improvement remains unmeasured. " + summary),
-                content=content, confidence=confidence, target_metric="workflow_adherence",
+                content=content, rule_score=rule_score, target_metric="workflow_adherence",
                 scope=f"{scope_type}:{scope_id}", now=now,
             ))
             staged_ids.append(candidate_ids[-1])

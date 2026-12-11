@@ -178,7 +178,7 @@ class ReflectContextService:
                 answer = AskAnswer(
                     question=question,
                     answer="Telemetry insights are unavailable until the snapshot refresh completes.",
-                    guidance=[], evidence=[], confidence=0,
+                    guidance=[], evidence=[], rule_score=0,
                     limitations=["The telemetry snapshot is incomplete; only independent memory context is available."],
                 )
             else:
@@ -211,7 +211,7 @@ class ReflectContextService:
                 )
 
             answer_text = answer.answer
-            confidence = answer.confidence
+            confidence = answer.rule_score
             if memories and not answer.evidence:
                 answer_text = (
                     f"Reflect found {len(memories)} scoped memory item(s), but no matching approved workflow. "
@@ -226,10 +226,10 @@ class ReflectContextService:
                 )
 
             return ReflectContextAnswer(
-                **answer.model_dump(exclude={"answer", "evidence", "confidence", "limitations"}),
+                **answer.model_dump(exclude={"answer", "evidence", "rule_score", "limitations"}),
                 answer=answer_text,
                 evidence=answer.evidence,
-                confidence=confidence,
+                rule_score=confidence,
                 limitations=list(dict.fromkeys(limitations)),
                 memories=memories,
             )

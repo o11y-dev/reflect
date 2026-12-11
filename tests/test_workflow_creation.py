@@ -165,7 +165,7 @@ def test_finding_workflow_resolves_group_and_keeps_canonical_evidence(tmp_path):
             category='verification', metric_name='unverified_change_sessions', metric_value=1,
             metric_unit='executions', metric_direction='lower_is_better', baseline_value=None,
             baseline_query={'source_scope': scope}, impact_score=30, severity=Severity.LOW,
-            confidence=0.8, evidence=[EvidenceRef(entity_type='session', entity_id='sess-sql',
+            rule_score=0.8, evidence=[EvidenceRef(entity_type='session', entity_id='sess-sql',
                                                 session_id='sess-sql', summary_redacted=scope)],
         ), now=now))
     conn.commit()

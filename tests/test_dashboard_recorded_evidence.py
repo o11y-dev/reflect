@@ -190,10 +190,10 @@ def test_new_recorded_impact_supersedes_older_published_cache_during_refresh(evi
     with closing(connect_sqlite(db)) as conn:
         conn.execute("""INSERT INTO measurements
             (id,intervention_id,metric_name,cohort_json,before_value,after_value,
-             before_count,after_count,verdict,confidence,measured_at,created_at,updated_at)
+             before_count,after_count,verdict,measured_at,created_at,updated_at)
             SELECT 'new-recorded',intervention_id,metric_name,
                 json_set(cohort_json,'$.measurement_state','measured'),1.25,0,
-                20,10,'improved',0.75,'2026-12-01','2026-12-01','2026-12-01'
+                20,10,'improved','2026-12-01','2026-12-01','2026-12-01'
             FROM measurements LIMIT 1""")
         mark_snapshot(conn, ready=False)
     assert client.get('/api/impact').json() == old
@@ -214,8 +214,12 @@ def test_token_coverage_migration_withdraws_old_claim_but_preserves_audit(eviden
     db, _, _ = evidence
     with closing(connect_sqlite(db)) as conn:
         conn.execute("DELETE FROM schema_migrations WHERE version=55")
+        # Recreate the measurement column consumed by migration 55. Its SQL is
+        # historical; current public readers never use this discarded weight.
+        conn.execute('ALTER TABLE measurements ADD COLUMN confidence REAL NOT NULL DEFAULT 0')
         conn.execute("UPDATE measurements SET metric_name='context_outlier_sessions', verdict='unchanged', before_value=0, after_value=0 WHERE id='exact'")
         assert migrate(conn) == [55]
+        conn.execute('ALTER TABLE measurements DROP COLUMN confidence')
         row = conn.execute("SELECT cohort_json, before_value, after_value, verdict FROM measurements WHERE id='exact'").fetchone()
         cohort = json.loads(row[0])
         assert row[1:] == (None, None, "insufficient_data")

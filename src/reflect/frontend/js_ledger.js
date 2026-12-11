@@ -430,7 +430,7 @@ function workflowSourcePresentation(content, provenance = {}){
     return {
       kind:'agent_authored',
       label:`Agent-authored draft${agent}`,
-      detail:'A coding agent drafted this workflow from a bounded Reflect evidence bundle. Reflect recorded the evidence and confidence; the agent did not approve or validate its own draft.',
+      detail:'A coding agent drafted this workflow from a bounded Reflect evidence bundle. Reflect recorded the evidence and rule support; the agent did not approve or validate its own draft.',
       reviewLabel:'Review Agent Draft & Diff',
       sectionLabel:'Agent-authored Workflow',
     };
@@ -491,7 +491,7 @@ function renderWorkflowSessionLedger(sessions, {empty, total, initial = 5, occur
           <div class="session-ledger-title">${escHtml(displayTitle)}</div>
           <span class="ledger-pill">${escHtml(humanizeLedgerLabel(session.status || 'unknown'))}</span>
         </div>
-        <div class="session-ledger-meta"><span>${escHtml(fmtWorkflowDate(session.started_at))}</span>${session.workspace ? `<span title="${escHtml(session.workspace)}" translate="no">${escHtml(workspace)}</span>` : ''}${session.task_archetype_id ? `<span>${escHtml(humanizeLedgerLabel(session.task_archetype_id))} task</span>` : ''}</div>
+        <div class="session-ledger-meta"><span>${escHtml(fmtWorkflowDate(session.started_at))}</span>${session.workspace ? `<span title="${escHtml(session.workspace)}" translate="no">${escHtml(workspace)}</span>` : ''}${session.task_archetype_id ? `<span>Heuristic: ${escHtml(humanizeLedgerLabel(session.task_archetype_id))}</span>` : ''}</div>
         ${summary ? `<div class="session-ledger-summary" title="${escHtml(summary)}">${escHtml(summary)}</div>` : ''}
         <div class="session-ledger-id" title="${escHtml(evidenceId)}" translate="no">${session.execution_unit_id ? 'Task ' : ''}${escHtml(compactLedgerId(evidenceId))}</div>
       </div>
@@ -625,7 +625,7 @@ async function showObservationEvidence(observationId){
     const ledger = await ledgerRequest(`/api/findings/${encodeURIComponent(observationId)}/evidence`);
     if (ledgerDialog.inspection !== request) return;
     const rawEvidence = (item.evidence || []).map(entry => `<div class="evidence-item">
-      <div class="ledger-meta" style="margin-top:0"><span class="ledger-pill" translate="no">${escHtml(entry.entity_type)}:${escHtml(entry.entity_id)}</span><span class="ledger-pill">${Math.round(Number(entry.confidence || 0)*100)}% confidence</span></div>
+      <div class="ledger-meta" style="margin-top:0"><span class="ledger-pill" translate="no">${escHtml(entry.entity_type)}:${escHtml(entry.entity_id)}</span><span class="ledger-pill">Source reference</span></div>
       <div class="inbox-copy" style="margin-top:8px">${escHtml(entry.summary_redacted || '')}</div>
     </div>`).join('');
     const supportingTasks = renderWorkflowSessionLedger(ledger.support_execution_units, {
@@ -638,7 +638,6 @@ async function showObservationEvidence(observationId){
       total:ledger.provenance_session_count,
       initial:6,
     });
-    const confidence = Math.round(Number(item.confidence || 0) * 100);
     const metricValue = Number(item.metric_value);
     const metricDisplay = Number.isFinite(metricValue) ? fmt(metricValue) : String(item.metric_value ?? '—');
     const ruleLabel = humanizeLedgerLabel(item.category || item.rule_id || 'Improvement');
@@ -648,7 +647,7 @@ async function showObservationEvidence(observationId){
       : isStaticDemo() ? '' : `<button type="button" class="ledger-button primary" data-ledger-action="create-from-finding" data-observation-id="${escHtml(observationId)}">Create workflow</button>`;
     presentLedgerRead(request, {
       title:item.title || 'Observation evidence',
-      subtitle:`${ruleLabel} Rule · Version ${item.rule_version} · ${confidence}% detection confidence`,
+      subtitle:`${ruleLabel} Rule · Version ${item.rule_version} · Rule-based detector`,
       body:`${staleEvidenceNotice(item,ledger)}<div class="review-lead">
           <div class="review-eyebrow">Why This Matters</div>
           <p>${escHtml(item.summary || '')}</p>
@@ -673,7 +672,7 @@ async function showObservationEvidence(observationId){
                 <div class="review-fact"><dt>Rule</dt><dd translate="no">${escHtml(item.rule_id)} v${fmt(Number(item.rule_version || 1))}</dd></div>
                 <div class="review-fact"><dt>Scope</dt><dd>${escHtml(humanizeLedgerLabel(item.scope_type || 'user'))} · ${escHtml(item.scope_id || 'local')}</dd></div>
                 <div class="review-fact"><dt>Metric</dt><dd>${escHtml(humanizeLedgerLabel(item.metric_name || 'Unavailable'))}</dd></div>
-                <div class="review-fact"><dt>Detection confidence</dt><dd>${confidence}%</dd></div>
+                <div class="review-fact"><dt>Detection basis</dt><dd>Explicit rules; inspect captured evidence</dd></div>
               </dl>
             </section>
             <details class="advanced-review"><summary>Raw Evidence Links · ${fmt((item.evidence || []).length)}</summary><div class="evidence-list">${rawEvidence || '<div class="session-ledger-empty">No bounded evidence is available.</div>'}</div></details>
@@ -716,7 +715,7 @@ async function showLoopReview(loopId){
     const canBuild = !stale && (loop.status === 'detected' || loop.status === 'acknowledged');
     presentLedgerRead(request, {
       title:loop.title || 'Observed loop',
-      subtitle:`${humanizeLedgerLabel(loop.kind || 'loop')} · ${humanizeLedgerLabel(loop.status || 'detected')} · ${Math.round(Number(loop.confidence || 0) * 100)}% detection confidence`,
+      subtitle:`${humanizeLedgerLabel(loop.kind || 'loop')} · ${humanizeLedgerLabel(loop.status || 'detected')} · Rule-based pattern`,
       body:`${staleEvidenceNotice(detail)}<div class="review-lead">
           <div class="review-eyebrow">Observed Behavior</div>
           <p>${escHtml(loop.summary || '')}</p>
@@ -725,7 +724,7 @@ async function showLoopReview(loopId){
           <div class="review-kpi"><div class="review-kpi-label">Source Sessions</div><div class="review-kpi-value signal">${fmt(Number(loop.affected_session_count || 0))}</div></div>
           <div class="review-kpi"><div class="review-kpi-label">${nativeLoop ? 'Native Signals' : 'Repeated Actions'}</div><div class="review-kpi-value">${fmt(Number(loop.occurrence_count || 0))}</div></div>
           <div class="review-kpi"><div class="review-kpi-label">${nativeLoop ? 'Command' : 'State Changes'}</div><div class="review-kpi-value">${nativeLoop ? escHtml(loop.tool_name || 'Native') : fmt(Number(loop.state_change_count || 0))}</div></div>
-          <div class="review-kpi"><div class="review-kpi-label">Confidence</div><div class="review-kpi-value">${Math.round(Number(loop.confidence || 0) * 100)}%</div></div>
+          <div class="review-kpi"><div class="review-kpi-label">Basis</div><div class="review-kpi-value">Rule based</div></div>
         </div>
         <div class="review-grid">
           <section class="review-panel">
@@ -798,12 +797,12 @@ async function showSkillReview(skillId){
       const minimumAfter = Number(item.details?.cohort?.minimum_after_execution_units || 5);
       return `<article class="skill-detail-tile">
         <div class="inbox-card-head"><div class="inbox-title">${escHtml(metric.goal)}</div><span class="ledger-pill ${item.verdict === 'improved' ? 'signal' : ''}">${escHtml(verdict.label)}</span></div>
-        <div class="inbox-copy">${ready ? `${escHtml(formatImpactValue(metric, item.before_value))} before → ${escHtml(formatImpactValue(metric, item.after_value))} after · ${Math.round(Number(item.confidence || 0) * 100)}% confidence` : `${fmt(afterCount)} of ${fmt(minimumAfter)} post-application tasks collected`}</div>
+        <div class="inbox-copy">${ready ? `${escHtml(formatImpactValue(metric, item.before_value))} before → ${escHtml(formatImpactValue(metric, item.after_value))} after · ${fmt(item.details?.before_count || 0)} before / ${fmt(item.details?.after_count || 0)} after` : `${fmt(afterCount)} of ${fmt(minimumAfter)} post-application tasks collected`}</div>
       </article>`;
     }).join('');
     const sessionEvidence = evidence.filter(item => item.entity_type === 'session');
     const evidenceRows = sessionEvidence.slice(0, 20).map(item => `<article class="session-ledger-item">
-      <div class="session-ledger-main"><div class="session-ledger-title">Source Session</div><div class="session-ledger-id" title="${escHtml(item.entity_id)}" translate="no">${escHtml(compactLedgerId(item.entity_id))}</div><div class="session-ledger-meta"><span>${escHtml(humanizeLedgerLabel(item.relationship || 'source evidence'))}</span><span>${Math.round(Number(item.confidence || 0) * 100)}% confidence</span></div></div>
+      <div class="session-ledger-main"><div class="session-ledger-title">Source Session</div><div class="session-ledger-id" title="${escHtml(item.entity_id)}" translate="no">${escHtml(compactLedgerId(item.entity_id))}</div><div class="session-ledger-meta"><span>${escHtml(humanizeLedgerLabel(item.relationship || 'source evidence'))}</span><span>Source reference</span></div></div>
       <div class="session-ledger-side"><a class="ledger-button" href="${escHtml(sessionInspectionUrl({session_id:item.entity_id}))}">Open Session</a></div>
     </article>`).join('');
     const usageOccurrenceRows = analysisUnavailable ? pendingAnalysis : renderWorkflowSessionLedger(usageOccurrences.map(item => ({

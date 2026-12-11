@@ -904,7 +904,7 @@ class ExecutionUnitService:
             params.extend(sorted(execution_unit_ids))
         units = self.conn.execute(
             f"""SELECT eu.id, eu.repo_id, eu.workspace_id, eu.boundary_json,
-                       eua.task_archetype_id, eua.confidence, eua.mixed
+                       eua.task_archetype_id, eua.rule_score, eua.mixed
                 FROM execution_units eu
                 LEFT JOIN execution_unit_archetypes eua ON eua.execution_unit_id = eu.id
                 WHERE eu.eligible = 1 {scope}""", params,
@@ -924,7 +924,7 @@ class ExecutionUnitService:
             if contract is not None:
                 contracts.append((version_id, content, contract_repo, contract_archetype, contract))
         applicable = {}
-        for unit_id, repo_id, workspace_id, _raw, archetype, confidence, mixed in units:
+        for unit_id, repo_id, workspace_id, _raw, archetype, rule_score, mixed in units:
             matches = []
             for item in contracts:
                 _, _, contract_repo, contract_archetype, contract = item
@@ -935,7 +935,7 @@ class ExecutionUnitService:
                 if (expected_repo or expected_workspace) and not (
                     expected_repo and expected_repo != repo_id
                     or expected_workspace and expected_workspace != workspace_id
-                    or expected_archetype and (expected_archetype != archetype or mixed or float(confidence or 0) < .65)
+                    or expected_archetype and (expected_archetype != archetype or mixed or float(rule_score or 0) < .65)
                 ):
                     matches.append(item)
             if matches:
@@ -949,7 +949,7 @@ class ExecutionUnitService:
             from reflect.improvements.procedures import ProcedureEvidenceRepository
             procedure_signatures = ProcedureEvidenceRepository(self.conn).signatures(list(applicable), signals)
         supported = 0
-        for unit_id, _repo_id, _workspace_id, raw, _archetype, _confidence, _mixed in units:
+        for unit_id, _repo_id, _workspace_id, raw, _archetype, _rule_score, _mixed in units:
             metadata = attrs_dict(raw)
             assessment = metadata.get("assessment")
             if not isinstance(assessment, dict):

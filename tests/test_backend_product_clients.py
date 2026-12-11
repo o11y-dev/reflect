@@ -510,7 +510,7 @@ def test_skill_cli_previews_and_dismisses_discovered_draft(product_backend, tmp_
     assert not Path(payload['target_path']).exists()
 
 
-@pytest.mark.parametrize('last_version', [61, 62, 66])
+@pytest.mark.parametrize('last_version', [61, 62, 66, 69])
 def test_discovery_queues_refresh_for_previously_published_old_schema(product_backend, tmp_path, last_version):
     from reflect.improvements.skill_usage import unresolved_skill_invocations
     from reflect.store.migrate import load_migrations
@@ -520,19 +520,24 @@ def test_discovery_queues_refresh_for_previously_published_old_schema(product_ba
     with closing(connect_sqlite(db)) as conn:
         # Remove post-version-66 columns as well as the migration records.
         # The published fixture must have the schema it claims to represent.
-        conn.executescript('''
+        for table in ('observations', 'workflow_candidates', 'loop_patterns', 'execution_unit_archetypes'):
+            conn.execute(f'ALTER TABLE {table} RENAME COLUMN rule_score TO confidence')
+        for table in ('measurements', 'skill_measurements'):
+            conn.execute(f'ALTER TABLE {table} ADD COLUMN confidence REAL NOT NULL DEFAULT 0')
+        if last_version < 67:
+            conn.executescript('''
             DROP VIEW tool_invocations;
             DROP INDEX idx_tool_calls_invoked_skill;
             DROP INDEX idx_skill_usage_invoked_call;
             ALTER TABLE tool_calls DROP COLUMN invoked_skill_name;
             ALTER TABLE wrapped_invocations DROP COLUMN invoked_skill_name;
-        ''')
+            ''')
         if last_version == 61:
             conn.executescript("""
                 DROP TABLE broker_invocation_parents;
                 DROP TABLE wrapped_invocations;
             """)
-        else:
+        elif last_version < 67:
             view = next(m.sql for m in load_migrations() if m.version == 63)
             conn.executescript(view.replace('DROP VIEW tool_invocations;', ''))
         if last_version < 66:
@@ -540,11 +545,12 @@ def test_discovery_queues_refresh_for_previously_published_old_schema(product_ba
             conn.execute('DROP TABLE context_capture_receipts')
         conn.execute("DELETE FROM schema_migrations WHERE version>?", (last_version,))
         conn.commit()
-        with pytest.raises(SnapshotNotReadyError, match='upgrade'):
-            list(unresolved_skill_invocations(conn))
+        if last_version < 67:
+            with pytest.raises(SnapshotNotReadyError, match='upgrade'):
+                list(unresolved_skill_invocations(conn))
     published = PublishedSnapshotStore(db, reserve_bytes=0)
     published.publish(evidence_revision=f'schema-{last_version}')
-    assert not published.has_migration(67)
+    assert not published.has_migration(70)
     response = asyncio.run(client.request('POST', '/api/skills/discover', body={
         'agent': 'codex', 'project_root': str(tmp_path),
     }))
@@ -554,7 +560,7 @@ def test_discovery_queues_refresh_for_previously_published_old_schema(product_ba
     assert runner.jobs.queued(agent=True) is None
     from tests.backend_helpers import execute_job
     execute_job(runner, dependency.job_id)
-    assert published.has_migration(67)
+    assert published.has_migration(70)
     assert runner.jobs.queued(agent=True).job_id == job.job_id
 
 
@@ -570,7 +576,7 @@ def test_cold_discovery_accepts_scoped_dependency_before_evidence_exists(tmp_pat
     runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, runner, token='test', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'3'})
     assert client.get('/api/findings').status_code == 503
     monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name == 'codex' else None)
     harnesses = '/api/discovery/harnesses'

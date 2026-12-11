@@ -76,7 +76,11 @@ def ingest(native_skills, agent, calls, *, prompt='Inspect this fixture.', legac
     else:
         assert normalize_pending_raw_events(conn)['failed'] == 0
     rebuild_graph(conn)
-    registry.refresh(scan_paths=[path])
+    if legacy:
+        registry.sync_paths([path])
+        registry.sync_usage()
+    else:
+        registry.refresh(scan_paths=[path])
     return sid, {} if legacy else build_report_tab(conn, 'tools', session_ids={sid})
 
 
@@ -249,7 +253,7 @@ def test_upgrade_repairs_retained_skill_evidence_without_touching_reports_or_tok
     conn.execute("INSERT INTO llm_calls(id,step_id,session_id,input_tokens,output_tokens,created_at,updated_at) VALUES('usage',?,?,37,11,'2026-12-08','2026-12-08')", (owner[0][0],sid))
     conn.commit()
 
-    assert migrate(conn) == [67, 68, 69]
+    assert migrate(conn) == [67, 68, 69, 70]
     assert conn.execute("SELECT COUNT(*) FROM skill_usage WHERE id LIKE 'stale-%'").fetchone()[0] == 0
     assert conn.execute("SELECT id,state FROM skill_usage WHERE id IN ('reported','legacy') ORDER BY id").fetchall() == [('legacy','inferred'),('reported','reported')]
     assert conn.execute("SELECT input_tokens,output_tokens FROM llm_calls WHERE id='usage'").fetchone() == (37,11)

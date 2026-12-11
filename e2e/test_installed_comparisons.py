@@ -34,8 +34,8 @@ def comparison_dashboard(dashboard,tmp_path):
                 'gen_ai.usage.input_tokens':tokens,'gen_ai.usage.output_tokens':10,
                 'gen_ai.usage.cache_read.input_tokens':0,'gen_ai.usage.cache_creation.input_tokens':0}
             conn.execute("INSERT INTO llm_calls(id,step_id,session_id,request_model,input_tokens,output_tokens,estimated_cost_usd,raw_attrs_json,created_at,updated_at) VALUES(?,?,?,?,?,10,?,?,?,?)",(step,step,sid,model,tokens,tokens/1000,json.dumps(attrs),now,now))
-            conn.execute("INSERT INTO execution_units(id,session_id,source,started_at,ended_at,boundary_json,created_at,updated_at) VALUES(?,?,'native',?,?,?,?,?)",(sid,sid,now,end,json.dumps({'assessment':{'version':2,'boundary':'closed','verification':'unknown'}}),now,now))
-            conn.execute("INSERT INTO execution_unit_archetypes(execution_unit_id,task_archetype_id,confidence,mixed,classified_at,updated_at) VALUES(?,'compare-task',.9,0,?,?)",(sid,now,now))
+            conn.execute("INSERT INTO execution_units(id,session_id,source,started_at,ended_at,boundary_json,created_at,updated_at) VALUES(?,?,'native',?,?,?,?,?)",(sid,sid,now,end,json.dumps({'assessment':{'version':3,'boundary':'closed','verification':'unknown'}}),now,now))
+            conn.execute("INSERT INTO execution_unit_archetypes(execution_unit_id,task_archetype_id,rule_score,mixed,classified_at,updated_at) VALUES(?,'compare-task',.9,0,?,?)",(sid,now,now))
             ContextEvidenceStore(conn).record(source_event_id=sid,session_id=sid,artifact_id='AGENTS.md',kind='instruction',source='fixture',content_hash=profile,observed_at=now,scope='session')
         rebuild_rollups(conn)
         mark_snapshot(conn,ready=True)
@@ -87,7 +87,7 @@ def test_installed_session_pair_pagination_refresh_and_url_restore(comparison_da
 
 def test_installed_matched_cohorts_and_member_evidence(comparison_dashboard):
     url,_ = comparison_dashboard
-    with httpx.Client(base_url=url,trust_env=False) as client:
+    with httpx.Client(base_url=url,trust_env=False,headers={"X-Reflect-API-Version":"3"}) as client:
         client.get('/').raise_for_status()
         options = client.get('/api/session-comparison-cohorts').json()
     cohort = next(c for c in options['cohorts'] if c['member_count']==55)
@@ -108,6 +108,8 @@ def test_installed_matched_cohorts_and_member_evidence(comparison_dashboard):
         expect(result).to_contain_text('Candidate · 5 sessions')
         expect(result).to_contain_text('n=50')
         expect(result).to_contain_text('causal savings')
+        expect(result).to_contain_text('Heuristic keyword grouping')
+        expect(result).to_contain_text('Task equivalence is unverified')
         result.get_by_role('button',name='Next members',exact=True).click()
         expect(result).to_contain_text('Members 25–50 of 50 per side')
         member = result.locator('.comparison-evidence').first.locator(':scope > details').first

@@ -5,6 +5,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any
 
+from reflect.heuristics import GROUPING_BASIS
 from reflect.improvements.measurement_validity import EXECUTION_EVIDENCE_CURRENT_SQL
 
 
@@ -24,7 +25,7 @@ class GuidanceEfficiencyService:
               SELECT eu.* FROM execution_units eu
               JOIN execution_unit_archetypes eua ON eua.execution_unit_id = eu.id
               WHERE eu.repo_id = ? AND eua.task_archetype_id = ?
-                AND eua.mixed = 0 AND eua.confidence >= 0.65 AND eu.eligible = 1
+                AND eua.mixed = 0 AND eua.rule_score >= 0.65 AND eu.eligible = 1
             ), observed_usage AS (
               SELECT l.*, eus.execution_unit_id,
                      ROW_NUMBER() OVER (
@@ -216,6 +217,7 @@ class GuidanceEfficiencyService:
             }
 
         return {
+            "grouping_basis": dict(GROUPING_BASIS),
             "repo_id": scope[0],
             "task_archetype_id": scope[1],
             "model": model.strip(),
@@ -234,7 +236,7 @@ class GuidanceEfficiencyService:
                 "Supported success means observed acceptance of an approved scoped workflow contract, not proof of arbitrary task semantics.",
                 "Guided requires observed guidance delivery; a missing MCP call leaves exposure unknown.",
                 "Selected skill outcomes are recorded at task completion; they do not prove skill use or adherence.",
-                "Only eligible, unmixed task archetypes with at least 0.65 classification confidence are compared.",
+                "Eligible unmixed keyword groups meet the 0.65 rule-score policy; task equivalence is unverified.",
                 "Only observed calls mapped to execution-unit steps are counted; missing usage and pricing are not imputed.",
                 "Pending execution evidence retains last-projected observed usage; exposure and outcomes stay unknown until refreshed.",
                 "Observed cache-read share is a token mix, not a provider cache-hit rate or a measured savings estimate.",

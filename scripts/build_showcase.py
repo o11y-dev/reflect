@@ -197,7 +197,7 @@ def _workflow(service, *, slug: str, project: str, sessions: list[str], title: s
         fingerprint=slug, category=behavior, title=title, summary=summary,
         metric_name=observed_metric, metric_value=observed_value, metric_unit=metric_unit,
         metric_direction="lower_is_better", impact_score=60 if behavior == "recovery" else 30,
-        severity=Severity.MEDIUM if behavior == "recovery" else Severity.LOW, confidence=1,
+        severity=Severity.MEDIUM if behavior == "recovery" else Severity.LOW, rule_score=1,
         occurrence_count=int(observed_value), affected_session_count=len(sessions),
         evidence=[EvidenceRef(entity_type="execution_unit", entity_id=row[0], session_id=row[1],
                               summary_redacted="Illustrative recorded sequence; inspect the session tool results.") for row in unit_rows],

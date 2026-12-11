@@ -237,7 +237,7 @@ def _validate_skill_draft_evidence(
 
     rows = conn.execute(
         f"""SELECT eu.id,eu.session_id,eu.repo_id,eu.workspace_id,eu.boundary_json,
-                   eu.eligible,eua.task_archetype_id,eua.mixed,eua.confidence,
+                   eu.eligible,eua.task_archetype_id,eua.mixed,eua.rule_score,
                    ({EXECUTION_EVIDENCE_CURRENT_SQL}) AS evidence_current
             FROM execution_units eu
             LEFT JOIN execution_unit_archetypes eua ON eua.execution_unit_id=eu.id

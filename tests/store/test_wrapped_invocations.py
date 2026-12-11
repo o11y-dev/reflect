@@ -243,7 +243,7 @@ def test_migrate_repairs_legacy_version_62_and_backfills_native_lineage(tmp_path
     parents = conn.execute("SELECT * FROM broker_invocation_parents").fetchall()
     calls = conn.execute("SELECT * FROM tool_calls ORDER BY id").fetchall()
 
-    assert migrate(conn) == [63, 64, 65, 66, 67, 68, 69]
+    assert migrate(conn) == [63, 64, 65, 66, 67, 68, 69, 70]
     assert conn.execute("SELECT * FROM wrapped_invocations").fetchall() == [(*wrappers[0], "call2", None)]
     assert conn.execute("SELECT * FROM broker_invocation_parents").fetchall() == parents
     assert conn.execute("SELECT * FROM tool_calls ORDER BY id").fetchall() == [(*call, None) for call in calls]
@@ -252,7 +252,7 @@ def test_migrate_repairs_legacy_version_62_and_backfills_native_lineage(tmp_path
     """).fetchall() == [("call1:invocation:0", "call2")]
     assert conn.execute("""
         SELECT phase,session_id FROM pending_refresh WHERE phase='improvements'
-    """).fetchall() == [("improvements", "sample")]
+    """).fetchall() == [("improvements", "sample"), ("improvements", "unrelated")]
     assert "idx_wrapped_native" in {row[1] for row in conn.execute("PRAGMA index_list(wrapped_invocations)")}
     assert "idx_broker_parent" in {row[1] for row in conn.execute("PRAGMA index_list(broker_invocation_parents)")}
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

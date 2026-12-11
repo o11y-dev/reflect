@@ -525,10 +525,6 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
                 _classify_retained_event_spans(conn)
             if migration.version == 52:
                 _repair_codex_span_identity(conn)
-            if migration.version == 53:
-                from reflect.store.impact_reassessment import reassess_upgraded_measurements
-
-                reassess_upgraded_measurements(conn)
             if migration.version == 54:
                 from reflect.store.workspaces import backfill_session_context
 
@@ -625,11 +621,19 @@ def migrate(conn: sqlite3.Connection, *, commit: bool = True) -> list[int]:
                     projector.refresh(session_ids=selected, step_ids=None, now=now)
                     ContextEvidenceProjector(conn).refresh(selected)
                 PendingRefreshState(conn).mark(set(affected), phases=('graph', 'improvements'))
+            if migration.version == 70:
+                from reflect.store.evidence_revision import install_evidence_revision_tracking
+
+                install_evidence_revision_tracking(conn)
             conn.execute(
                 "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
                 (migration.version, migration.name, datetime.now(UTC).isoformat()),
             )
             applied_now.append(migration.version)
+        if 53 in applied_now and any(m.version == 70 for m in migrations):
+            from reflect.store.impact_reassessment import reassess_upgraded_measurements
+
+            reassess_upgraded_measurements(conn)
         if commit:
             conn.commit()
         else:

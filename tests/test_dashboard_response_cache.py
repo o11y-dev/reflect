@@ -191,10 +191,10 @@ def test_retained_skill_analysis_preserves_live_packages_and_new_skills_after_re
         )
         conn.execute(
             """INSERT INTO skill_measurements(id, skill_id, skill_version_id,
-               metric_name, before_value, after_value, verdict, confidence,
+               metric_name, before_value, after_value, verdict,
                measured_at, created_at, updated_at)
                VALUES ('retained-measurement', ?, ?, 'tokens', 10, 5, 'improved',
-                       0.9, '2026-05-01', '2026-05-01', '2026-05-01')""",
+                       '2026-05-01', '2026-05-01', '2026-05-01')""",
             (skill_id, version_id),
         )
         conn.commit()

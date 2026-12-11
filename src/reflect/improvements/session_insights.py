@@ -153,7 +153,7 @@ class SessionInsightRule(BaseImprovementRule):
                 completeness = coverage["scenario_eligible"][category] / max(1, coverage["scenario_observed"][category])
             scenario = " Cache-rebuild scenario, not measured savings." if self.unit == "usd" else ""
             assumption = " Warm-cache share assumes 85%." if self.unit == "usd" and values["warm_share_assumption"] else ""
-            finding = self.make_observation(identity=(session_id, self.name), title=self.title, summary=f"Observed {value:,.4g} {self.unit} over session lifetime.{scenario}{assumption} {self.guidance}", metric_name=self.metric, metric_value=float(value), metric_unit=self.unit, metric_direction="higher_is_better" if self.name == "low_cache_hit" else "lower_is_better", impact_score=40.0, confidence=completeness, scope_type="session", scope_id=session_id, baseline_query={"scope": "session_lifetime", "coverage": coverage, "watermark": values["watermark"], "presentation_order": self.order, "warm_share_assumption": values["warm_share_assumption"]}, evidence=[EvidenceRef(entity_type="session", entity_id=session_id, session_id=session_id, summary_redacted=f"{self.metric}={value:,.4g}; eligible evidence coverage attached", attrs={"coverage": coverage, "scope": "session_lifetime"})])
+            finding = self.make_observation(identity=(session_id, self.name), title=self.title, summary=f"Observed {value:,.4g} {self.unit} over session lifetime.{scenario}{assumption} {self.guidance}", metric_name=self.metric, metric_value=float(value), metric_unit=self.unit, metric_direction="higher_is_better" if self.name == "low_cache_hit" else "lower_is_better", impact_score=40.0, rule_score=completeness, scope_type="session", scope_id=session_id, baseline_query={"scope": "session_lifetime", "coverage": coverage, "watermark": values["watermark"], "presentation_order": self.order, "warm_share_assumption": values["warm_share_assumption"]}, evidence=[EvidenceRef(entity_type="session", entity_id=session_id, session_id=session_id, summary_redacted=f"{self.metric}={value:,.4g}; eligible evidence coverage attached", attrs={"coverage": coverage, "scope": "session_lifetime"})])
             finding.source_sessions = [ObservationSessionRef(session_id=session_id, occurrence_count=1, summary_redacted=self.title)]
             findings.append(finding)
         return findings
@@ -169,7 +169,7 @@ def top_session_insights(inputs: dict[str, dict[str, Any]], *, limit: int = 3) -
     for rule in session_insight_rules():
         for finding in rule.detect_inputs(inputs):
             grouped[finding.scope_id].append(finding)
-    return {sid: [f.model_dump() for f in sorted(findings, key=lambda f: (-f.confidence, f.baseline_query["presentation_order"]))[:max(0, min(limit, 3))]] for sid, findings in grouped.items()}
+    return {sid: [f.model_dump() for f in sorted(findings, key=lambda f: (-f.rule_score, f.baseline_query["presentation_order"]))[:max(0, min(limit, 3))]] for sid, findings in grouped.items()}
 
 
 def read_session_insights(conn: sqlite3.Connection, *, session_ids: set[str] | None = None) -> dict[str, list[dict[str, Any]]]:
@@ -183,9 +183,9 @@ def read_session_insights(conn: sqlite3.Connection, *, session_ids: set[str] | N
     cursor = conn.execute(f"""
         WITH ranked AS (
           SELECT o.id,o.rule_id,o.rule_version,o.scope_id AS session_id,o.title,o.summary,
-                 o.metric_name,o.metric_value,o.metric_unit,o.confidence,o.baseline_query_json,
+                 o.metric_name,o.metric_value,o.metric_unit,o.rule_score,o.baseline_query_json,
                  o.last_evaluated_at,
-                 ROW_NUMBER() OVER (PARTITION BY o.scope_id ORDER BY o.confidence DESC,
+                 ROW_NUMBER() OVER (PARTITION BY o.scope_id ORDER BY o.rule_score DESC,
                      json_extract(o.baseline_query_json,'$.presentation_order'),o.id) AS rank
           FROM observations o JOIN sessions s ON s.id=o.scope_id
           WHERE o.scope_type='session' AND o.rule_version=1

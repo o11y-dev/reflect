@@ -10,7 +10,7 @@ INVENTORIES = {f"/api/{name}" for name in ("workflows", "impact", "findings", "l
 
 def test_workflow_load_recovery_and_navigation(dashboard):
     slug = "review-package-changes"
-    with httpx.Client(base_url=dashboard, trust_env=False) as client:
+    with httpx.Client(base_url=dashboard, trust_env=False, headers={"X-Reflect-API-Version":"3"}) as client:
         client.get("/").raise_for_status()
         created = client.post("/api/workflows", json={"content": {
             "slug": slug, "description": "Review package changes",

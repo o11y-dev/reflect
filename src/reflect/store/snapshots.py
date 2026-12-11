@@ -20,7 +20,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from reflect.store.sqlite import SQLiteBackupService, connect_sqlite_read_only
+from reflect.store.sqlite import (
+    SnapshotNotReadyError,
+    SQLiteBackupService,
+    connect_sqlite_read_only,
+)
 from reflect.utils import _json_dumps, _json_loads
 
 
@@ -251,6 +255,8 @@ class SnapshotReadContext:
             self.snapshot = self._stack.enter_context(PublishedSnapshotStore(self.db_path).acquire(self._requested_snapshot))
             self.connection = connect_sqlite_read_only(self.snapshot.path, immutable=True)
             self.connection.shared = True
+            if not self.connection.execute('SELECT 1 FROM schema_migrations WHERE version=70').fetchone():
+                raise SnapshotNotReadyError('The published snapshot needs an upgrade. Refresh to prepare current evidence.')
             row = self.connection.execute("SELECT value FROM main.store_metadata WHERE key='user_state_cutover_v1'").fetchone()
             if row:
                 self.state_path = Path(row[0])

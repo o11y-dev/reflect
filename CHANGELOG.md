@@ -50,10 +50,12 @@
 
 ### Changed
 
+- Label automatic task groups and workflow matching as keyword heuristics, with rule versions and matched terms. Rule weights are exposed as `rule_score`; Impact comparisons show observed sample counts and a 10% decision policy instead of synthetic confidence percentages. Backend API version 3 and schema 70 upgrade these contracts while retaining saved reviews and frozen comparison membership.
+
 - Open captured sessions on Conversation; session assessments and outcome feedback remain available in Summary.
 - Withdraw the keyword-based mission prototype and its stored predictions through a one-way migration.
 
-- Backend API version 2 names request, aggregate and unclassified usage observations separately from model activity records. Model-mix counts are labelled usage observations.
+- Backend API names request, aggregate and unclassified usage observations separately from model activity records. Model-mix counts are labelled usage observations.
 - Session quality evidence shares one versioned rule calculation, with coverage and unavailable scores kept explicit.
 - Remove obsolete comparison styling, an unused delta formatter, and the redundant agent-summary join after consolidating comparison metrics.
 
@@ -71,6 +73,9 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Keep missing conversation times unavailable and use event sequence for partially timed transcripts. Preserve captured zero durations, distinguish file reads and failed attempts from confirmed changes, and use the same versioned Cursor token estimate in every view.
+- Recognize supported npm, pnpm, yarn, Bun, .NET, Maven and Vitest verification commands while still requiring their own captured terminal results.
 
 - Recognize native skill reads through literal `sed -n` print ranges, reconcile dispatch/result references once, and deduplicate graph mentions. Preserve named invocations with unknown installation/version identity, and repair retained skill evidence during upgrade without changing task reports or token accounting.
 

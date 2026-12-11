@@ -66,7 +66,7 @@ class RepeatedChangeReviewRule(BaseImprovementRule):
         archetypes = TaskArchetypeService(conn)
         for unit_id, session_id, repo_id in units:
             intent = archetypes.intent_for_execution(unit_id)
-            if intent.state != 'identified' or intent.family != 'review':
+            if intent.state not in {'identified', 'inferred'} or intent.family != 'review':
                 continue
             from reflect.improvements.procedures import independent_session
             root = independent_session(conn, session_id)
@@ -128,7 +128,7 @@ class RepeatedChangeReviewRule(BaseImprovementRule):
                                 'task_intent':intents[examples[0][0]].model_dump(mode='json'),
                                 'observed_steps':['inspect identified change metadata','inspect the same change diff'],
                                 'proposed_steps':['verify current-head checks','separate deployment evidence','approve and read back publication']},
-                impact_score=65,severity='medium',confidence=.8,occurrence_count=len(examples),affected_session_count=len(sessions),
+                impact_score=65,severity='medium',rule_score=.8,occurrence_count=len(examples),affected_session_count=len(sessions),
                 evidence=[EvidenceRef(entity_type='execution_unit',entity_id=unit,session_id=session,
                     tool_call_id=roles['diff']['tool_call_id'],step_id=roles['diff']['step_id'],
                     summary_redacted='Captured metadata and diff reads for one identified change; review outcome unknown.',attrs={'observed_calls':roles})

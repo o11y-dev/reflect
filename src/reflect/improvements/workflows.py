@@ -68,7 +68,7 @@ class WorkflowService:
         if not isinstance(independent, int) or isinstance(independent, bool) or independent < 0:
             independent = 0
         if definition:
-            if definition.task_intent.state != 'identified' or not definition.task_intent.source_refs:
+            if definition.task_intent.state not in {'identified', 'inferred'} or not definition.task_intent.source_refs:
                 reasons.append('Task intent is missing or mixed.')
             observed = [step for step in definition.steps if step.source_kind == 'observed']
             if len(observed) < 2 or any(not step.source_refs for step in observed):
@@ -125,7 +125,7 @@ class WorkflowService:
                         "support_execution_unit_count": (
                             ledger.support_execution_unit_count
                         ),
-                        "confidence": max(item.confidence for item in evidence_members),
+                        "rule_score": max(item.rule_score for item in evidence_members),
                         "variant_count": len(evidence_members),
                         "supporting_observation_count": len(ledger_observation_ids),
                         "source_scopes": sorted({item.scope for item in evidence_members}),
@@ -155,7 +155,7 @@ class WorkflowService:
         return candidate.model_copy(
             update={
                 "support_execution_unit_count": ledger.support_execution_unit_count,
-                "confidence": max(item.confidence for item in evidence_members),
+                "rule_score": max(item.rule_score for item in evidence_members),
                 "variant_count": len(evidence_members),
                 "supporting_observation_count": max(1, len(ledger_observation_ids)),
                 "source_scopes": sorted({item.scope for item in evidence_members}),
@@ -951,7 +951,7 @@ class WorkflowService:
                 WHERE id <> ?
                   AND contract_signature = ?
                   AND status <> 'rejected'
-                ORDER BY confidence DESC, updated_at DESC
+                ORDER BY rule_score DESC, updated_at DESC
                 """,
                 (candidate.id, candidate.contract_signature),
             ).fetchall()

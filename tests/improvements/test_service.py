@@ -70,7 +70,7 @@ def test_improvement_summary_is_paginated_and_summary_first(tmp_path):
                 metric_direction="lower_is_better",
                 impact_score=50,
                 severity=Severity.MEDIUM,
-                confidence=0.8,
+                rule_score=0.8,
                 evidence=[
                     EvidenceRef(
                         entity_type="session",
@@ -377,7 +377,7 @@ def _insert_contract_execution(
     conn.execute(
         """
         INSERT INTO execution_unit_archetypes(
-          execution_unit_id, task_archetype_id, confidence, mixed, features_json,
+          execution_unit_id, task_archetype_id, rule_score, mixed, features_json,
           classified_at, updated_at
         ) VALUES (?, 'implementation', 1, 0, '{}', ?, ?)
         """,
@@ -464,7 +464,7 @@ def test_measurement_policy_counts_observed_closed_work_without_claiming_success
         cohort = result["cohort"]
         assert result["before_count"] == 3
         assert cohort["baseline_state"] == "frozen"
-        assert cohort["policy_version"] == 2
+        assert cohort["policy_version"] == 3
         assert cohort["eligibility"]["before"]["exclusion_reasons"]["boundary_unobserved"] == 2
         assert cohort["eligibility"]["before"]["exclusion_reasons"]["activation_overlap"] == 1
         assert cohort["eligibility"]["before"]["eligible_count"] == 3
@@ -836,7 +836,7 @@ def test_refresh_retires_legacy_retry_observations_without_deleting_history(tmp_
                 metric_direction="lower_is_better",
                 impact_score=80,
                 severity="high",
-                confidence=0.9,
+                rule_score=0.9,
                 occurrence_count=3,
                 affected_session_count=1,
             )
@@ -1047,7 +1047,7 @@ def test_workflow_lookup_and_grouping_include_candidates_beyond_first_page(tmp_p
         conn.execute(
             """
             UPDATE workflow_candidates
-            SET content_json = ?, contract_signature = ?, revision_hash = ?, confidence = 0
+            SET content_json = ?, contract_signature = ?, revision_hash = ?, rule_score = 0
             WHERE id = ?
             """,
             (
@@ -1062,7 +1062,7 @@ def test_workflow_lookup_and_grouping_include_candidates_beyond_first_page(tmp_p
             INSERT INTO workflow_candidates(
               id, observation_id, task_archetype_id, action_type, title, hypothesis,
               scope, risk, content_json, contract_signature, revision_hash,
-              confidence, target_metric,
+              rule_score, target_metric,
               target_value, measurement_window, status, checks_json, provenance_json,
               created_at, updated_at
             )
@@ -1344,7 +1344,7 @@ def test_observation_session_ledger_without_workflow_candidate(tmp_path):
             metric_direction="lower_is_better",
             impact_score=90,
             severity=Severity.HIGH,
-            confidence=0.9,
+            rule_score=0.9,
             affected_session_count=2,
             evidence=[
                 EvidenceRef(
@@ -1422,7 +1422,7 @@ def test_observation_session_ledger_reflects_grouped_finding(tmp_path):
                 metric_direction="lower_is_better",
                 impact_score=90,
                 severity=Severity.HIGH,
-                confidence=0.9,
+                rule_score=0.9,
                 affected_session_count=1,
                 evidence=[
                     EvidenceRef(
@@ -1485,7 +1485,7 @@ def test_inbox_omits_findings_without_retained_provenance_sessions(tmp_path):
             metric_direction="lower_is_better",
             impact_score=70,
             severity=Severity.MEDIUM,
-            confidence=0.9,
+            rule_score=0.9,
             affected_session_count=1,
             evidence=[
                 EvidenceRef(
@@ -1795,7 +1795,7 @@ def test_task_archetypes_scope_workflow_adherence(tmp_path):
         refreshed = service.workflows.show(candidate.id)
 
         assert result["exposures"] == 2
-        assert refreshed.task_archetype_id == "implementation"
+        assert refreshed.task_archetype_id is None
         assert refreshed.exposure_counts == {"invoked": 1, "unknown": 1}
     finally:
         conn.close()
@@ -1866,6 +1866,8 @@ def test_procedure_impact_uses_first_five_comparable_execution_units(tmp_path):
 
         assert result["before_count"] == 3
         assert result["after_count"] == 5
+        assert 'confidence' not in result
+        assert result['cohort']['decision_policy']['relative_mean_change_threshold'] == 0.1
         assert result["before_value"] == 1.0
         assert result["after_value"] == 0.8
         assert result["verdict"] == "regressed"
@@ -2640,6 +2642,25 @@ def test_future_hook_exchange_is_disabled_private_atomic_and_metadata_only(tmp_p
         )
 
 
+def test_team_bundle_exports_measured_outcomes_without_synthetic_scores(tmp_path):
+    service, conn, candidate_id, _ = _measurement_policy_fixture(tmp_path)
+    try:
+        for index in range(3):
+            _insert_contract_execution(conn, f"baseline-{index}",
+                                       started_at=f"2026-07-0{index+3}T10:00:00Z",
+                                       sequence_base=200 + index*3)
+        measured = service.measurements.measure(candidate_id)
+        bundle = TeamBundleService(conn).export(signer_id="team-alpha", signing_key=b"a" * 32)
+        summary = bundle["payload"]["summary"]["measurements"]
+        assert len(summary) == 1
+        assert summary[0]["metric_name"] == measured["metric_name"]
+        assert summary[0]["measurement_count"] == 1
+        assert summary[0]["mean_delta"] == measured["delta"]
+        assert not {"confidence", "mean_confidence", "rule_score", "mean_rule_score"} & summary[0].keys()
+    finally:
+        conn.close()
+
+
 def test_team_bundle_is_signed_aggregate_only_and_idempotent(tmp_path):
     service, conn = _service(tmp_path)
     key = b"a" * 32
@@ -3123,7 +3144,7 @@ def test_dismiss_suggestion_covers_variants_persists_refresh_and_restores(tmp_pa
         conn.execute(f"INSERT INTO observations ({','.join(observation)}) VALUES ({','.join('?' for _ in observation)})", list(observation.values()))
         new_variant = service.repository.stage_candidate(
             "future-observation", title=first.title, hypothesis=first.hypothesis,
-            content=first.content, confidence=first.confidence, target_metric=first.target_metric, now=NOW,
+            content=first.content, rule_score=first.rule_score, target_metric=first.target_metric, now=NOW,
         )
         assert service.workflows.show(new_variant).status == WorkflowStatus.REJECTED
         restored = service.workflows.restore_suggestion(first.id)
@@ -3154,7 +3175,7 @@ def test_history_exposes_restore_without_resurrecting_manual_rejections(tmp_path
     try:
         service.refresh()
         first, second = service.workflows.list()[:2]
-        conn.execute("UPDATE workflow_candidates SET contract_signature=?, confidence=1 WHERE id=?", (first.contract_signature, second.id))
+        conn.execute("UPDATE workflow_candidates SET contract_signature=?, rule_score=1 WHERE id=?", (first.contract_signature, second.id))
         conn.commit()
         service.workflows.reject(second.id)
         service.workflows.dismiss_suggestion(first.id)
@@ -3182,7 +3203,7 @@ def test_finding_creation_keeps_repo_baseline_and_collects_future_tasks(tmp_path
             fingerprint='finding-baseline', category='verification', title='Review checks',
             summary='Review verification behavior', metric_name='unverified_change_sessions',
             metric_value=1, metric_unit='executions', metric_direction='lower_is_better',
-            baseline_query={'repo_id':'repo-1'}, impact_score=20, severity=Severity.LOW, confidence=0.8,
+            baseline_query={'repo_id':'repo-1'}, impact_score=20, severity=Severity.LOW, rule_score=0.8,
             evidence=[EvidenceRef(entity_type='execution_unit', entity_id=f'finding-pre-{i}',
                                   session_id='session-1', summary_redacted='Recorded check') for i in range(5)],
         ), now=NOW)
@@ -3237,7 +3258,7 @@ def test_repoless_finding_never_uses_an_unrelated_global_baseline(tmp_path, know
             rule_id=rule.id, rule_version=1, scope_type='user', scope_id='local',
             fingerprint='repoless', category='verification', title='Review checks', summary='Check finding',
             metric_name='unverified_change_sessions', metric_value=1, metric_unit='executions',
-            metric_direction='lower_is_better', impact_score=20, severity=Severity.LOW, confidence=0.8,
+            metric_direction='lower_is_better', impact_score=20, severity=Severity.LOW, rule_score=0.8,
             evidence=[EvidenceRef(entity_type='session', entity_id='session-1', session_id='session-1',
                                   summary_redacted='Observed checks'), *extra_evidence],
         ), now=NOW)
@@ -3283,7 +3304,7 @@ def test_post_cutover_finding_retains_project_scope(tmp_path):
             fingerprint='post-cutover', category='verification', title='New finding',
             summary='Review checks', metric_name='unverified_change_sessions', metric_value=1,
             metric_unit='executions', metric_direction='lower_is_better', baseline_query={'repo_id':'repo-1'},
-            impact_score=20, severity=Severity.LOW, confidence=0.8,
+            impact_score=20, severity=Severity.LOW, rule_score=0.8,
             evidence=[EvidenceRef(entity_type='session', entity_id='session-1', session_id='session-1', summary_redacted='Recorded check')],
         ), now=NOW)
         conn.commit()

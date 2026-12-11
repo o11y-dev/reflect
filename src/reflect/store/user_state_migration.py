@@ -114,6 +114,14 @@ class UserStateMigration:
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if not tables >= (USER_TABLES | REVIEW_CONTEXT_TABLES):
                 raise RuntimeError('The migrated action store is incomplete')
+            conn.execute('BEGIN IMMEDIATE')
+            version = conn.execute("SELECT value FROM user_state_metadata WHERE key='context_schema_version'").fetchone()
+            if version is None or version[0] < 70:
+                for table in ('observations', 'workflow_candidates'):
+                    if 'confidence' in {row[1] for row in conn.execute(f'PRAGMA table_info({_quoted(table)})')}:
+                        conn.execute(f'ALTER TABLE {_quoted(table)} RENAME COLUMN confidence TO rule_score')
+                conn.execute("INSERT INTO user_state_metadata(key,value) VALUES ('context_schema_version',70) "
+                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             if conn.execute('PRAGMA foreign_key_check').fetchone():
                 raise RuntimeError('The migrated action store has broken references')
             conn.execute("INSERT INTO user_state_metadata(key,value) VALUES ('cutover_complete',1) "

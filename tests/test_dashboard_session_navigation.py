@@ -370,6 +370,31 @@ for (const extra of [{_navigationOnly:true},{derived_state:'preparing'}]) {
 """, rendering=rendering)
 
 
+def test_detail_does_not_anchor_elapsed_time_on_an_inferred_event():
+    source = Path('src/reflect/frontend/js_sessions.js').read_text()
+    rendering = source[source.index('  function renderSessionDetail('):source.index('  function getEventNodeColor(')]
+    rendering += source[source.index('  function conversationObservedTime('):source.index('  function renderConversationMessage(')]
+    start = source.index('  function parseEventTs(')
+    rendering += source[start:source.index('\n  function ',start+10)]
+    _run_browser_contract(r"""
+const detail={innerHTML:'',querySelector:()=>null,querySelectorAll:()=>[]};
+let gutter='';
+Object.assign(context,{document:{getElementById:()=>detail},activeConversationPlayhead:null,
+  currentParams:()=>new URLSearchParams(),colorForAgent:()=>'',formatAgentLabel:()=>'',
+  sessionCostPresentation:()=>({status:'unavailable',reason:'missing',label:'Unavailable'}),
+  sqlTab:()=>({}),escHtml:String,fmt:String,fmtDur:String,fmtTokenShort:String,
+  fmtRelTime:value=>'elapsed '+value,renderObservedMeasurements:()=>'',
+  renderConversationThread:(session,events,anchor)=>{gutter=context.conversationTimeLabel(events[1],anchor);return '';},
+  renderSessionTimelinePanel:()=>'',renderConversationCasefile:()=>''});
+vm.runInContext(input.rendering,context);
+context.renderSessionDetail({id:'mixed',_activityLoaded:true,conversation:[
+  {type:'prompt',ts:1000000,time_provenance:'inferred'},
+  {type:'response',ts:1005000,time_provenance:'observed'},
+]});
+assert.doesNotMatch(gutter,/elapsed/,'inferred first event cannot establish an elapsed anchor');
+""",rendering=rendering)
+
+
 def test_unknown_tool_result_status_is_not_converted_to_pass_or_failure():
     source = Path("src/reflect/frontend/js_sessions.js").read_text()
     functions = []

@@ -569,7 +569,7 @@ function workflowSuggestionAction(item){
 }
 function workflowProcedureEvidence(content){
   const definition = content?.procedure_definition;
-  if (definition?.steps?.length) return `<section class="workflow-step-preview"><p><strong>Use for:</strong> ${escHtml(definition.task_intent?.family || 'Unclassified task')}</p><p><strong>Inputs:</strong> ${escHtml((definition.inputs || []).join(' · '))}</p><ol class="workflow-readable">${definition.steps.map(step => `<li><strong>${escHtml(step.action)}</strong> · ${escHtml(step.target_parameter)}<span class="analysis-subline">${escHtml(step.source_kind === 'observed' ? 'Observed in source executions' : 'Proposed safeguard · benefit unmeasured')}</span><p>${escHtml(step.decision)}</p></li>`).join('')}</ol><p><strong>Expected output:</strong> ${escHtml(definition.expected_output)}</p></section>`;
+  if (definition?.steps?.length) return `<section class="workflow-step-preview"><p><strong>Suggested use · heuristic:</strong> ${escHtml(definition.task_intent?.family || 'Unknown task group')}</p><p>Keyword rules · ${escHtml((definition.task_intent?.matched_terms || []).join(', ') || 'Matched terms unavailable for this retained definition')} · task equivalence unverified.</p><p><strong>Inputs:</strong> ${escHtml((definition.inputs || []).join(' · '))}</p><ol class="workflow-readable">${definition.steps.map(step => `<li><strong>${escHtml(step.action)}</strong> · ${escHtml(step.target_parameter)}<span class="analysis-subline">${escHtml(step.source_kind === 'observed' ? 'Observed in source executions' : 'Proposed safeguard · benefit unmeasured')}</span><p>${escHtml(step.decision)}</p></li>`).join('')}</ol><p><strong>Expected output:</strong> ${escHtml(definition.expected_output)}</p></section>`;
   const rows = [['Observed in source executions', content?.observed_steps], ['Proposed safeguards · benefit unmeasured', content?.proposed_steps]];
   return rows.filter(([, steps]) => Array.isArray(steps) && steps.length).map(([label, steps]) => `<section class="workflow-step-preview"><div class="workflow-step-preview-head">${escHtml(label)}</div><ul class="workflow-readable">${steps.map(step => `<li>${escHtml(step)}</li>`).join('')}</ul></section>`).join('');
 }
@@ -852,17 +852,16 @@ function buildImprovementSurfaces(){
   if (findingLedger) {
     findingLedger.innerHTML = !hasLoaded('findings')
       ? `<div class="session-ledger-empty">${escHtml(pendingCopy('Findings'))}</div>`
-      : observations.length ? analysisTable(['Finding', 'Priority / confidence', 'Sessions', 'Workflow'], observations.map(item => {
+      : observations.length ? analysisTable(['Finding', 'Priority / basis', 'Sessions', 'Workflow'], observations.map(item => {
       const proposedWorkflow = workflows.find(workflow => workflow.id === item.candidate_id);
       const workflowStatus = proposedWorkflow?.lifecycle?.display || proposedWorkflow?.status || item.candidate_status;
       const workflowState = workflowStatus ? `<span class="analysis-subline">${escHtml(humanizeLedgerLabel(workflowStatus))}</span>` : '';
       const priority = item.impact_score != null && Number.isFinite(Number(item.impact_score))
         ? `Priority ${Math.round(Number(item.impact_score))}/100` : 'Priority unavailable';
-      const detectionConfidence = item.confidence != null && Number.isFinite(Number(item.confidence))
-        ? `${Math.round(Number(item.confidence) * 100)}% detection confidence` : 'Detection confidence unavailable';
+      const detectionBasis = `Rule-based detector · v${item.rule_version || 1}`;
       return `<tr class="analysis-summary">
         <th scope="row"><button type="button" class="analysis-toggle" data-ledger-action="evidence" data-observation-id="${escHtml(item.id)}">${escHtml(item.title || 'Finding')}<span class="analysis-subline">${escHtml(item.summary || '')}</span></button></th>
-        <td title="Priority orders findings for review. Detection confidence describes the evidence and is not a measured outcome."><strong>${escHtml(priority)}</strong><span class="analysis-subline">${escHtml(detectionConfidence)} · ${escHtml(item.severity || 'low')} severity</span></td>
+        <td title="Priority orders findings for review. Detection follows explicit rules; rule scores are not probabilities or measured outcomes."><strong>${escHtml(priority)}</strong><span class="analysis-subline">${escHtml(detectionBasis)} · ${escHtml(item.severity || 'low')} severity</span></td>
         <td>${fmt(Number(item.affected_session_count || 0))}<span class="analysis-subline">${fmt(Number(item.observation_count || 1))} patterns · ${fmt(Number(item.source_scope_count || 1))} scopes</span></td>
         <td>${item.candidate_id ? `<button type="button" class="ledger-button" data-ledger-action="open-workflow" data-candidate-id="${escHtml(item.candidate_id)}">Open workflow</button>${workflowState}` : isStaticDemo() ? '—' : `<button type="button" class="ledger-button" data-ledger-action="create-from-finding" data-observation-id="${escHtml(item.id)}">Create workflow</button>`}</td>
       </tr>`;
@@ -875,11 +874,11 @@ function buildImprovementSurfaces(){
   if (loopLedger) {
     loopLedger.innerHTML = !hasLoaded('loops')
       ? `<div class="session-ledger-empty">${escHtml(pendingCopy('Loops'))}</div>`
-      : loops.length ? analysisTable(['Loop', 'Status', 'Sessions', 'Occurrences', 'Confidence'], loops.map(item => `<tr class="analysis-summary">
+      : loops.length ? analysisTable(['Loop', 'Status', 'Sessions', 'Occurrences', 'Basis'], loops.map(item => `<tr class="analysis-summary">
         <th scope="row"><button type="button" class="analysis-toggle" data-ledger-action="review-loop" data-loop-id="${escHtml(item.id)}">${escHtml(item.title || 'Observed loop')}<span class="analysis-subline">${escHtml(item.summary || '')}</span></button></th>
         <td>${item.status === 'detected' ? 'Ready to review' : escHtml(humanizeLedgerLabel(item.status || 'detected'))}<span class="analysis-subline">${escHtml(humanizeLedgerLabel(item.kind || 'stalled'))}</span></td>
         <td>${fmt(Number(item.affected_session_count || 0))}</td><td>${fmt(Number(item.occurrence_count || 0))}</td>
-        <td>${item.confidence == null ? '—' : `${Math.round(Number(item.confidence) * 100)}%`}</td>
+        <td>${item.kind === 'agent_native' ? 'Captured native signal' : 'Rule-based pattern'}</td>
       </tr>`).join('')) : resource('loops').state !== 'ready'
       ? '<div class="session-ledger-empty">No loops in the last loaded data. Updated loops are still pending.</div>'
       : `<div class="session-ledger-empty">${isStaticDemo() ? 'No additional loops are included in this illustrative sample. Choose another example above.' : 'No agent-native or behavioral loop is currently detected. Run <code>reflect loops</code> after more sessions are captured.'}</div>`;

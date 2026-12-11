@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+from reflect.heuristics import GROUPING_BASIS
 from reflect.improvements.contracts import ContractEvaluationService, WorkflowContract
 from reflect.improvements.measurement_validity import COMPARISON_POLICY_VERSION, MeasurementValidity
 from reflect.improvements.repository import utc_now
@@ -302,9 +303,7 @@ class MeasurementService:
         )
         delta = None if before_value is None or after_value is None else after_value - before_value
         verdict = "insufficient_data"
-        confidence = 0.0
         if sample_ready and measurement_state == "measured":
-            confidence = 0.45 if len(after) < 10 else min(0.85, 0.6 + len(after) * 0.015)
             if metric_direction == "higher_is_better":
                 if after_value > before_value * 1.1 or (before_value == 0 and after_value > 0):
                     verdict = "improved"
@@ -322,6 +321,8 @@ class MeasurementService:
         now = utc_now()
         cohort = {
             "unit": "execution_units",
+            "grouping_basis": dict(GROUPING_BASIS),
+            "decision_policy": {"relative_mean_change_threshold": 0.1, "statistical_significance_established": False},
             **({"scope_unavailable": True} if cohort_scope["scope_unavailable"] else {}),
             "policy_version": COMPARISON_POLICY_VERSION,
             "previous_policy_measurement_id": latest_cohort.get("previous_policy_measurement_id")
@@ -340,8 +341,8 @@ class MeasurementService:
             "workspace_id": workspace_id,
             "task_archetype_id": archetype_id,
             "metric": metric_name,
-            "before": f"comparable tasks before {exposed_at}",
-            "after": f"first {minimum_after} comparable tasks on or after {exposed_at}",
+            "before": f"tasks in the same heuristic group before {exposed_at}",
+            "after": f"first {minimum_after} tasks in the same heuristic group on or after {exposed_at}",
             "minimum_after_execution_units": minimum_after,
             "minimum_before_execution_units": minimum_before,
             "metric_direction": metric_direction,
@@ -388,7 +389,6 @@ class MeasurementService:
                 "after_count": len(after),
                 "delta": delta,
                 "verdict": latest[3],
-                "confidence": confidence,
                 "cohort": latest_cohort,
                 "measured_at": latest[4],
                 "created": False,
@@ -398,9 +398,9 @@ class MeasurementService:
             """
             INSERT INTO measurements(
               id, intervention_id, metric_name, cohort_json, before_value,
-              after_value, before_count, after_count, delta, verdict, confidence,
+              after_value, before_count, after_count, delta, verdict,
               confounders_json, measured_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?)
             """,
             (
                 measurement_id,
@@ -413,7 +413,6 @@ class MeasurementService:
                 len(after),
                 delta,
                 verdict,
-                confidence,
                 now,
                 now,
                 now,
@@ -440,7 +439,6 @@ class MeasurementService:
             "after_count": len(after),
             "delta": delta,
             "verdict": verdict,
-            "confidence": confidence,
             "cohort": cohort,
             "measured_at": now,
             "created": True,
@@ -497,7 +495,7 @@ class MeasurementService:
             """
             SELECT m.id, wv.candidate_id, m.metric_name, m.cohort_json,
                    m.before_value, m.after_value, m.before_count, m.after_count,
-                   m.delta, m.verdict, m.confidence, m.measured_at, i.exposure_started_at, wv.id, wv.version, i.id
+                   m.delta, m.verdict, m.measured_at, i.exposure_started_at, wv.id, wv.version, i.id
             FROM measurements m
             JOIN interventions i ON i.id = m.intervention_id
             JOIN workflow_versions wv ON wv.id = i.workflow_version_id
@@ -520,13 +518,12 @@ class MeasurementService:
                 "after_count": row[7],
                 "delta": row[8],
                 "verdict": row[9],
-                "confidence": row[10],
-                "measured_at": row[11],
-                "workflow_version_id": row[13],
-                "workflow_version": row[14],
-                "intervention_id": row[15],
+                "measured_at": row[10],
+                "workflow_version_id": row[12],
+                "workflow_version": row[13],
+                "intervention_id": row[14],
             }
-            yield result if recorded_only else self.validity.apply(result, json.loads(row[3]), row[12])
+            yield result if recorded_only else self.validity.apply(result, json.loads(row[3]), row[11])
 
     def sessions(self, measurement_id: str, *, recorded_only: bool = False) -> dict[str, Any]:
         """Return the bounded execution-unit cohorts in a measurement snapshot."""

@@ -27,13 +27,14 @@ _ELIGIBLE = f"""
     COALESCE(eu.repo_id, '') = COALESCE(:repo_id, '')
     AND (:workspace_id IS NULL OR eu.workspace_id = :workspace_id)
     AND (:task_archetype_id IS NULL OR ea.task_archetype_id = :task_archetype_id)
-    AND eu.eligible = 1 AND ea.mixed = 0 AND ea.confidence >= 0.65
+    AND eu.eligible = 1 AND ea.mixed = 0 AND ea.rule_score >= 0.65
     AND {EXECUTION_EVIDENCE_CURRENT_SQL}
     AND lower(COALESCE(eu.status, '')) IN ('completed', 'ok', 'success')
     AND CASE WHEN :before THEN eu.started_at < :cutoff ELSE eu.started_at >= :cutoff END
 """
 
-COMPARISON_POLICY_VERSION = 2
+COMPARISON_POLICY_VERSION = 3
+_UTC_BOUNDARY_POLICY_VERSION = 2
 _OBSERVED_METRICS = {
     "tool_failure_rate", "identical_retry_calls", "context_outlier_sessions",
     "read_only_exploration_calls", "unverified_change_sessions", "constraint_violation_rate",
@@ -68,7 +69,7 @@ def _policy_gates(cohort: dict[str, Any]) -> list[tuple[str, str]]:
         ("archetype_missing", "ea.execution_unit_id IS NOT NULL"),
         ("archetype_mismatch", "(:task_archetype_id IS NULL OR ea.task_archetype_id = :task_archetype_id)"),
         ("archetype_mixed", "ea.mixed = 0"),
-        ("archetype_low_confidence", "ea.confidence >= 0.65"),
+        ("archetype_low_rule_score", "ea.rule_score >= 0.65"),
         ("boundary_unobserved", f"""json_extract(eu.boundary_json, '$.assessment.boundary') = 'closed'
             AND eu.ended_at IS NOT NULL AND {_time_comparison('eu.ended_at', '>=', 'eu.started_at')}
             AND lower(COALESCE(eu.status, '')) NOT IN ('running', 'pending', 'in_progress', 'started')"""),
@@ -84,7 +85,7 @@ def _policy_gates(cohort: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _eligibility_sql(cohort: dict[str, Any]) -> str:
-    if cohort.get("policy_version", 1) < COMPARISON_POLICY_VERSION:
+    if cohort.get("policy_version", 1) < _UTC_BOUNDARY_POLICY_VERSION:
         return _ELIGIBLE
     return """
         COALESCE(eu.repo_id, '') = COALESCE(:repo_id, '')
@@ -106,7 +107,7 @@ class MeasurementValidity:
         if cohort.get("scope_unavailable"):
             return []
         order = "DESC" if newest_first else "ASC"
-        started = "julianday(eu.started_at)" if cohort.get("policy_version", 1) >= COMPARISON_POLICY_VERSION else "eu.started_at"
+        started = "julianday(eu.started_at)" if cohort.get("policy_version", 1) >= _UTC_BOUNDARY_POLICY_VERSION else "eu.started_at"
         rows = self.conn.execute(
             f"""SELECT eu.id FROM execution_units eu
                 JOIN execution_unit_archetypes ea ON ea.execution_unit_id = eu.id
@@ -163,7 +164,7 @@ class MeasurementValidity:
                        ({eligible_sql}) AS eligible_before,
                        ({eligible_sql.replace(':before', '0')}) AS eligible_after, eu.boundary_json,
                        ({EXECUTION_EVIDENCE_CURRENT_SQL}) AS evidence_current,
-                       eu.ended_at, eu.outcome, eu.verification_passed, ea.confidence
+                       eu.ended_at, eu.outcome, eu.verification_passed, ea.rule_score
                 FROM execution_units eu
                 LEFT JOIN execution_unit_archetypes ea ON ea.execution_unit_id = eu.id
                 WHERE eu.id IN ({placeholders})""", params,
@@ -188,13 +189,13 @@ class MeasurementValidity:
                 if row[2] is None or row[2] != 0:
                     reasons.append("Archetype is missing or mixed.")
                 if row[15] is not None and row[15] < 0.65:
-                    reasons.append("Archetype confidence is below the comparison threshold.")
+                    reasons.append("Heuristic grouping rule score is below the comparison threshold.")
                 if (row[3] or "") != (cohort.get("repo_id") or ""):
                     reasons.append("Repository no longer matches.")
                 for key, value in (("workspace_id", row[4]), ("task_archetype_id", row[5])):
                     if cohort.get(key) is not None and cohort[key] != value:
                         reasons.append(f"{key} no longer matches.")
-                if cohort.get("policy_version", 1) < COMPARISON_POLICY_VERSION:
+                if cohort.get("policy_version", 1) < _UTC_BOUNDARY_POLICY_VERSION:
                     if str(row[6] or "").lower() not in {"completed", "ok", "success"}:
                         reasons.append("Execution unit is not completed.")
                 else:
@@ -211,15 +212,15 @@ class MeasurementValidity:
                         or row[14] is None
                     ):
                         reasons.append("Independent outcome and verification evidence are unavailable.")
-                started, cutoff = (event_time(row[7]), event_time(exposed_at)) if cohort.get("policy_version", 1) >= COMPARISON_POLICY_VERSION else (row[7], exposed_at)
+                started, cutoff = (event_time(row[7]), event_time(exposed_at)) if cohort.get("policy_version", 1) >= _UTC_BOUNDARY_POLICY_VERSION else (row[7], exposed_at)
                 if not cutoff or not started or (
                     unit_id in before and started >= cutoff
                 ) or (unit_id in after and started < cutoff):
                     reasons.append("Execution unit does not match the exposure-time boundary.")
             if not reasons:
                 reasons.append("Recorded times cannot be ordered safely at SQLite timestamp precision."
-                               if cohort.get("policy_version", 1) >= COMPARISON_POLICY_VERSION
-                               else "Archetype confidence is below the comparison threshold.")
+                               if cohort.get("policy_version", 1) >= _UTC_BOUNDARY_POLICY_VERSION
+                               else "Heuristic grouping rule score is below the comparison threshold.")
             if reasons:
                 invalid[unit_id] = reasons
         return invalid
@@ -231,10 +232,10 @@ class MeasurementValidity:
         return {
             **result,
             "recorded_result": {key: result.get(key) for key in (
-                "before_value", "after_value", "delta", "verdict", "confidence",
+                "before_value", "after_value", "delta", "verdict",
             )},
             "before_value": None, "after_value": None, "delta": None,
-            "verdict": "insufficient_data", "confidence": 0.0,
+            "verdict": "insufficient_data",
             "cohort": {
                 **result.get("cohort", {}),
                 "measurement_state": "not_measurable",

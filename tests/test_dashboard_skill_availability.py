@@ -50,9 +50,9 @@ def db(tmp_path):
         )
         conn.execute(
             """INSERT INTO skill_measurements(id, skill_id, skill_version_id,
-               metric_name, before_value, after_value, verdict, confidence,
+               metric_name, before_value, after_value, verdict,
                measured_at, created_at, updated_at)
-               VALUES ('skill-measurement', ?, ?, 'tokens', 10, 5, 'improved', 0.9,
+               VALUES ('skill-measurement', ?, ?, 'tokens', 10, 5, 'improved',
                        '2026-05-01', '2026-05-01', '2026-05-01')""",
             (skill.id, skill.current_version_id),
         )

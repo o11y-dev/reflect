@@ -35,12 +35,12 @@ class TeamBundleService:
                 "observation_count": row[5],
                 "affected_sessions": row[6],
                 "mean_impact": row[7],
-                "mean_confidence": row[8],
+                "mean_rule_score": row[8],
             }
             for row in self.conn.execute(
                 """
                 SELECT rule_id, rule_version, category, severity, status,
-                       COUNT(*), SUM(affected_session_count), AVG(impact_score), AVG(confidence)
+                       COUNT(*), SUM(affected_session_count), AVG(impact_score), AVG(rule_score)
                 FROM observations
                 GROUP BY rule_id, rule_version, category, severity, status
                 ORDER BY AVG(impact_score) DESC
@@ -64,24 +64,22 @@ class TeamBundleService:
                     "status": status,
                     "candidate_count": len(candidates),
                     "support_execution_unit_count": sum(supports),
-                    "mean_confidence": sum(item.confidence for item in candidates)
+                    "mean_rule_score": sum(item.rule_score for item in candidates)
                     / len(candidates),
                 }
             )
         measurement_groups = {}
         for item in MeasurementService(self.conn).iter_results():
             key = (item["metric_name"], item["verdict"])
-            group = measurement_groups.setdefault(key, [0, 0.0, 0, 0.0])
+            group = measurement_groups.setdefault(key, [0, 0.0, 0])
             group[0] += 1
             if item["delta"] is not None:
                 group[1] += item["delta"]
                 group[2] += 1
-            group[3] += item["confidence"]
         measurements = [
             {"metric_name": metric, "verdict": verdict, "measurement_count": count,
-             "mean_delta": delta / delta_count if delta_count else None,
-             "mean_confidence": confidence / count}
-            for (metric, verdict), (count, delta, delta_count, confidence)
+             "mean_delta": delta / delta_count if delta_count else None}
+            for (metric, verdict), (count, delta, delta_count)
             in sorted(measurement_groups.items())
         ]
         payload = {

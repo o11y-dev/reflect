@@ -10,9 +10,9 @@ from __future__ import annotations
 import sqlite3
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from reflect.agent_capabilities import normalize_agent_key
 from reflect.opencode_store import OpenCodeSessionStore, opencode_tool_success
@@ -55,23 +55,14 @@ def _content_text(content: object) -> str:
     return _bounded("\n".join(part for part in parts if part))
 
 
-def _timestamp(record: dict[str, Any], fallback: str = "") -> str:
+def _timestamp(record: dict[str, Any]) -> str | None:
     payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
     return _bounded(
         record.get("timestamp")
         or payload.get("timestamp")
-        or payload.get("created_at")
-        or fallback,
+        or payload.get("created_at"),
         100,
-    )
-
-
-def _file_fallback_timestamp(path: Path, index: int) -> str:
-    try:
-        base = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
-    except OSError:
-        base = datetime(2000, 1, 1, tzinfo=UTC)
-    return (base + timedelta(milliseconds=index)).isoformat()
+    ) or None
 
 
 def _millisecond_timestamp(value: object) -> str:
@@ -87,7 +78,7 @@ def _millisecond_timestamp(value: object) -> str:
 @dataclass(slots=True)
 class ConversationEvent:
     type: str
-    timestamp: str = ""
+    timestamp: str | None = None
     content: str = ""
     tool_name: str = ""
     tool_use_id: str = ""
@@ -95,10 +86,22 @@ class ConversationEvent:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
-    duration_ms: int = 0
+    duration_ms: int | None = None
     success: bool = True
     server: str = ""
     subagent_type: str = ""
+    time_provenance: Literal['observed', 'inferred', 'unavailable'] | None = None
+
+    def __post_init__(self) -> None:
+        try:
+            if not self.timestamp:
+                raise ValueError('missing timestamp')
+            datetime.fromisoformat(self.timestamp)
+        except (TypeError, ValueError):
+            self.timestamp = None
+            self.time_provenance = 'unavailable'
+        else:
+            self.time_provenance = self.time_provenance or 'observed'
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -111,6 +114,10 @@ class ConversationTranscript:
     events: list[ConversationEvent] = field(default_factory=list)
     source: str = "native"
     warnings: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if any(event.time_provenance != 'observed' for event in self.events):
+            self.warnings.append('Some event times were not captured; conversation sequence is retained.')
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -382,7 +389,7 @@ class GeminiConversationAdapter(SessionConversationAdapter):
                         continue
                     tool_use_id = _bounded(call.get("id") or f"{timestamp}:{index}", 300)
                     tool_name = _bounded(call.get("displayName") or call.get("name"), 300)
-                    call_timestamp = _bounded(call.get("timestamp") or timestamp, 100)
+                    call_timestamp = _timestamp(call)
                     events.append(
                         ConversationEvent(
                             type="tool_call",
@@ -416,11 +423,11 @@ class CursorConversationAdapter(SessionConversationAdapter):
     def load(self, session_id: str, path: Path) -> ConversationTranscript:
         events: list[ConversationEvent] = []
         tools: dict[str, str] = {}
-        for index, record in enumerate(_load_json_lines(path)):
+        for record in _load_json_lines(path):
             role = str(record.get("role") or "")
             if role not in {"user", "assistant"}:
                 continue
-            timestamp = _timestamp(record, _file_fallback_timestamp(path, index))
+            timestamp = _timestamp(record)
             message = record.get("message") if isinstance(record.get("message"), dict) else {}
             content = message.get("content")
             text = (
@@ -546,12 +553,14 @@ class OpenCodeConversationAdapter(SessionConversationAdapter):
                     timing = state.get("time") if isinstance(state.get("time"), dict) else {}
                     tool_name = _bounded(part.data.get("tool"), 300)
                     tool_use_id = _bounded(part.data.get("callID") or part.id, 300)
-                    started_ms = int(timing.get("start") or part.created_ms or 0)
-                    ended_ms = int(timing.get("end") or started_ms)
+                    started_at = _millisecond_timestamp(timing.get('start')) or None
+                    ended_at = _millisecond_timestamp(timing.get('end')) or None
+                    duration_ms = (int(timing['end']) - int(timing['start'])
+                                   if started_at and ended_at and int(timing['end']) >= int(timing['start']) else None)
                     events.append(
                         ConversationEvent(
                             type="tool_call",
-                            timestamp=_millisecond_timestamp(started_ms),
+                            timestamp=started_at,
                             content=_bounded(_json_dumps(state.get("input") or {})),
                             tool_name=tool_name,
                             tool_use_id=tool_use_id,
@@ -563,11 +572,11 @@ class OpenCodeConversationAdapter(SessionConversationAdapter):
                     events.append(
                         ConversationEvent(
                             type="tool_result",
-                            timestamp=_millisecond_timestamp(ended_ms),
+                            timestamp=ended_at,
                             content=_content_text(state.get("output") or state.get("error")),
                             tool_name=tool_name,
                             tool_use_id=tool_use_id,
-                            duration_ms=max(ended_ms - started_ms, 0),
+                            duration_ms=duration_ms,
                             success=success,
                         )
                     )
