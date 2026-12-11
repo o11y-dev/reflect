@@ -16,6 +16,7 @@ from pydantic import Field, model_validator
 
 from reflect.context_evidence import ContextEvidenceStore, ContextProfile
 from reflect.execution_assessment import ASSESSMENT_VERSION, attrs_dict
+from reflect.heuristics import GROUPING_BASIS
 from reflect.improvements.measurement_validity import EXECUTION_EVIDENCE_CURRENT_SQL
 from reflect.schema.base import ReflectModel
 from reflect.session_quality import SessionQualityEvidence, read_session_quality
@@ -102,6 +103,7 @@ class ContextProfileOption(ReflectModel):
 
 
 class CohortOption(ReflectModel):
+    grouping_basis: dict[str, Any] = Field(default_factory=lambda: dict(GROUPING_BASIS))
     key: str
     label: str
     match: dict[str, str]
@@ -110,6 +112,7 @@ class CohortOption(ReflectModel):
 
 
 class ComparisonOptions(ReflectModel):
+    grouping_basis: dict[str, Any] = Field(default_factory=lambda: dict(GROUPING_BASIS))
     generation: str
     scope: dict[str, Any]
     eligible_sessions: int
@@ -151,6 +154,7 @@ class ComparisonSide(ReflectModel):
 
 
 class SessionComparison(ReflectModel):
+    grouping_basis: dict[str, Any] | None = None
     generation: str
     mode: str
     scope: dict[str, Any]
@@ -267,11 +271,13 @@ class SessionComparisonService:
         result = defaultdict(list)
         scope,params = id_scope('eu.session_id',ids)
         for row in _rows(self.conn,f"""SELECT eu.id,eu.session_id,eu.started_at,eu.ended_at,eu.status,eu.boundary_json,ea.task_archetype_id,
-            ea.confidence,ea.mixed,ta.name archetype,({EXECUTION_EVIDENCE_CURRENT_SQL}) evidence_current FROM execution_units eu
+            ea.rule_score,ea.mixed,json_extract(ea.features_json,'$.matched_terms') matched_terms_json,
+            ta.name archetype,({EXECUTION_EVIDENCE_CURRENT_SQL}) evidence_current FROM execution_units eu
             LEFT JOIN execution_unit_archetypes ea ON ea.execution_unit_id=eu.id
             LEFT JOIN task_archetypes ta ON ta.id=ea.task_archetype_id
             WHERE eu.eligible=1 AND {scope}""",params):
             row['assessment'] = attrs_dict(attrs_dict(row.pop('boundary_json')).get('assessment'))
+            row['matched_terms'] = json.loads(row.pop('matched_terms_json') or '[]')
             result[row['session_id']].append(row)
         return result
 
@@ -297,7 +303,7 @@ class SessionComparisonService:
                 'open_or_ambiguous' if session['status'] in {'active','running','started','pending','in_progress'} or not session['ended_at'] or not owned or any(u['assessment'].get('boundary')!='closed' or not event_time(u['ended_at']) or not event_time(u['started_at']) or event_time(u['ended_at'])<event_time(u['started_at']) or u['status'] in {'running','started','pending','in_progress'} for u in owned) else
                 'unknown_model' if not models or observations['unknown_model_usage'] else
                 'mixed_model' if len(models)!=1 else
-                'mixed_or_uncertain_task' if len(archetypes)!=1 or None in archetypes or any(u['mixed'] or (u['confidence'] or 0)<.65 for u in owned) else None
+                'mixed_or_uncertain_task' if len(archetypes)!=1 or None in archetypes or any(u['mixed'] or (u['rule_score'] or 0)<.65 for u in owned) else None
             )
             if reason:
                 excluded.append({'session_id':sid,'reason':reason})
@@ -305,8 +311,9 @@ class SessionComparisonService:
             match = {'repository_or_workspace':('repo:'+session['repo_id']) if session['repo_id'] else 'workspace:'+session['workspace_id'],
                      'agent':session['agent'],'model':models[0],'task_archetype_id':next(iter(archetypes))}
             key = 'cohort_'+_key(match)
-            group = groups.setdefault(key,{'match':match,'label':f"{session['repo'] or session['workspace']} · {session['agent']} · {models[0]} · {owned[0]['archetype']}",'ids':[]})
+            group = groups.setdefault(key,{'match':match,'label':f"{session['repo'] or session['workspace']} · {session['agent']} · {models[0]} · Heuristic: {owned[0]['archetype']}",'ids':[]})
             group['ids'].append(sid)
+            group.setdefault('matched_terms', set()).update(term for unit in owned for term in unit['matched_terms'])
         return sessions,usage,units,profiles,groups,excluded
 
     @staticmethod
@@ -330,7 +337,8 @@ class SessionComparisonService:
         filters = filters or ComparisonFilters()
         sessions,usage,units,profiles,groups,excluded = self._population(filters)
         cohorts = [CohortOption(key=key,label=g['label'],match=g['match'],member_count=len(g['ids']),
-            profiles=self._profile_options(g['ids'],profiles)) for key,g in sorted(groups.items())]
+            profiles=self._profile_options(g['ids'],profiles),
+            grouping_basis={**GROUPING_BASIS,'matched_terms':sorted(g['matched_terms'])}) for key,g in sorted(groups.items())]
         return ComparisonOptions(generation=self.generation,scope=_scope(filters),eligible_sessions=sum(len(g['ids']) for g in groups.values()),
             excluded_counts=dict(Counter(row['reason'] for row in excluded)),exclusions=excluded[offset:offset+limit],cohorts=cohorts,
             sessions=sessions[offset:offset+limit],session_count=len(sessions),offset=offset,limit=limit,warnings=_WARNINGS)
@@ -476,4 +484,5 @@ class SessionComparisonService:
         if request.mode=='sessions':
             warnings.append('Explicit sessions are user-selected and are not guaranteed to match repository, model, task, or context coverage.')
         return SessionComparison(generation=self.generation,mode=request.mode,scope=_scope(request.filters),match=match,
+            grouping_basis={**GROUPING_BASIS,'matched_terms':sorted(group['matched_terms'])} if request.mode=='cohorts' else None,
             reference=reference,candidate=candidate,metrics=metrics,excluded_counts=dict(Counter(row['reason'] for row in excluded)),warnings=warnings)

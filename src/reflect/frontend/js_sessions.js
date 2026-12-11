@@ -82,7 +82,7 @@ class SessionConversationPlayhead {
           position: Number(element.dataset.timelinePosition || 0),
           label: element.dataset.timelineLabel || 'Event',
           summary: element.dataset.timelineSummary || '',
-          time: element.dataset.timelineTime || '+0:00',
+          time: element.dataset.timelineTime || 'Time unavailable',
         }))
       : [];
     this.rows = this.scroller
@@ -1021,19 +1021,17 @@ class SessionConversationPlayhead {
     const agentColor = colorForAgent(session.agent);
     const agentName = formatAgentLabel(session.agent);
     const estimatedTokens = getEstimatedSessionTokens(session);
-    const inTok = estimatedTokens?.input ?? session.input_tokens ?? 0;
-    const outTok = estimatedTokens?.output ?? session.output_tokens ?? 0;
+    const inTok = session.token_provenance === 'unavailable' ? null : (estimatedTokens?.input ?? session.input_tokens ?? null);
+    const outTok = session.token_provenance === 'unavailable' ? null : (estimatedTokens?.output ?? session.output_tokens ?? null);
     const cacheTok = session.cache_read_tokens || 0;
     const detailCostPresentation = sessionCostPresentation(session, estimatedTokens);
     const sessionCost = detailCostPresentation.cost;
     const sessionUnit = String(session.pricing_unit || sqlTab('usage').pricing_unit || 'usd').toUpperCase();
     const tokenMeta = estimatedTokens
-      ? (session._activityLoaded || session._fullLoaded ? 'Estimated from full Cursor transcript content.' : 'Estimated from available Cursor transcript preview.')
+      ? 'Backend estimate from captured Cursor transcript text.'
       : (session.token_note || '');
     const tokenNote = estimatedTokens
-      ? (session._activityLoaded || session._fullLoaded
-        ? 'Token counts are estimated from Cursor transcript text because exact per-session usage is not present in local telemetry.'
-        : 'Token counts are estimated from the available Cursor transcript preview because exact per-session usage is not present in local telemetry. Load the full transcript to refine this estimate.')
+      ? 'Token counts are estimated from captured Cursor transcript text; billed context and exact usage are unavailable.'
       : (session.token_note || '');
     const linkedEvidenceId = currentParams().get('evidence') || '';
     if (linkedEvidenceId && linkedEvidenceId !== session._linkedEvidenceId) {
@@ -1052,8 +1050,8 @@ class SessionConversationPlayhead {
       ${session._navigationOnly || (session.usage_state || session.derived_state) === 'preparing' ? '' : `<div class="sb-detail-stats">
         <span>Duration: <strong>${fmtDur(session.duration_ms)}</strong></span>
         <span>Events: <strong>${fmt(session.event_count || 0)}</strong></span>
-        <span title="${tokenMeta}">In: <strong>${estimatedTokens ? '~' : ''}${fmtTokenShort(inTok)}</strong></span>
-        <span title="${tokenMeta}">Out: <strong>${estimatedTokens ? '~' : ''}${fmtTokenShort(outTok)}</strong></span>
+        <span title="${tokenMeta}">In: <strong>${inTok == null ? 'Unavailable' : `${estimatedTokens ? '~' : ''}${fmtTokenShort(inTok)}`}</strong></span>
+        <span title="${tokenMeta}">Out: <strong>${outTok == null ? 'Unavailable' : `${estimatedTokens ? '~' : ''}${fmtTokenShort(outTok)}`}</strong></span>
         ${cacheTok > 0 ? `<span>Cache: <strong>${fmtTokenShort(cacheTok)}</strong></span>` : ''}
         ${detailCostPresentation.status === 'estimated'
           ? `<span title="Cost basis: ${escHtml(session.pricing_source || sqlTab('usage').pricing_source || 'unknown')}">Cost: <strong>${fmtCost(sessionCost)} ${escHtml(sessionUnit)}</strong></span>`
@@ -1081,7 +1079,7 @@ class SessionConversationPlayhead {
       headerHtml += `<div class="inbox-copy" role="status">${escHtml(session._detailLoadError)} <button type="button" class="ledger-button" data-session-retry>Retry details</button></div>`;
     }
     const conversation = session.conversation || [];
-    const sessionStartTs = conversation.length > 0 ? conversation[0].ts : 0;
+    const sessionStartTs = conversation.length > 0 ? conversationObservedTime(conversation[0]) : null;
 
     const loadBtnHtml = ''; // sessions auto-load on selection — see auto-load below
 
@@ -1325,8 +1323,21 @@ class SessionConversationPlayhead {
     return '';
   }
 
+  function conversationObservedTime(ev){
+    if (ev.time_provenance && ev.time_provenance !== 'observed') return null;
+    return parseEventTs(ev.ts ?? ev.timestamp ?? ev.time);
+  }
+
+  function conversationTimeLabel(ev, sessionStartTs){
+    const timestamp = conversationObservedTime(ev);
+    if (timestamp == null) return '<abbr title="Time unavailable">—</abbr>';
+    if (sessionStartTs > 0) return fmtRelTime(timestamp - sessionStartTs);
+    const date = new Date(timestamp);
+    return `<abbr title="Captured time: ${date.toISOString()}">${date.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false})}</abbr>`;
+  }
+
   function renderConversationMessage(session, ev, index, sessionStartTs, turnIndex){
-    const relTime = fmtRelTime(ev.ts - sessionStartTs);
+    const relTime = conversationTimeLabel(ev, sessionStartTs);
     const nodeColor = getEventNodeColor(ev);
     const eventKind = `${ev.type || 'event'}${ev.type === 'tool_result' && ev.success === false ? ' fail' : ''}`;
     if (!(session._expandedConversationEvents instanceof Set)) {
@@ -1350,13 +1361,13 @@ class SessionConversationPlayhead {
   }
 
   function renderConversationActivity(session, ev, sessionStartTs){
-    const relTime = fmtRelTime(ev.ts - sessionStartTs);
+    const relTime = conversationTimeLabel(ev, sessionStartTs);
     const nodeColor = getEventNodeColor(ev);
     const eventKind = `${ev.type || 'event'}${ev.type === 'tool_result' && ev.success === false ? ' fail' : ''}`;
     const query = String(session._conversationQuery || '').trim();
     const matches = query && conversationSearchText(ev).toLocaleLowerCase().includes(query.toLocaleLowerCase());
     let icon = '→', name = '', meta2 = '', statusHtml = '';
-    const dur = ev.duration_ms ? `<span class="chip-dur">${fmtDur(ev.duration_ms)}</span>` : '';
+    const dur = ev.duration_ms != null ? `<span class="chip-dur">${fmtDur(ev.duration_ms)}</span>` : '';
     if (ev.type === 'tool_call') {
       icon = '▶'; name = ev.tool_name || 'Tool';
       meta2 = ev.preview ? ev.preview.slice(0,72) : 'input not captured';
@@ -1431,7 +1442,7 @@ class SessionConversationPlayhead {
   }
 
   function renderConversationDivider(ev, sessionStartTs){
-    const relTime = fmtRelTime(ev.ts - sessionStartTs);
+    const relTime = conversationTimeLabel(ev, sessionStartTs);
     const nodeColor = getEventNodeColor(ev);
     const eventKind = ev.type || 'event';
     const label = ev.type === 'session_start' ? 'session start'
@@ -1707,25 +1718,11 @@ class SessionConversationPlayhead {
 
   function renderSessionChangesPanel(session){
     const gitHtml = renderGitActivity(session);
-    const events = [...(session.conversation || []), ...(session.spans || [])];
-    const changes = events.filter(event => {
-      const name = String(event.tool_name || event.name || event.type || '').toLowerCase();
-      const attrs = event.attrs || {};
-      const path = attrs['gen_ai.client.file_path'] || attrs['gen_ai.client.tool.input.file_path'] || event.file_path || '';
-      return name.includes('write') || name.includes('edit') || name.includes('patch') || Boolean(path);
-    }).map(event => {
-      const attrs = event.attrs || {};
-      return {
-        action: event.tool_name || event.name || event.type || 'file event',
-        path: attrs['gen_ai.client.file_path'] || attrs['gen_ai.client.tool.input.file_path'] || event.file_path || 'path unavailable',
-        status: event.status || (event.success === false ? 'failed' : 'observed'),
-      };
-    });
-    const unique = Array.from(new Map(changes.map(item => [`${item.action}:${item.path}:${item.status}`, item])).values());
-    if (!unique.length) {
-      return gitHtml + `<div class="tool-inventory-shell"><section class="tool-inventory-section"><h4>Changes</h4><div style="color:var(--text-3)">No file-change evidence was captured for this session. This does not prove that no change occurred.</div></section></div>`;
-    }
-    return gitHtml + `<div class="tool-inventory-shell"><section class="tool-inventory-section"><h4>Observed changes</h4><table class="tool-inventory-table"><thead><tr><th>Action</th><th>Path</th><th>Status</th></tr></thead><tbody>${unique.slice(0,100).map(item => `<tr><td>${escHtml(String(item.action))}</td><td><code>${escHtml(String(item.path))}</code></td><td>${escHtml(String(item.status))}</td></tr>`).join('')}</tbody></table></section></div>`;
+    const page = session.file_activity;
+    const rows = page?.items || [];
+    const confirmed = rows.filter(item => item.mutation_confirmed);
+    const table = items => `<table class="tool-inventory-table"><thead><tr><th>Operation</th><th>Path</th><th>Result</th></tr></thead><tbody>${items.map(item => `<tr><td>${escHtml(item.operation)}</td><td><code>${escHtml(item.path || 'Path unavailable')}</code></td><td>${escHtml(item.state)}</td></tr>`).join('')}</tbody></table>`;
+    return gitHtml + `<div class="tool-inventory-shell"><section class="tool-inventory-section"><h4>Confirmed changes</h4>${confirmed.length ? table(confirmed) : '<p class="inbox-copy">No confirmed mutation is present in this captured evidence. Uncaptured changes remain unknown.</p>'}</section><section class="tool-inventory-section"><h4>Captured file activity</h4>${rows.length ? table(rows) : `<p class="inbox-copy">${page ? 'No file operation is present in the available capture.' : 'File activity evidence is unavailable.'}</p>`}${page?.truncated ? '<p class="inbox-copy">Partial file activity · capture and display limits apply.</p>' : ''}</section></div>`;
   }
 
   function renderConversationCasefile(session, conversation, loadBtnHtml, timelineHtml){
@@ -1788,11 +1785,12 @@ class SessionConversationPlayhead {
         : session.full_id && !session._activityLoaded && !session._fullLoaded ? 'Loading session timeline...' : 'No timeline events available for this session.';
       return `<div class="session-timeline-panel"><div class="session-timeline-head"><div class="session-timeline-title">Session Timeline</div></div><div class="session-timeline-empty">${copy}</div></div>`;
     }
-    const startTs = Number(events[0].ts || 0);
+    const sequenceMode = events.some(ev => conversationObservedTime(ev) == null);
+    const startTs = conversationObservedTime(events[0]);
+    const pointTime = ev => sequenceMode ? `Event ${ev._index + 1}` : fmtRelTime(ev._rel);
     const rawPositioned = events.map((ev, index) => {
-      const ts = Number(ev.ts || 0) || (startTs + index * 1000);
-      const rel = Math.max(0, ts - startTs);
-      const dur = Math.max(1, Number(ev.duration_ms || 0) || (ev.type === 'tool_result' ? 300 : 120));
+      const rel = sequenceMode ? index : Math.max(0, conversationObservedTime(ev) - startTs);
+      const dur = sequenceMode ? 0 : Math.max(0, Number(ev.duration_ms ?? 0));
       return {...ev, _rel: rel, _dur: dur, _index: index};
     });
     const gapThresholdMs = 2 * 60 * 1000;
@@ -1803,7 +1801,7 @@ class SessionConversationPlayhead {
       if (index > 0) {
         const previous = rawPositioned[index - 1];
         const gap = Math.max(0, Number(ev._rel || 0) - Number(previous._rel || 0));
-        if (gap > gapThresholdMs) {
+        if (!sequenceMode && gap > gapThresholdMs) {
           compressedRel += compressedGapMs;
           gapMarkers.push({ rel: compressedRel, rawGap: gap });
         } else {
@@ -1820,15 +1818,16 @@ class SessionConversationPlayhead {
     const tooltipAlign = left => left < 16 ? 'left' : (left > 84 ? 'right' : 'center');
     const bars = positioned.map(ev => {
       const left = Math.max(0, Math.min(100, (Number(ev._displayRel || 0) / maxRel) * 100));
-      const width = Math.max(0.35, Math.min(100 - left, (Number(ev._dur || 1) / maxRel) * 100));
+      const width = Math.max(0.35, Math.min(100 - left, (Number(ev._dur || 0) / maxRel) * 100));
       const label = sessionTimelineEventLabel(ev);
       const preview = ev.preview ? ` - ${String(ev.preview).slice(0, 220)}` : '';
       const compressedNote = ev._displayRel !== ev._rel ? ' · pauses compressed' : '';
-      const title = `${label} at ${fmtRelTime(ev._rel)}${compressedNote}${ev.duration_ms ? `, ${fmtDur(ev.duration_ms)}` : ''}${preview}`;
+      const timeLabel = pointTime(ev);
+      const title = `${label} · ${timeLabel}${sequenceMode ? ' · Sequence; elapsed timing unavailable' : compressedNote}${ev.duration_ms != null ? `, ${fmtDur(ev.duration_ms)}` : ''}${preview}`;
       const summary = String(ev.preview || '').replace(/\s+/g, ' ').trim().slice(0, 96);
       const safeTip = tooltipAttr(title);
       const failureClass = ev.type === 'tool_result' && ev.success === false ? ' is-failure' : '';
-      return `<button type="button" class="session-timeline-span${failureClass}" data-timeline-event-index="${ev._conversationIndex}" data-timeline-position="${left.toFixed(3)}" data-timeline-time="${fmtRelTime(ev._rel)}" data-timeline-label="${tooltipAttr(label)}" data-timeline-summary="${tooltipAttr(summary)}" data-tip-align="${tooltipAlign(left)}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;--span-color:${getEventNodeColor(ev)}" data-tip="${safeTip}" aria-label="${safeTip}"></button>`;
+      return `<button type="button" class="session-timeline-span${failureClass}" data-timeline-event-index="${ev._conversationIndex}" data-timeline-position="${left.toFixed(3)}" data-timeline-time="${timeLabel}" data-timeline-label="${tooltipAttr(label)}" data-timeline-summary="${tooltipAttr(summary)}" data-tip-align="${tooltipAlign(left)}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;--span-color:${getEventNodeColor(ev)}" data-tip="${safeTip}" aria-label="${safeTip}"></button>`;
     }).join('');
     const gaps = gapMarkers.map(gap => {
       const left = Math.max(0, Math.min(100, (Number(gap.rel || 0) / maxRel) * 100));
@@ -1836,7 +1835,8 @@ class SessionConversationPlayhead {
       return `<span class="session-timeline-gap" data-tip-align="${tooltipAlign(left)}" style="left:${left.toFixed(3)}%" data-tip="${safeTip}" aria-label="${safeTip}" tabindex="0"></span>`;
     }).join('');
     const failureTotal = positioned.filter(ev => ev.type === 'tool_result' && ev.success === false).length;
-    const rangeLabel = `${fmtRelTime(rawPositioned[rawPositioned.length - 1]?._rel || maxRel)}${gapMarkers.length ? ` · ${fmt(gapMarkers.length)} pauses compressed` : ''}`;
+    const rangeLabel = sequenceMode ? 'Sequence · timing unavailable'
+      : `${fmtRelTime(rawPositioned[rawPositioned.length - 1]?._rel ?? maxRel)}${gapMarkers.length ? ` · ${fmt(gapMarkers.length)} pauses compressed` : ''}`;
     const countLabel = totalKnown > totalShown ? `${fmt(totalShown)} shown / ${fmt(totalKnown)} events` : `${fmt(totalShown)} events`;
     const errorLabel = failureTotal ? ` · ${fmt(failureTotal)} shown failed` : '';
     const initialPointIndex = Number.isInteger(session._playheadEventIndex)
@@ -1846,7 +1846,7 @@ class SessionConversationPlayhead {
     const initialLeft = Math.max(0, Math.min(100, (Number(initialPoint._displayRel || 0) / maxRel) * 100));
     const initialLabel = sessionTimelineEventLabel(initialPoint);
     const initialSummary = String(initialPoint.preview || '').replace(/\s+/g, ' ').trim().slice(0, 96);
-    const initialTime = fmtRelTime(initialPoint._rel);
+    const initialTime = pointTime(initialPoint);
     const initialEdge = initialLeft < 12 ? 'left' : (initialLeft > 88 ? 'right' : 'center');
     const initialValueText = `${initialTime} · ${initialLabel}${initialSummary ? ` · ${initialSummary}` : ''}`;
     const playhead = `<button type="button" class="session-timeline-playhead" role="slider" aria-label="Conversation position" aria-valuemin="1" aria-valuemax="${positioned.length}" aria-valuenow="${initialPointIndex + 1}" aria-valuetext="${tooltipAttr(initialValueText)}" data-edge="${initialEdge}" style="--playhead-left:${initialLeft.toFixed(3)}%">
@@ -1887,7 +1887,7 @@ class SessionConversationPlayhead {
       const parsed = Date.parse(value);
       if (Number.isFinite(parsed) && parsed > 0) return parsed;
     }
-    return 0;
+    return null;
   }
 
   function stringifyEventContent(value){
@@ -1914,13 +1914,13 @@ class SessionConversationPlayhead {
     return String(value);
   }
 
-  function normalizeLoadedConversation(events, existingConversation){
-    const existing = Array.isArray(existingConversation) ? existingConversation : [];
-    return (events || []).map((ev, idx) => {
-      const fallback = existing[idx] || {};
+  function normalizeLoadedConversation(events){
+    return (events || []).map(ev => {
+      const timestamp = parseEventTs(ev.ts ?? ev.timestamp ?? ev.time);
       return {
         type: ev.type,
-        ts: parseEventTs(ev.ts || ev.timestamp || ev.time) || Number(fallback.ts || 0) || 0,
+        ts: timestamp,
+        time_provenance: timestamp == null ? 'unavailable' : (ev.time_provenance || 'observed'),
         preview: stringifyEventContent(
           ev.content !== undefined ? ev.content : (ev.preview !== undefined ? ev.preview : ev.input)
         ) || '',
@@ -1931,7 +1931,7 @@ class SessionConversationPlayhead {
         input_tokens: ev.input_tokens || 0,
         output_tokens: ev.output_tokens || 0,
         cache_read_tokens: ev.cache_read_tokens || 0,
-        duration_ms: ev.duration_ms || 0,
+        duration_ms: ev.duration_ms ?? null,
         success: typeof ev.success === 'boolean' ? ev.success : null,
         subagent_type: ev.subagent_type || '',
         server: ev.server || '',
@@ -2343,28 +2343,9 @@ class SessionConversationPlayhead {
       </div>`;
   }
 
-  function roughTokenCount(text){
-    const normalized = typeof text === 'string' ? text.trim() : '';
-    if (!normalized) return 0;
-    return Math.max(1, Math.round(normalized.length / 4));
-  }
-
   function getEstimatedSessionTokens(session){
-    if (!session || session.agent !== 'cursor') return null;
-    if (session._estimatedTokens && ((session.input_tokens || 0) > 0 || (session.output_tokens || 0) > 0)) {
-      return { input: session.input_tokens || 0, output: session.output_tokens || 0 };
-    }
-    if ((session.input_tokens || 0) > 0 || (session.output_tokens || 0) > 0) return null;
-    const conv = session.conversation || [];
-    if (!conv.length) return null;
-    let input = 0;
-    let output = 0;
-    conv.forEach(ev => {
-      if (ev.type === 'prompt') input += roughTokenCount(ev.preview || '');
-      if (ev.type === 'response') output += roughTokenCount(ev.preview || '');
-    });
-    if (!input && !output) return null;
-    return { input, output };
+    if (session?.token_provenance !== 'estimated_cursor_transcript') return null;
+    return {input: session.input_tokens ?? 0, output: session.output_tokens ?? 0};
   }
 
   function tryLoadFullDetail(sessionId, btn){
@@ -2418,11 +2399,12 @@ class SessionConversationPlayhead {
           for (const key of ['agent', 'title', 'native_title', 'first_prompt', 'started_at']) {
             if (data.session?.[key]) sessions[idx][key] = data.session[key];
           }
-          const conv = normalizeLoadedConversation(events, sessions[idx].conversation);
+          const conv = normalizeLoadedConversation(events);
           sessions[idx].conversation = conv;
           if (telemetry) sessions[idx].telemetry = telemetry;
           if (evidenceId) sessions[idx].focused_evidence = data.focused_evidence || null;
           if (toolInventory) sessions[idx].tool_inventory = toolInventory;
+          sessions[idx].file_activity = data.file_activity || null;
           sessions[idx].derived_state = data.derived_state || 'ready';
           sessions[idx].usage_state = data.usage_state || sessions[idx].derived_state;
           sessions[idx].analysis_pending_reason = data.analysis_pending_reason || '';
@@ -2438,13 +2420,11 @@ class SessionConversationPlayhead {
           sessions[idx]._activityLoaded = true;
           sessions[idx]._fullLoaded = sessions[idx].derived_state === 'ready';
           sessions[idx]._loadingDetail = false;
-          const estimated = getEstimatedSessionTokens(sessions[idx]);
-          if (estimated) {
-            sessions[idx].input_tokens = estimated.input;
-            sessions[idx].output_tokens = estimated.output;
-            sessions[idx]._estimatedTokens = true;
-            sessions[idx].token_source = 'estimated_cursor_transcript';
-            sessions[idx].token_note = 'Token counts are estimated from Cursor transcript text because exact per-session usage is not present in local telemetry.';
+          if (data.token_usage && sessions[idx].usage_state === 'ready') {
+            sessions[idx].input_tokens = data.token_usage.input_tokens;
+            sessions[idx].output_tokens = data.token_usage.output_tokens;
+            sessions[idx].token_provenance = data.token_usage.provenance;
+            sessions[idx].token_estimate_algorithm = data.token_usage.algorithm;
           }
           renderLoadedSession(idx);
         } else if (btn) {

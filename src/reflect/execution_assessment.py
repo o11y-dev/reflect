@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
-ASSESSMENT_VERSION = 2
+ASSESSMENT_VERSION = 3
 
 
 def attrs_dict(value: object) -> dict[str, Any]:
@@ -71,11 +71,21 @@ def check_command(command: str) -> str | None:
     executable = PurePosixPath(tokens[0]).name
     is_check = executable in {"pytest", "unittest", "mypy", "pyright"}
     is_check |= executable == "ruff" and tokens[1:2] == ["check"]
-    is_check |= executable in {"npm", "pnpm", "yarn"} and tokens[1:2] in (
-        ["test"], ["lint"], ["build"],
+    script = tokens[2:3] if tokens[1:2] == ["run"] else tokens[1:2]
+    is_check |= executable in {"npm", "pnpm", "yarn"} and script in (
+        ["test"], ["lint"], ["build"], ["typecheck"], ["check"],
     )
+    is_check |= executable in {"bun", "dotnet"} and tokens[1:2] == ["test"]
+    is_check |= executable == "mvn" and tokens[1:2] in (["test"], ["verify"])
+    is_check |= executable == "npx" and tokens[1:3] == ["vitest", "run"]
     is_check |= executable in {"cargo", "go"} and tokens[1:2] in (["test"], ["check"])
-    if not is_check or any(token in {"--help", "-h", "--version", "--collect-only"} for token in tokens):
+    nonexecuting = {"--help", "-h", "--version", "--collect-only", "--list-tests", "--listTests", "--dry-run"}
+    skips_tests = any(token.startswith(("-DskipTests", "-Dmaven.test.skip"))
+                      and not token.endswith("=false") for token in tokens)
+    skips_tests |= executable in {'npm', 'pnpm', 'yarn'} and any(
+        token.split('=', 1)[0] == '--if-present' for token in tokens)
+    skips_tests |= executable == 'dotnet' and any(token.split(':', 1)[0] == '-t' for token in tokens)
+    if not is_check or skips_tests or any(token in nonexecuting for token in tokens):
         return None
     return shlex.join(identity_tokens)
 

@@ -45,7 +45,7 @@ class ExpensiveSessionRule(BaseImprovementRule):
                 baseline_value=10.0,
                 baseline_query={"minimum_cost_usd": 10},
                 impact_score=68,
-                confidence=0.9,
+                rule_score=0.9,
             )
         ]
 
@@ -145,7 +145,7 @@ def test_base_rule_allows_the_same_fingerprint_in_different_scopes():
                     metric_unit="usd",
                     metric_direction="lower_is_better",
                     impact_score=40,
-                    confidence=0.8,
+                    rule_score=0.8,
                 )
                 for repo_id in ("repo-a", "repo-b")
             ]

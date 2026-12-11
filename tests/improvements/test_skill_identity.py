@@ -162,14 +162,24 @@ def test_migration_retains_canonical_generated_identity(tmp_path):
     conn = sqlite3.connect(tmp_path / 'reflect.db')
     conn.execute('PRAGMA foreign_keys=ON')
     _legacy(conn, [path])
-    prior = [item for item in load_migrations() if item.version <= 47]
-    with patch('reflect.store.migrate.load_migrations', return_value=prior):
-        service = ImprovementService(conn)
+    # Export a candidate into the historical table shape. Current read models
+    # deliberately cannot operate against an unmigrated legacy database.
+    with sqlite3.connect(':memory:') as current:
+        migrate(current)
+        service = ImprovementService(current)
         with patch.object(service.skills, 'sync_workflow_candidates'):
             candidate = service.stage_extracted_skills([{
                 'name': 'verify-first', 'description': 'Verify changes', 'content': 'Run tests.',
                 'behavior_type': 'verification',
             }], session_ids=[], source_agent='codex')[0]
+        for table in ('rule_definitions', 'observations', 'workflow_candidates'):
+            names = [column[1] for column in conn.execute(f'PRAGMA table_info({table})')]
+            cursor = current.execute(f'SELECT * FROM {table}')
+            fields = [column[0] for column in cursor.description]
+            for raw in cursor:
+                record = dict(zip(fields, raw, strict=True))
+                values = [record['rule_score'] if name == 'confidence' else record[name] for name in names]
+                conn.execute(f"INSERT OR IGNORE INTO {table}({','.join(names)}) VALUES({','.join('?' for _ in names)})", values)
     conn.execute("UPDATE skill_versions SET workflow_candidate_id=?,source_kind='agent_authored'", (candidate,))
     conn.commit()
     migrate(conn)

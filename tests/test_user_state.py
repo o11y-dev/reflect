@@ -119,7 +119,7 @@ def test_repository_overlay_pins_review_revision_while_analysis_is_busy(tmp_path
             new = ImprovementRepository(reader, review_state=state.snapshot()).get_candidate(candidate.id)
             assert old.status.value == 'pending'
             assert new.status.value == 'rejected'
-            assert new.confidence == old.confidence
+            assert new.rule_score == old.rule_score
             assert new.lifecycle.measurement == old.lifecycle.measurement
         finally:
             writer.rollback()
@@ -146,6 +146,38 @@ def test_migration_copies_verifies_and_moves_authority_once(tmp_path):
     with closing(connect_sqlite(path)) as conn:
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='skills'").fetchone()
         assert not conn.execute('PRAGMA foreign_key_check').fetchone()
+
+
+def test_upgrade_migrates_existing_review_context_without_losing_decisions(tmp_path):
+    from test_dashboard_sql_api import _seed_improvement_ledger, _seed_sql_report_db
+
+    from reflect.store.sqlite import connect_sqlite
+    from reflect.store.user_state_migration import UserStateMigration
+
+    path = tmp_path / 'reflect.db'
+    _seed_sql_report_db(path)
+    _seed_improvement_ledger(path)
+    state = UserStateStore(tmp_path / 'user-state.db')
+    migration = UserStateMigration(path, state)
+    migration.run()
+    state.dismiss('saved-contract')
+    draft = state.save_draft('draft', title='Saved instructions', content={'steps': ['Review']},
+                            evidence={}, expected_revision=0)
+    # Recreate the review-context schema produced by the previous release.
+    with closing(connect_sqlite(state.path)) as conn:
+        conn.execute('ALTER TABLE observations RENAME COLUMN rule_score TO confidence')
+        conn.execute('ALTER TABLE workflow_candidates RENAME COLUMN rule_score TO confidence')
+        conn.execute("DELETE FROM user_state_metadata WHERE key='context_schema_version'")
+        before = conn.execute('SELECT id,title,confidence FROM workflow_candidates').fetchall()
+        conn.commit()
+    assert migration.run() is False
+    with closing(connect_sqlite(state.path)) as conn:
+        assert conn.execute('SELECT id,title,rule_score FROM workflow_candidates').fetchall() == before
+        assert 'confidence' not in {r[1] for r in conn.execute('PRAGMA table_info(observations)')}
+        assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
+    assert state.is_dismissed('saved-contract')
+    assert state.draft('draft') == draft
+    assert migration.run() is False
 
 
 def test_interrupted_cutover_retains_authoritative_source_and_can_resume(tmp_path, monkeypatch):

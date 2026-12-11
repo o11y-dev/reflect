@@ -389,6 +389,7 @@
   white-space:normal;
   text-align:left;
   opacity:0;
+  display:none;
   pointer-events:none;
   transition:opacity .12s ease, transform .12s ease;
   z-index:21;
@@ -424,6 +425,7 @@
 .session-timeline-gap:focus-visible::before,
 .session-timeline-gap:focus-visible::after{
   opacity:1;
+  display:block;
   transform:translateX(-50%) translateY(0);
 }
 .session-timeline-span[data-tip-align="left"]:hover::before,
@@ -645,6 +647,7 @@
   .session-timeline-head{align-items:flex-start;gap:6px}
   .session-timeline-meta{max-width:62%;overflow:hidden;text-overflow:ellipsis}
   .session-playhead-label{max-width:150px}
+  .session-timeline-span::after,.session-timeline-gap::after{max-width:36vw}
 }
 
 /* Loading state for auto-load */

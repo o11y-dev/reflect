@@ -227,7 +227,7 @@ def test_pruning_preserves_durable_provenance_and_prevents_old_resurrection(tmp_
             INSERT INTO observations(
               id, rule_id, rule_version, scope_type, scope_id, category, title,
               summary, metric_name, metric_value, metric_unit, metric_direction,
-              severity, confidence, first_seen_at, last_seen_at, last_evaluated_at,
+              severity, rule_score, first_seen_at, last_seen_at, last_evaluated_at,
               fingerprint, created_at, updated_at
             ) VALUES ('observation', 'rule', 1, 'repository', 'repo', 'test',
                       'test', 'test', 'count', 1, 'sessions', 'lower_is_better',
@@ -776,7 +776,7 @@ def test_prune_cli_backs_up_before_migrating_for_apply(tmp_path, monkeypatch):
     conn = sqlite3.connect(db_path)
     backup_conn = sqlite3.connect(backup_path)
     try:
-        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 69
+        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 70
         assert backup_conn.execute(
             "SELECT MAX(version) FROM schema_migrations"
         ).fetchone()[0] == 21

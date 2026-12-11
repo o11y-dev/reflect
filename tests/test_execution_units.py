@@ -293,7 +293,7 @@ def test_approved_scoped_contract_supports_outcome_from_observed_checks(tmp_path
             rule_id="test", rule_version=1, scope_type="repo", scope_id="repo", repo_id="repo",
             fingerprint="test", category="test", title="test", summary="test",
             metric_name="test", metric_value=1, metric_unit="runs", metric_direction="increase",
-            impact_score=0, severity=Severity.LOW, confidence=1,
+            impact_score=0, severity=Severity.LOW, rule_score=1,
         ), now=NOW)
         contract = {"slug": "run-tests", "workflow_contract": {"signature_hash": "run-tests", "applicability": {"repo_id": "repo"}, "milestones": [{"id": "verify"}]}}
         conn.execute("""INSERT INTO workflow_candidates(id, observation_id, action_type, title,
@@ -568,7 +568,7 @@ def test_archetype_uses_captured_prompt_instead_of_generic_span_label(tmp_path, 
                 VALUES ('fact','prompt','session','prompt','user','Implement a new feature','{}',?,?)""", (NOW,NOW))
         ExecutionUnitService(conn).refresh()
         TaskArchetypeService(conn).refresh()
-        row = conn.execute('SELECT task_archetype_id,confidence,features_json FROM execution_unit_archetypes').fetchone()
+        row = conn.execute('SELECT task_archetype_id,rule_score,features_json FROM execution_unit_archetypes').fetchone()
         assert row[0] == 'implementation'
         assert row[1] >= 0.65
         assert json.loads(row[2])['matched_terms'] == ['feature', 'implement']

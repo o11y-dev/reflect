@@ -50,7 +50,7 @@ _ACTIVE_OBSERVATION_STATUSES = {
 _CANDIDATE_SELECT_SQL = """
     SELECT wc.id, wc.observation_id, wc.action_type, wc.title, wc.hypothesis,
            wc.scope, wc.risk, wc.content_json, wc.contract_signature,
-           wc.revision_hash, wc.confidence, wc.target_metric, wc.target_value,
+           wc.revision_hash, wc.rule_score, wc.target_metric, wc.target_value,
            wc.measurement_window, wc.status, wc.checks_json, wc.provenance_json,
            wc.created_at, wc.updated_at, wc.task_archetype_id,
            (SELECT i.id FROM interventions i
@@ -63,7 +63,7 @@ _CANDIDATE_SELECT_SQL = """
 _CANDIDATE_ORDER_SQL = """
     ORDER BY CASE wc.status
       WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 WHEN 'active' THEN 2 ELSE 3 END,
-      wc.confidence DESC, wc.updated_at DESC, wc.id ASC
+      wc.rule_score DESC, wc.updated_at DESC, wc.id ASC
 """
 
 
@@ -224,7 +224,7 @@ class ImprovementRepository:
             INSERT INTO observations(
               id, rule_id, rule_version, scope_type, scope_id, repo_id, category,
               title, summary, metric_name, metric_value, metric_unit, metric_direction,
-              baseline_value, baseline_query_json, impact_score, severity, confidence,
+              baseline_value, baseline_query_json, impact_score, severity, rule_score,
               first_seen_at, last_seen_at, last_evaluated_at, occurrence_count,
               affected_session_count, status, actionability, fingerprint, created_at, updated_at
             ) VALUES (
@@ -244,7 +244,7 @@ class ImprovementRepository:
               baseline_query_json = excluded.baseline_query_json,
               impact_score = excluded.impact_score,
               severity = excluded.severity,
-              confidence = excluded.confidence,
+              rule_score = excluded.rule_score,
               last_seen_at = excluded.last_seen_at,
               last_evaluated_at = excluded.last_evaluated_at,
               occurrence_count = excluded.occurrence_count,
@@ -271,7 +271,7 @@ class ImprovementRepository:
                 _json(draft.baseline_query),
                 draft.impact_score,
                 draft.severity.value,
-                draft.confidence,
+                draft.rule_score,
                 source_seen_at,
                 source_seen_at,
                 now,
@@ -352,7 +352,7 @@ class ImprovementRepository:
     ) -> str:
         row = self.conn.execute(
             """
-            SELECT rule_id, occurrence_count, affected_session_count, confidence,
+            SELECT rule_id, occurrence_count, affected_session_count, rule_score,
                    scope_type, scope_id
             FROM observations WHERE id = ?
             """,
@@ -360,7 +360,7 @@ class ImprovementRepository:
         ).fetchone()
         if not row:
             raise KeyError(f"Observation not found: {observation_id}")
-        rule_id, occurrence_count, affected_session_count, confidence, scope_type, scope_id = row
+        rule_id, occurrence_count, affected_session_count, rule_score, scope_type, scope_id = row
         existing = self.conn.execute(
             """
             SELECT id, status, checks_json, provenance_json
@@ -404,7 +404,7 @@ class ImprovementRepository:
                     """
                     UPDATE workflow_candidates
                     SET title = ?, hypothesis = ?, risk = ?, content_json = ?,
-                        contract_signature = ?, revision_hash = ?, confidence = ?,
+                        contract_signature = ?, revision_hash = ?, rule_score = ?,
                         target_metric = ?, target_value = ?, measurement_window = ?,
                         provenance_json = ?, updated_at = ?
                     WHERE id = ?
@@ -416,7 +416,7 @@ class ImprovementRepository:
                         _json(proposal.content),
                         identity.contract_signature,
                         identity.revision_hash,
-                        float(confidence or 0),
+                        float(rule_score or 0),
                         proposal.target_metric,
                         proposal.target_value,
                         proposal.measurement_window,
@@ -431,7 +431,7 @@ class ImprovementRepository:
             """
             INSERT INTO workflow_candidates(
               id, observation_id, action_type, title, hypothesis, scope, risk,
-              content_json, contract_signature, revision_hash, confidence,
+              content_json, contract_signature, revision_hash, rule_score,
               target_metric, target_value, measurement_window, status, checks_json,
               provenance_json, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
@@ -447,7 +447,7 @@ class ImprovementRepository:
                 _json(proposal.content),
                 identity.contract_signature,
                 identity.revision_hash,
-                float(confidence or 0),
+                float(rule_score or 0),
                 proposal.target_metric,
                 proposal.target_value,
                 proposal.measurement_window,
@@ -482,7 +482,7 @@ class ImprovementRepository:
         title: str,
         hypothesis: str,
         content: dict[str, Any],
-        confidence: float,
+        rule_score: float,
         target_metric: str,
         scope: str = "user:local",
         now: str,
@@ -493,7 +493,7 @@ class ImprovementRepository:
             """
             INSERT INTO workflow_candidates(
               id, observation_id, action_type, title, hypothesis, scope, risk,
-              content_json, contract_signature, revision_hash, confidence, target_metric,
+              content_json, contract_signature, revision_hash, rule_score, target_metric,
               measurement_window, status, checks_json, provenance_json, created_at, updated_at
             ) VALUES (?, ?, 'workflow', ?, ?, ?, 'low', ?, ?, ?, ?, ?, 10, 'pending', ?, ?, ?, ?)
             ON CONFLICT(observation_id, action_type) DO UPDATE SET
@@ -502,7 +502,7 @@ class ImprovementRepository:
               content_json = CASE WHEN workflow_candidates.status = 'pending' THEN excluded.content_json ELSE workflow_candidates.content_json END,
               contract_signature = CASE WHEN workflow_candidates.status = 'pending' THEN excluded.contract_signature ELSE workflow_candidates.contract_signature END,
               revision_hash = CASE WHEN workflow_candidates.status = 'pending' THEN excluded.revision_hash ELSE workflow_candidates.revision_hash END,
-              confidence = MAX(workflow_candidates.confidence, excluded.confidence),
+              rule_score = MAX(workflow_candidates.rule_score, excluded.rule_score),
               updated_at = excluded.updated_at
             """,
             (
@@ -514,7 +514,7 @@ class ImprovementRepository:
                 _json(content),
                 identity.contract_signature,
                 identity.revision_hash,
-                confidence,
+                rule_score,
                 target_metric,
                 _json({"schema": "valid", "review_required": True}),
                 _json(
@@ -580,7 +580,7 @@ class ImprovementRepository:
                 SELECT o.id, o.rule_id, o.rule_version, o.scope_type, o.scope_id, o.repo_id,
                        o.fingerprint, o.category, o.title, o.summary, o.metric_name,
                        o.metric_value, o.metric_unit, o.metric_direction, o.baseline_value,
-                       o.baseline_query_json, o.impact_score, o.severity, o.confidence,
+                       o.baseline_query_json, o.impact_score, o.severity, o.rule_score,
                        o.occurrence_count, o.affected_session_count, o.actionability,
                        o.status, o.first_seen_at, o.last_seen_at, o.last_evaluated_at,
                        o.suppression_reason, o.suppressed_until, wc.id, wc.status
@@ -600,7 +600,7 @@ class ImprovementRepository:
             SELECT o.id, o.rule_id, o.rule_version, o.scope_type, o.scope_id, o.repo_id,
                    o.fingerprint, o.category, o.title, o.summary, o.metric_name,
                    o.metric_value, o.metric_unit, o.metric_direction, o.baseline_value,
-                   o.baseline_query_json, o.impact_score, o.severity, o.confidence,
+                   o.baseline_query_json, o.impact_score, o.severity, o.rule_score,
                    o.occurrence_count, o.affected_session_count, o.actionability,
                    o.status, o.first_seen_at, o.last_seen_at, o.last_evaluated_at,
                    o.suppression_reason, o.suppressed_until, wc.id, wc.status,
@@ -631,7 +631,7 @@ class ImprovementRepository:
               CASE WHEN wc.id IS NULL THEN 1 ELSE 0 END,
               scoped.affected_sessions DESC,
               scoped.latest_source_at DESC,
-              o.confidence DESC,
+              o.rule_score DESC,
               o.impact_score DESC
             LIMIT ?
             """,
@@ -671,7 +671,7 @@ class ImprovementRepository:
             SELECT o.id, o.rule_id, o.rule_version, o.scope_type, o.scope_id, o.repo_id,
                    o.fingerprint, o.category, o.title, o.summary, o.metric_name,
                    o.metric_value, o.metric_unit, o.metric_direction, o.baseline_value,
-                   o.baseline_query_json, o.impact_score, o.severity, o.confidence,
+                   o.baseline_query_json, o.impact_score, o.severity, o.rule_score,
                    o.occurrence_count, o.affected_session_count, o.actionability,
                    o.status, o.first_seen_at, o.last_seen_at, o.last_evaluated_at,
                    o.suppression_reason, o.suppressed_until, wc.id, wc.status
@@ -1605,7 +1605,7 @@ class ImprovementRepository:
             baseline_query=_loads(row[15], {}),
             impact_score=float(row[16]),
             severity=row[17],
-            confidence=float(row[18]),
+            rule_score=float(row[18]),
             occurrence_count=int(row[19]),
             affected_session_count=int(row[20]),
             actionability=row[21],
@@ -1647,7 +1647,7 @@ class ImprovementRepository:
             content=_loads(row[7], {}),
             contract_signature=str(row[8]),
             revision_hash=str(row[9]),
-            confidence=float(row[10]),
+            rule_score=float(row[10]),
             target_metric=row[11],
             target_value=None if row[12] is None else float(row[12]),
             measurement_window=int(row[13]),

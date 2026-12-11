@@ -27,7 +27,7 @@ def _job_client(db_path, *, refresh=True):
     runner.jobs.initialize()
     app = build_dashboard_app(docs_dir=db_path.parent, db_path=db_path)
     install_backend(app, runner, token='fixture', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer fixture'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer fixture', 'X-Reflect-API-Version':'3'})
     return client, runner
 
 
@@ -407,7 +407,7 @@ def _seed_improvement_ledger(db_path):
                 metric_direction="lower_is_better",
                 impact_score=60,
                 severity=Severity.MEDIUM,
-                confidence=0.8,
+                rule_score=0.8,
                 evidence=[
                     EvidenceRef(
                         entity_type="session",
@@ -1655,7 +1655,7 @@ def test_observation_sessions_endpoint_populates_ledger_without_candidate(tmp_pa
                 metric_direction="lower_is_better",
                 impact_score=90,
                 severity=Severity.HIGH,
-                confidence=0.9,
+                rule_score=0.9,
                 evidence=[
                     EvidenceRef(
                         entity_type="session",
@@ -1735,7 +1735,7 @@ def test_observation_sessions_endpoint_reflects_grouped_finding(tmp_path):
                     metric_direction="lower_is_better",
                     impact_score=90,
                     severity=Severity.HIGH,
-                    confidence=0.9,
+                    rule_score=0.9,
                     evidence=[
                         EvidenceRef(
                             entity_type="session",

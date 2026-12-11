@@ -407,16 +407,24 @@ The dashboard, CLI and MCP use the same authenticated local FastAPI service.
 Resource comparisons use `GET /api/session-comparison-cohorts` for discovery and
 read-only `POST /api/session-comparisons` for sessions or matched context cohorts.
 MCP exposes the same contracts as `reflect_comparison_options` and `reflect_compare`.
-Backend API version 2 separates model activity records from request, aggregate,
+Backend API version 3 separates model activity records from request, aggregate,
 and unclassified usage observations; `llm_calls` remains only a storage/export name.
 
 Automatic cohorts require closed root sessions with the same repository (or known
-workspace), agent, exact observed model, and one confident task archetype. Children,
+workspace), agent, exact observed model, and one keyword heuristic task group. The
+0.65 eligibility cutoff is a rule-score policy, not a probability. Responses include
+the rule version and matched terms; semantic task equivalence remains unverified. Children,
 missing evidence and mixed tasks/models have explicit exclusion reasons. Date filters
 select session starts in a UTC half-open window; metrics cover entire session lifetimes.
 Deltas compare per-session medians, with sample sizes and totals reported separately.
 Missing token buckets, incomplete prices and incompatible quality evidence suppress
 unsupported deltas. Zero reference values never produce percentage changes.
+
+Local API resources require `X-Reflect-API-Version: 3`; `/api/backend` remains an
+unversioned discovery handshake. Upgrade refreshes schema-70 analysis while preserving
+saved reviews, captured evidence and frozen comparison members. Impact reports actual
+sample counts and coverage; its 10% change threshold is a decision policy and does
+not establish statistical significance.
 
 Context profiles describe observed instructions, memory and skill deliveries. Offers,
 attempts and mentions remain separate evidence. Source coverage receipts do not prove

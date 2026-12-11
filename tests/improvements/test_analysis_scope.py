@@ -84,7 +84,7 @@ def _observation(conn, sessions, fingerprint):
     draft = rule.make_observation(
         identity=(fingerprint,), title=fingerprint, summary="Observed failures",
         metric_name="failures", metric_value=2, metric_unit="calls",
-        metric_direction="lower_is_better", impact_score=40, confidence=0.8,
+        metric_direction="lower_is_better", impact_score=40, rule_score=0.8,
         evidence=[EvidenceRef(entity_type="session", entity_id=s, session_id=s, summary_redacted="Failure") for s in sessions],
     )
     draft.source_sessions = [ObservationSessionRef(session_id=s, occurrence_count=1) for s in sessions]
@@ -253,7 +253,7 @@ def test_r5_evaluated_session_without_turns_resolves_but_history_survives(conn):
         draft = rule.make_observation(
             identity=(session_id,), title="Long session", summary="Previously observed",
             scope_type="session", scope_id=session_id, metric_name="turns", metric_value=21,
-            metric_unit="turns", metric_direction="lower_is_better", impact_score=40, confidence=0.8,
+            metric_unit="turns", metric_direction="lower_is_better", impact_score=40, rule_score=0.8,
             evidence=[EvidenceRef(entity_type="session", entity_id=session_id, session_id=session_id, summary_redacted="Turns")],
         )
         ids[session_id] = repository.upsert_observation(draft, now=NOW)

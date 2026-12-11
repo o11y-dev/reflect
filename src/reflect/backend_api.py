@@ -61,7 +61,7 @@ def install_backend(app, runner: BackendJobRunner, *, token: str, port: int) -> 
             if not (hmac.compare_digest(provided, token) or hmac.compare_digest(cookie, token)):
                 return JSONResponse({'error': 'Local client authorization required'}, status_code=401)
             version = request.headers.get('x-reflect-api-version')
-            if version is not None and version != str(API_VERSION):
+            if (request.url.path != '/api/backend' or version is not None) and version != str(API_VERSION):
                 return JSONResponse({'error': 'Incompatible Reflect API version'}, status_code=409)
         response = await call_next(request)
         if request.url.path == '/' and response.status_code == 200:

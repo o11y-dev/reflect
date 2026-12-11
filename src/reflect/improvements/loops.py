@@ -162,7 +162,7 @@ class LoopService:
                 occurrence_count=occurrence_count,
                 affected_session_count=len(session_ids),
                 state_change_count=0,
-                confidence=max(match.confidence for _row, match in matches),
+                rule_score=max(match.confidence for _row, match in matches),
                 evidence={
                     "agent": agent,
                     "command": command,
@@ -270,7 +270,7 @@ class LoopService:
             repeat_count = sum(int(row[5]) for row in occurrences)
             error_count = sum(int(row[6] or 0) for row in occurrences)
             run_count = sum(int(row[7]) for row in occurrences)
-            confidence = min(0.96, 0.58 + session_count * 0.04 + run_count * 0.015)
+            rule_score = min(0.96, 0.58 + session_count * 0.04 + run_count * 0.015)
             tool_name = names[(repo_id, tool_key)]
             self._upsert_pattern(
                 loop_id=loop_id,
@@ -289,7 +289,7 @@ class LoopService:
                 occurrence_count=repeat_count,
                 affected_session_count=session_count,
                 state_change_count=0,
-                confidence=confidence,
+                rule_score=rule_score,
                 evidence={
                     "input_fingerprint_count": len({str(row[4]) for row in occurrences}),
                     "retry_run_count": run_count,
@@ -322,12 +322,12 @@ class LoopService:
             f"""
             SELECT o.id, o.fingerprint, o.title, o.summary, o.scope_type, o.scope_id,
                    o.repo_id, o.occurrence_count, o.affected_session_count,
-                   o.confidence, o.baseline_query_json
+                   o.rule_score, o.baseline_query_json
             FROM observations o
             WHERE o.rule_id = 'high_performing_repeated_workflow'
               AND o.status NOT IN ('resolved', 'dismissed', 'rejected')
               AND {scope.observation_predicate('o')}
-            ORDER BY o.confidence DESC, o.affected_session_count DESC
+            ORDER BY o.rule_score DESC, o.affected_session_count DESC
             """
         ).fetchall()
         for row in rows:
@@ -354,7 +354,7 @@ class LoopService:
                 occurrence_count=int(row[7]),
                 affected_session_count=int(row[8]),
                 state_change_count=max(0, len(signature_tools) - 1),
-                confidence=float(row[9]),
+                rule_score=float(row[9]),
                 evidence={
                     "observation_id": str(row[0]),
                     "task_archetype_id": baseline.get("task_archetype_id"),
@@ -407,7 +407,7 @@ class LoopService:
         occurrence_count: int,
         affected_session_count: int,
         state_change_count: int,
-        confidence: float,
+        rule_score: float,
         evidence: dict[str, Any],
         now: str,
     ) -> None:
@@ -416,7 +416,7 @@ class LoopService:
             INSERT INTO loop_patterns(
               id, fingerprint, kind, title, summary, scope_type, scope_id, repo_id,
               tool_name, occurrence_count, affected_session_count, state_change_count,
-              confidence, status, evidence_json, first_seen_at, last_seen_at,
+              rule_score, status, evidence_json, first_seen_at, last_seen_at,
               created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'detected', ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
@@ -426,7 +426,7 @@ class LoopService:
               occurrence_count = excluded.occurrence_count,
               affected_session_count = excluded.affected_session_count,
               state_change_count = excluded.state_change_count,
-              confidence = excluded.confidence,
+              rule_score = excluded.rule_score,
               status = CASE WHEN loop_patterns.status = 'resolved' THEN 'detected' ELSE loop_patterns.status END,
               evidence_json = CASE WHEN json_extract(loop_patterns.evidence_json, '$.promoted_skill_id') IS NOT NULL
                 THEN json_set(excluded.evidence_json, '$.promoted_skill_id', json_extract(loop_patterns.evidence_json, '$.promoted_skill_id'))
@@ -447,7 +447,7 @@ class LoopService:
                 occurrence_count,
                 affected_session_count,
                 state_change_count,
-                confidence,
+                rule_score,
                 _json(evidence),
                 now,
                 now,
@@ -528,7 +528,7 @@ class LoopService:
             f"""
             SELECT id, fingerprint, kind, title, summary, scope_type, scope_id,
                    repo_id, tool_name, occurrence_count, affected_session_count,
-                   state_change_count, confidence, status, evidence_json,
+                   state_change_count, rule_score, status, evidence_json,
                    first_seen_at, last_seen_at, updated_at
             FROM loop_patterns
             {where}
@@ -539,7 +539,7 @@ class LoopService:
                        ELSE 3
                      END,
                      CASE kind WHEN 'agent_native' THEN 0 WHEN 'stalled' THEN 1 ELSE 2 END,
-                     last_seen_at DESC, confidence DESC, affected_session_count DESC
+                     last_seen_at DESC, rule_score DESC, affected_session_count DESC
             LIMIT ?
             """,
             (*params, max(1, min(limit, 500))),
@@ -551,7 +551,7 @@ class LoopService:
             """
             SELECT id, fingerprint, kind, title, summary, scope_type, scope_id,
                    repo_id, tool_name, occurrence_count, affected_session_count,
-                   state_change_count, confidence, status, evidence_json,
+                   state_change_count, rule_score, status, evidence_json,
                    first_seen_at, last_seen_at, updated_at
             FROM loop_patterns WHERE id = ?
             """,
@@ -632,7 +632,7 @@ class LoopService:
             occurrence_count=int(row[9]),
             affected_session_count=int(row[10]),
             state_change_count=int(row[11]),
-            confidence=float(row[12]),
+            rule_score=float(row[12]),
             status=LoopStatus(str(row[13])),
             evidence=_loads(row[14], {}),
             first_seen_at=str(row[15]),

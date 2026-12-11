@@ -35,8 +35,13 @@ function configureReportSource(bundle){
 }
 function isStaticDemo(){ return staticReportSource !== null; }
 function reportClockNow(){ return isStaticDemo() ? Date.parse(staticReportSource.sample.clock) : Date.now(); }
-function reportReadResponse(url, options){
-  return isStaticDemo() ? staticReportSource.read(url, options) : fetch(url, options);
+function reportReadResponse(url, options = {}){
+  if (isStaticDemo()) return staticReportSource.read(url, options);
+  const address = String(url);
+  if (address.startsWith('/api/') || address.startsWith(window.location.origin + '/api/')) {
+    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'3'}};
+  }
+  return fetch(url, options);
 }
 
 function setupDemoNavigation(actions){

@@ -1094,11 +1094,11 @@ def improve(
             click.echo('  - ' + item.get('summary_redacted', ''))
     else:
         table = Table(title='Observed Improvements', border_style='orange3')
-        for column in ('ID', 'Finding', 'Impact', 'Confidence', 'State'):
+        for column in ('ID', 'Finding', 'Impact', 'Rule score', 'State'):
             table.add_column(column)
         for item in payload.get('findings', payload.get('observations', [])):
             table.add_row(item['id'], item['title'], str(item['impact_score']),
-                          f"{item['confidence']:.0%}", item['status'])
+                          f"{item['rule_score']:.2f} rule score", item['status'])
         Console(force_terminal=True).print(table)
         for limitation in payload.get('limitations', []):
             click.echo(f'Note: {limitation}')
@@ -1111,7 +1111,7 @@ def _render_improvement_detail(console: Console, observation, *, ledger=None) ->
         "",
         f"Impact: {observation.impact_score:.0f}/100  •  Severity: {observation.severity.value}",
         (
-            f"Confidence: {observation.confidence:.0%}  •  Sessions: "
+            f"Rule score: {observation.rule_score:.2f}  •  Sessions: "
             f"{observation.scope_affected_session_count if observation.scope_affected_session_count is not None else observation.affected_session_count}"
         ),
         f"Rule: {observation.rule_id} v{observation.rule_version}",
@@ -1221,7 +1221,7 @@ def _print_workflow_table(candidates, *, title: str = "Workflows") -> None:
     table.add_column("Workflow")
     table.add_column("Origin")
     table.add_column("Support", justify="right")
-    table.add_column("Confidence", justify="right")
+    table.add_column("Rule score", justify="right")
     table.add_column("State")
     for candidate in candidates:
         content = candidate.content or {}
@@ -1239,7 +1239,7 @@ def _print_workflow_table(candidates, *, title: str = "Workflows") -> None:
             str(content.get("slug") or candidate.title),
             origin,
             str(candidate.support_execution_unit_count),
-            f"{candidate.confidence:.0%}",
+            f"{candidate.rule_score:.2f}",
             candidate.status.value,
         )
     Console(force_terminal=True).print(table)
@@ -1443,7 +1443,7 @@ def _print_loops(records, *, refresh: dict[str, int] | None = None) -> None:
     table.add_column("Loop")
     table.add_column("Sessions", justify="right")
     table.add_column("Occurrences", justify="right")
-    table.add_column("Confidence", justify="right")
+    table.add_column("Rule score", justify="right")
     table.add_column("State")
     for item in records:
         table.add_row(
@@ -1452,7 +1452,7 @@ def _print_loops(records, *, refresh: dict[str, int] | None = None) -> None:
             item.title,
             str(item.affected_session_count),
             str(item.occurrence_count),
-            f"{item.confidence:.0%}",
+            f"{item.rule_score:.2f}",
             item.status.value,
         )
     Console(force_terminal=True).print(table)
@@ -1489,7 +1489,7 @@ def loops_show(loop_id: str, as_json: bool, db_path: Path) -> None:
     click.echo(f"{loop.title} ({loop.id})")
     click.echo(
         f"Kind: {loop.kind.value} · State: {loop.status.value} · "
-        f"Confidence: {loop.confidence:.0%}"
+        f"Rule score: {loop.rule_score:.2f}"
     )
     click.echo(loop.summary)
     if loop.kind.value == "agent_native":

@@ -7,9 +7,11 @@ from reflect.store.sqlite import connect_sqlite, mark_snapshot
 
 
 def store(tmp_path):
+    from reflect.store.migrate import migrate
+
     path = tmp_path / 'reflect.db'
     conn = connect_sqlite(path)
-    conn.execute('CREATE TABLE store_metadata(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)')
+    migrate(conn)
     conn.execute('CREATE TABLE facts(value TEXT)')
     conn.execute("INSERT INTO facts VALUES ('old')")
     mark_snapshot(conn, ready=True)
