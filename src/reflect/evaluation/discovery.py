@@ -1,0 +1,119 @@
+"""One bounded authoring invocation with an immutable private audit receipt."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+from reflect.evaluation.agents import usage_from_codex
+from reflect.evaluation.models import AcquisitionReceipt, content_hash
+from reflect.evaluation.process import EvaluationProcess
+from reflect.store.evaluations import EvaluationIndex
+
+
+class DiscoveryInvocation:
+    def __init__(
+        self,
+        index: EvaluationIndex,
+        *,
+        root: Path,
+        requested_model: str | None,
+        timeout_seconds: float = 180,
+        receipt_id: str | None = None,
+    ):
+        self.index = index
+        self.receipt_id = receipt_id or "discovery_" + uuid4().hex
+        self.directory = root / self.receipt_id
+        self.requested_model = requested_model
+        self.timeout_seconds = timeout_seconds
+        self.receipt: AcquisitionReceipt | None = None
+
+    def run(
+        self,
+        command: list[str],
+        *,
+        prompt: str,
+        evidence: dict | None,
+        cwd: Path,
+        bounded: bool,
+        output_format: str,
+    ):
+        self.directory.mkdir(parents=True, mode=0o700)
+        (self.directory / "prompt.txt").write_text(prompt, encoding="utf-8")
+        (self.directory / "evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
+        receipt = AcquisitionReceipt(
+            id=self.receipt_id,
+            kind="discovery",
+            status="started",
+            requested_model=self.requested_model,
+            prompt_hash=content_hash(prompt),
+            evidence_hash=content_hash(evidence),
+            configuration_hash=content_hash(
+                {
+                    "command": command,
+                    "model": self.requested_model,
+                    "timeout_seconds": self.timeout_seconds,
+                }
+            ),
+        )
+        self.index.start_receipt(receipt, self.directory)
+        self.receipt = receipt
+        started = time.monotonic()
+        try:
+            if bounded:
+                outcome = EvaluationProcess(
+                    self.directory, timeout_seconds=self.timeout_seconds
+                ).run(command, cwd=cwd, prompt=prompt)
+                stdout = self.directory / "stdout.log"
+                stderr = self.directory / "stderr.log"
+                result = SimpleNamespace(
+                    returncode=outcome.exit_code
+                    if outcome.status == "completed"
+                    else outcome.exit_code or 1,
+                    stdout=stdout.read_text(encoding="utf-8", errors="replace")
+                    if stdout.exists()
+                    else "",
+                    stderr=stderr.read_text(encoding="utf-8", errors="replace")
+                    if stderr.exists()
+                    else outcome.reason,
+                )
+                receipt.status = (
+                    "completed"
+                    if outcome.status == "completed"
+                    else "interrupted"
+                    if outcome.status == "interrupted"
+                    else "failed"
+                )
+                receipt.reason = outcome.status if outcome.status != "completed" else ""
+            else:
+                # Retains existing non-Codex CLI contracts; no shell is used.
+                result = subprocess.run(
+                    [*command, prompt],
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout_seconds,
+                    check=False,
+                    cwd=cwd,
+                )
+                receipt.status = "completed" if result.returncode == 0 else "failed"
+                (self.directory / "stdout.log").write_text(result.stdout, encoding="utf-8")
+                (self.directory / "stderr.log").write_text(result.stderr, encoding="utf-8")
+            receipt.exit_code = result.returncode
+            receipt.elapsed_seconds = time.monotonic() - started
+            receipt.output_hash = content_hash(result.stdout)
+            if output_format == "codex_jsonl":
+                receipt.usage = usage_from_codex(result.stdout)
+                if receipt.status != "completed":
+                    receipt.usage.complete = False
+            self.index.finish_receipt(receipt)
+            return result
+        except BaseException as exc:
+            receipt.status = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
+            receipt.elapsed_seconds = time.monotonic() - started
+            receipt.reason = type(exc).__name__
+            self.index.finish_receipt(receipt)
+            raise

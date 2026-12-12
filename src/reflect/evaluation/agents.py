@@ -4,27 +4,19 @@ import json
 import sys
 from pathlib import Path
 
-from reflect.agent_output import decode_codex_output
+from reflect.agent_output import decode_codex_output, native_usage_counters
 from reflect.evaluation.models import EvaluationAgentSpec, EvaluationUsage, Scenario
 
 
 def usage_from_codex(stdout: str) -> EvaluationUsage:
     decoded = decode_codex_output(stdout, strict_jsonl=True)
-    values = {}
-    for key in ("input_tokens", "cached_input_tokens", "output_tokens"):
-        counters = [row.get(key) if isinstance(row, dict) else None for row in decoded.turn_usages]
-        values[key] = (
-            sum(counters)
-            if counters and all(type(value) is int and value >= 0 for value in counters)
-            else None
-        )
+    values, consistent = native_usage_counters(decoded)
     complete = (
         decoded.native
         and decoded.completed
         and not decoded.failed
         and not decoded.truncated
-        and all(value is not None for value in values.values())
-        and all(row["cached_input_tokens"] <= row["input_tokens"] for row in decoded.turn_usages)
+        and consistent
     )
     return EvaluationUsage(
         **values, complete=complete, provenance="codex_jsonl" if decoded.native else "not_reported"

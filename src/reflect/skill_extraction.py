@@ -68,7 +68,7 @@ def _decode_skill_authoring_output(stdout: str, *, output_format: str) -> tuple[
     if output_format != 'codex_jsonl':
         return _load_extracted_skills(stdout), {'status': 'unsupported'}
 
-    from reflect.agent_output import decode_codex_output
+    from reflect.agent_output import decode_codex_output, native_usage_counters
 
     decoded = decode_codex_output(stdout)
     if decoded.truncated:
@@ -79,15 +79,9 @@ def _decode_skill_authoring_output(stdout: str, *, output_format: str) -> tuple[
         return _load_extracted_skills(stdout), {'status': 'not_reported'}
     if not decoded.completed or not decoded.message.strip():
         raise ValueError('Codex authoring output is missing a completed turn or final agent message')
-    terminal_usage = decoded.latest_usage
     assistant_message = decoded.message
-
-    counters = {}
-    if isinstance(terminal_usage, dict):
-        for key in ('input_tokens', 'cached_input_tokens', 'output_tokens'):
-            value = terminal_usage.get(key)
-            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-                counters[key] = value
+    values, _ = native_usage_counters(decoded)
+    counters = {key:value for key,value in values.items() if value is not None}
     usage = {'status': 'reported' if counters else 'not_reported', 'provenance': 'codex_jsonl', **counters}
     return _load_extracted_skills(assistant_message), usage
 

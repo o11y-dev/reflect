@@ -168,7 +168,7 @@ class AcquisitionReceipt(ReflectModel):
     kind: Literal["source", "discovery"]
     status: Literal["started", "completed", "failed", "interrupted", "blocked"]
     invoked: bool = True
-    requested_model: str
+    requested_model: str | None
     configuration_hash: str
     evidence_hash: str | None = None
     prompt_hash: str
