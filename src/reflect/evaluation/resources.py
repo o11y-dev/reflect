@@ -77,11 +77,12 @@ def install_evaluation_resources(app, runner):
 
     @app.post("/api/evaluations/{identity}/run")
     def run(identity: str, request: Request):
-        service.store(identity)
+        store = service.store(identity)
         job = runner.jobs.submit(
             "engineering_evaluation",
             {"evaluation_id": identity},
             idempotency_key=request.headers.get("idempotency-key"),
+            allow_retry=not store.read_attempts(),
         )
         return JSONResponse(job.response(), status_code=202)
 

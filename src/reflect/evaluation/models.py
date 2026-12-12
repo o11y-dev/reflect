@@ -440,7 +440,15 @@ class EvaluationTreatmentSummary(ReflectModel):
     source_session_ids: list[str] = Field(default_factory=list)
 
 
+class EvaluationLifecycleCoverage(ReflectModel):
+    planned: int
+    recorded: int
+    delivery: dict[str, int]
+    completion_recorded: int
+
+
 class EvaluationReport(ReflectModel):
+    lifecycle: dict[str, EvaluationLifecycleCoverage] = Field(default_factory=dict)
     method: Literal["curated_guidance", "skill_mcp"] = "curated_guidance"
     setup: EvaluationSetup = Field(default_factory=EvaluationSetup)
     setup_phases: dict[str, EvaluationSetup] = Field(default_factory=dict)

@@ -146,7 +146,8 @@ class EvaluationService:
         return store
 
     def show(self, identity) -> dict:
-        from reflect.evaluation.report import build_report
+        from reflect.evaluation.report import _public_label, build_report
+        from reflect.jobs import JobRegistry
 
         store = self.store(identity)
         plan, attempts = store.read_plan(), store.read_attempts()
@@ -160,7 +161,19 @@ class EvaluationService:
             if attempts
             else "planned"
         )
+        job = JobRegistry(self.index.path).latest(
+            "engineering_evaluation", {"evaluation_id": identity}
+        )
+        if job and job.state.value in {"queued", "running", "failed", "interrupted"}:
+            state = job.state.value
         return {
+            "execution": {
+                "job_id": job.job_id,
+                "state": job.state.value,
+                "error": _public_label(job.error),
+            }
+            if job
+            else None,
             "id": identity,
             "state": state,
             "report": build_report(store).model_dump(mode="json"),

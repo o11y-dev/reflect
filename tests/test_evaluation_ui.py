@@ -27,6 +27,10 @@ assert.match(html,/Controlled evaluation/); assert.match(html,/partial/); assert
 assert.match(html,/v1/); assert.match(html,/missing/); assert.match(html,/Independent acceptance: failed/);
 assert.match(html,/Agent completion claim: recorded/); assert.match(html,/unavailable/);
 assert.match(html,/session\/actual/); assert.doesNotMatch(html,/winner|ROI|confidence.*high/i);
+const failed = {id:'saved',state:'failed',execution:{state:'failed',error:'Apply exact reviewed skill'},report:{mode:'agent',recorded_attempts:0}};
+const retry = context.controlledEvaluationMarkup(failed);
+assert.match(retry,/Apply exact reviewed skill/); assert.match(retry,/Retry frozen plan/);
+assert.doesNotMatch(context.controlledEvaluationMarkup({...failed,report:{...failed.report,recorded_attempts:1}}),/Retry frozen plan/);
 """
     result = subprocess.run(
         [node, "-e", script],

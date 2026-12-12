@@ -31,7 +31,7 @@ class DiscoveryArguments(JobArguments):
     period: Literal['day', 'week', 'month', 'all'] = 'week'
     refresh: bool = False
     model: str | None = None
-    timeout_seconds: float = Field(default=180, gt=0, le=1800)
+    timeout_seconds: float = Field(default=1800, gt=0, le=1800)
     receipt_id: str | None = None
     reasoning_effort: Literal["low", "medium", "high", "xhigh"] = "low"
     otlp_traces: str | None = None
@@ -179,7 +179,7 @@ def execute_agent_job(
         def before_invocation(receipt):
             budget.reserve(receipt.id, 'discovery')
     invocation = DiscoveryInvocation(index, root=db_path.with_name(db_path.name + '.authoring'),
-        requested_model=model,timeout_seconds=arguments.get('timeout_seconds',180),
+        requested_model=model,timeout_seconds=arguments.get('timeout_seconds',1800),
         receipt_id=arguments.get('receipt_id'), before_invocation=before_invocation)
     try:
         result = invocation.run(command,prompt=prompt,evidence=discovery_packet,cwd=project_root,

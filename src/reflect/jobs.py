@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-from reflect.store.sqlite import connect_sqlite
+from reflect.store.sqlite import connect_sqlite, connect_sqlite_read_only
 from reflect.utils import _json_dumps, _json_loads
 
 
@@ -100,16 +100,16 @@ class JobRegistry:
                             'created_at,updated_at,owner FROM backend_jobs ' + clause, params)
 
     def submit(self, kind: str, arguments: dict, *, idempotency_key: str | None = None,
-               dependency: tuple[str, dict] | None = None) -> Job:
+               dependency: tuple[str, dict] | None = None, allow_retry: bool = False) -> Job:
         with closing(connect_sqlite(self.path, strict_durability=True)) as conn:
             conn.execute('BEGIN IMMEDIATE')
             job = self._submit(conn, kind, arguments, idempotency_key=idempotency_key,
-                               dependency=dependency)
+                               dependency=dependency, allow_retry=allow_retry)
             conn.commit()
             return job
 
     def _submit(self, conn, kind: str, arguments: dict, *, idempotency_key=None,
-                dependency=None) -> Job:
+                dependency=None, allow_retry=False) -> Job:
         # Fingerprint the logical request before adding execution-only dependency IDs.
         import json
         serialized = json.dumps(arguments, sort_keys=True, separators=(',', ':'))
@@ -125,7 +125,9 @@ class JobRegistry:
         states = "('queued')" if kind == "task_projection" else "('queued','running')"
         if kind in {'engineering_evaluation', 'pilot_collect', 'pilot_discovery', 'engineering_refresh'}:
             states = "('queued','running','succeeded','failed','interrupted')"
-        existing = self._select(conn, f"WHERE kind=? AND fingerprint=? AND state IN {states}",
+        if kind == 'engineering_evaluation' and allow_retry:
+            states = "('queued','running','succeeded')"
+        existing = self._select(conn, f"WHERE kind=? AND fingerprint=? AND state IN {states} ORDER BY created_at DESC,rowid DESC LIMIT 1",
                                 (kind, fingerprint)).fetchone()
         if existing:
             if idempotency_key:
@@ -145,6 +147,19 @@ class JobRegistry:
                          (idempotency_key, job_id, kind, fingerprint))
         job = self._decode(self._select(conn, 'WHERE job_id=?', (job_id,)).fetchone())
         return job
+
+    def latest(self, kind: str, arguments: dict) -> Job | None:
+        import json
+        serialized = json.dumps(arguments, sort_keys=True, separators=(',', ':'))
+        fingerprint = hashlib.sha256(serialized.encode()).hexdigest()
+        if not self.path.is_file():
+            return None
+        with closing(connect_sqlite_read_only(self.path, profile=None)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='backend_jobs'").fetchone():
+                return None
+            row = self._select(conn, 'WHERE kind=? AND fingerprint=? ORDER BY created_at DESC,rowid DESC LIMIT 1',
+                               (kind, fingerprint)).fetchone()
+            return self._decode(row) if row else None
 
     def get(self, job_id: str) -> Job | None:
         with closing(connect_sqlite(self.path)) as conn:
