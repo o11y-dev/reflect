@@ -34,7 +34,10 @@ def evidence(tmp_path, *, repeats=5, rates=True, cases=None):
 def record(store, assignment, *, accepted=True, tokens=10000, status="completed"):
     item = store.start_attempt(assignment)
     item.status = status
-    item.acceptance = "passed" if accepted else "failed"
+    item.exit_code = 0 if status == "completed" else -9
+    item.acceptance = (
+        ("passed" if accepted else "failed") if status == "completed" else "unavailable"
+    )
     item.reason = "/private/SECRET-output raw prompt"
     item.elapsed_seconds = 2
     item.check_seconds = 0.25

@@ -9,5 +9,6 @@
   "value_question": "Does reusable security verification preserve legitimate behavior while blocking escaping paths?",
   "editable_paths": [
     "solution.py"
-  ]
+  ],
+  "acceptance_protocol": "unittest_receipt"
 }

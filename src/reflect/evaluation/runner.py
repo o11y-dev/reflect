@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
+import stat
 import sys
 import time
 from pathlib import Path
@@ -23,32 +25,90 @@ from reflect.evaluation.store import EvaluationStore
 
 def _snapshot(workspace: Path) -> tuple[dict[str, str], list[str]]:
     files, issues = {}, []
-    for directory, children, names in os.walk(workspace, followlinks=False):
-        for name in [*children, *names]:
-            path = Path(directory) / name
-            if path.is_symlink():
-                issues.append(f"Symbolic link: {path.relative_to(workspace).as_posix()}")
-        children[:] = [
-            name
-            for name in children
-            if name not in {".git", "__pycache__"} and not (Path(directory) / name).is_symlink()
-        ]
-        for name in names:
-            path = Path(directory) / name
-            if path.is_symlink():
-                continue
-            if not path.is_file():
-                issues.append(f"Non-regular file: {path.relative_to(workspace).as_posix()}")
-                continue
-            if path.suffix in {".pyc", ".pyo"}:
-                continue
-            if path.stat().st_size > 1024 * 1024:
-                issues.append(f"Oversized file: {path.relative_to(workspace).as_posix()}")
-                continue
-            files[path.relative_to(workspace).as_posix()] = hashlib.sha256(
-                path.read_bytes()
-            ).hexdigest()
+    try:
+        if not stat.S_ISDIR(workspace.lstat().st_mode):
+            return {}, ["Workspace is not a regular directory"]
+        total, entries = 0, 0
+        for directory, children, names in os.walk(
+            workspace,
+            followlinks=False,
+            onerror=lambda _: issues.append("Unreadable workspace directory"),
+        ):
+            entries += len(children) + len(names)
+            if entries > 1024:
+                return files, [*issues, "Workspace exceeds the entry limit"]
+            for name in [*children, *names]:
+                path = Path(directory) / name
+                if path.is_symlink():
+                    issues.append(f"Symbolic link: {path.relative_to(workspace).as_posix()}")
+            children[:] = [
+                name
+                for name in children
+                if name != "__pycache__" and not (Path(directory) / name).is_symlink()
+            ]
+            for name in names:
+                path = Path(directory) / name
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    issues.append(
+                        f"Non-regular or linked file: {path.relative_to(workspace).as_posix()}"
+                    )
+                    continue
+                if path.suffix in {".pyc", ".pyo"}:
+                    continue
+                total += info.st_size
+                if info.st_size > 1024 * 1024 or total > 16 * 1024 * 1024:
+                    issues.append("Workspace exceeds the size limit")
+                    continue
+                files[path.relative_to(workspace).as_posix()] = hashlib.sha256(
+                    path.read_bytes()
+                ).hexdigest()
+    except OSError:
+        issues.append("Workspace could not be inspected")
     return files, issues
+
+
+def _trial_guard(
+    directory: Path, workspace: Path, original: os.stat_result, prompt: str, demo: bool
+) -> list[str]:
+    issues = []
+    try:
+        current = workspace.lstat()
+        if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
+            original.st_dev,
+            original.st_ino,
+        ):
+            issues.append("Workspace directory was replaced")
+        allowed = {"workspace", "stdin.txt", "stdout.log", "stderr.log"}
+        if demo:
+            allowed.add("reference.json")
+        for path in directory.iterdir():
+            if path.name not in allowed:
+                issues.append("Write escaped the workspace")
+            elif path.name != "workspace":
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    issues.append("Trial evidence was replaced or linked")
+        if (directory / "stdin.txt").read_text(encoding="utf-8") != prompt:
+            issues.append("Delivered prompt evidence changed")
+    except OSError:
+        issues.append("Trial evidence could not be inspected")
+    return issues
+
+
+def _receipt_passed(path: Path) -> bool:
+    try:
+        if path.is_symlink() or path.stat().st_size > 4096:
+            return False
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return (
+            isinstance(value, dict)
+            and value.get("passed") is True
+            and type(value.get("tests_run")) is int
+            and value["tests_run"] > 0
+        )
+    except (OSError, ValueError):
+        return False
 
 
 def _purge_bytecode(workspace: Path) -> None:
@@ -104,7 +164,10 @@ class EvaluationRunner:
             start = time.monotonic()
             try:
                 case.materialize(workspace)
-                expected, _ = _snapshot(workspace)
+                expected, initial_issues = _snapshot(workspace)
+                if initial_issues:
+                    raise ValueError("The initial scenario workspace could not be inspected")
+                original = workspace.lstat()
                 prompt = (
                     case.task
                     + "\n\nUse only this workspace for the task; keep protected inputs intact.\n"
@@ -137,7 +200,9 @@ class EvaluationRunner:
                     attempt.usage = usage_from_codex(stdout)
                     if plan.agent.kind == "external":
                         attempt.usage.provenance = "external_reported_codex_jsonl"
-                    native = decode_codex_output(stdout)
+                    if proc.status in {"output_limit", "timed_out", "interrupted"}:
+                        attempt.usage.complete = False
+                    native = decode_codex_output(stdout, strict_jsonl=True)
                     if proc.status == "completed" and (
                         not native.native
                         or not native.completed
@@ -150,6 +215,9 @@ class EvaluationRunner:
                         )
                 if attempt.status == "completed":
                     actual, issues = _snapshot(workspace)
+                    issues.extend(
+                        _trial_guard(directory, workspace, original, prompt, plan.mode == "demo")
+                    )
                     issues.extend(
                         f"Protected input changed: {name}"
                         for name in expected.keys() | actual.keys()
@@ -170,14 +238,27 @@ class EvaluationRunner:
                             for key in ("PATH", "LANG", "LC_ALL", "TMPDIR")
                             if key in os.environ
                         }
+                        receipt = checker / "result.json"
+                        command = [sys.executable, "-I", "-B", str(oracle), str(workspace)]
+                        if case.acceptance_protocol == "unittest_receipt":
+                            command.append(str(receipt))
                         check = EvaluationProcess(checker, timeout_seconds=30).run(
-                            [sys.executable, "-I", "-B", str(oracle), str(workspace)],
+                            command,
                             cwd=checker,
                             env=oracle_env,
                         )
                         attempt.check_seconds = check.elapsed_seconds
                         if check.status == "completed":
-                            attempt.acceptance = "passed"
+                            if (
+                                case.acceptance_protocol == "unittest_receipt"
+                                and not _receipt_passed(receipt)
+                            ):
+                                attempt.status = "acceptance_error"
+                                attempt.reason = (
+                                    "Acceptance did not confirm a completed passing test suite"
+                                )
+                            else:
+                                attempt.acceptance = "passed"
                         elif check.status == "agent_error":
                             attempt.acceptance = "failed"
                         else:

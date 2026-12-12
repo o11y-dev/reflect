@@ -1,5 +1,6 @@
 # Oracle imports the submitted module after installing the workspace path.
 # ruff: noqa: E402
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -25,4 +26,8 @@ class Acceptance(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(argv=[sys.argv[0]])
+    result = unittest.main(argv=[sys.argv[0]], exit=False).result
+    passed = result.testsRun > 0 and result.wasSuccessful()
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text(json.dumps({"passed": passed, "tests_run": result.testsRun}))
+    raise SystemExit(0 if passed else 1)

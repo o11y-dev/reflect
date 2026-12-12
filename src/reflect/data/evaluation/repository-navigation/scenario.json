@@ -9,5 +9,6 @@
   "value_question": "Does explicit repository navigation guidance reduce searching without breaking adjacent behavior?",
   "editable_paths": [
     "inventory/store.py"
-  ]
+  ],
+  "acceptance_protocol": "unittest_receipt"
 }

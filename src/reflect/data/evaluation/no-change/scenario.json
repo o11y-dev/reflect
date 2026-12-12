@@ -7,5 +7,6 @@
     "teams"
   ],
   "value_question": "Does additional guidance avoid unnecessary edits, or only add overhead on a task that already passes?",
-  "editable_paths": []
+  "editable_paths": [],
+  "acceptance_protocol": "unittest_receipt"
 }

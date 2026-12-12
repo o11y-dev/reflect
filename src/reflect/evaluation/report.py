@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from html import escape
-from importlib.metadata import version
 from statistics import median
 from typing import Literal
 
@@ -114,6 +114,13 @@ def _pairs(items: list[EvaluationAttempt], planned: int) -> EvaluationPairs:
     )
 
 
+def _public_label(value: str | None) -> str | None:
+    # Omit an entire field when it contains a local path, including paths with spaces.
+    if value and re.search(r"(^|[\s\"'=(:])(?:/[^/\s]|[A-Za-z]:[\\/]|~[/\\]|file://|\\\\)", value):
+        return "Local path withheld (SHA256 " + content_hash(value) + ")"
+    return value
+
+
 def build_report(store: EvaluationStore) -> EvaluationReport:
     plan, items = store.read_plan(), store.read_attempts()
     cases = []
@@ -121,7 +128,11 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
         selected = [item for item in items if item.scenario_id == case.id]
         cases.append(
             EvaluationCaseReport(
-                **case.model_dump(),
+                **{
+                    **case.model_dump(),
+                    "title": _public_label(case.title),
+                    "value_question": _public_label(case.value_question),
+                },
                 variants={
                     key: _variant(
                         [item for item in selected if item.variant == key], plan.repeats, plan
@@ -133,10 +144,10 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
         )
     planned_pairs = len(cases) * plan.repeats
     return EvaluationReport(
-        reflect_version=version("o11y-reflect"),
+        reflect_version=plan.runner_version,
         mode=plan.mode,
         plan_hash=plan.plan_hash,
-        requested_model=plan.agent.requested_model,
+        requested_model=_public_label(plan.agent.requested_model),
         agent_kind=plan.agent.kind,
         repeats=plan.repeats,
         seed=plan.seed,
@@ -226,7 +237,7 @@ def _notes(report: EvaluationReport) -> list[str]:
         + "; ".join(
             f"{key} {_number(value)}" for key, value in report.case_mean_acceptance.items()
         ),
-        f"Reflect {report.reflect_version}; artifact schema {report.schema_version}; runner {report.agent_kind}; requested model {report.requested_model or 'unavailable'} (provider identity unverified); seed {report.seed}; repeats {report.repeats}; timeout {report.timeout_seconds:g}s.",
+        f"Runner Reflect {report.reflect_version}; artifact schema {report.schema_version}; runner {report.agent_kind}; requested model {report.requested_model or 'unavailable'} (provider identity unverified); seed {report.seed}; repeats {report.repeats}; timeout {report.timeout_seconds:g}s.",
         f"Plan SHA256: {report.plan_hash}. Rate card SHA256: {report.rate_card_hash or 'unavailable'}.",
     ]
     for key, value in report.variants.items():
@@ -263,7 +274,7 @@ def render_report(report: EvaluationReport, format: Literal["json", "markdown", 
             for row in [_HEADERS, ["---"] * len(_HEADERS), *rows]
         ]
         cases = [
-            f"- {case.title}: {case.value_question} (scenario SHA256 {case.scenario_hash}; input {case.input_hash}; guidance {case.guidance_hash})"
+            f"- {case.id} — {case.title}: {case.value_question}. Paired: both {case.pairs.both_accepted}; baseline only {case.pairs.baseline_only}; guided only {case.pairs.guided_only}; neither {case.pairs.neither_accepted}; unknown {case.pairs.unknown}/{case.pairs.planned}. (scenario SHA256 {case.scenario_hash}; input {case.input_hash}; guidance {case.guidance_hash})"
             for case in report.cases
         ]
         return (
@@ -284,7 +295,7 @@ def render_report(report: EvaluationReport, format: Literal["json", "markdown", 
         "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>" for row in rows
     )
     cases = "".join(
-        f"<article><h3>{escape(case.title)}</h3><p>{escape(case.value_question)}</p><details><summary>Case version hashes</summary><p>Scenario {case.scenario_hash}</p><p>Input {case.input_hash}</p><p>Guidance {case.guidance_hash}</p></details></article>"
+        f"<article><h3>{escape(case.title)}</h3><p>{case.id} · {escape(case.value_question)}</p><p>Paired: both {case.pairs.both_accepted}; baseline only {case.pairs.baseline_only}; guided only {case.pairs.guided_only}; neither {case.pairs.neither_accepted}; unknown {case.pairs.unknown}/{case.pairs.planned}.</p><details><summary>Case version hashes</summary><p>Scenario {case.scenario_hash}</p><p>Input {case.input_hash}</p><p>Guidance {case.guidance_hash}</p></details></article>"
         for case in report.cases
     )
     return f"""<!doctype html>
