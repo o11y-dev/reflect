@@ -43,6 +43,26 @@ class BackendLocator:
         self.db_path = Path(db_path).expanduser().resolve()
         self.directory = backend_state_dir(self.db_path)
 
+    def scoped_evaluation(self) -> bool:
+        marker = self.directory / 'evaluation-scope'
+        if not marker.exists():
+            return False
+        if marker.is_symlink() or marker.read_text() != 'captured_native_only_v1\n':
+            raise ValueError('The evaluation startup policy is invalid')
+        return True
+
+    def prepare_scoped_evaluation(self) -> None:
+        # Startup policy is lifecycle metadata. Only the backend owns SQL state.
+        with self._startup_lock():
+            if self.scoped_evaluation():
+                return
+            if self.db_path.exists():
+                raise ValueError('Choose a new private database for a CLI pilot')
+            self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            descriptor = os.open(self.directory / 'evaluation-scope', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, 'w') as handle:
+                handle.write('captured_native_only_v1\n')
+
     @contextmanager
     def _startup_lock(self):
         path = self.directory / 'backend-start.lock'
@@ -65,9 +85,7 @@ class BackendLocator:
                 with socket.socket() as probe:
                     probe.bind(('127.0.0.1', 0))
                     port = probe.getsockname()[1]
-            from reflect.backend_runtime import action_store_path
-            from reflect.store.evaluations import EvaluationIndex
-            scoped_native = EvaluationIndex(action_store_path(self.db_path)).scoped_native()
+            scoped_native = self.scoped_evaluation()
             daemon = ReportServerDaemon(ReportServerConfig(port=port, db_path=self.db_path,
                                                           otlp_traces=Path(os.devnull) if scoped_native else None,
                                                           refresh=True, open_browser=False),

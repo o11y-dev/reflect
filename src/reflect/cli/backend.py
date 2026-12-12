@@ -14,6 +14,10 @@ from reflect.cli.common import REFLECT_HOME, echo_json
 from reflect.jobs import JobState
 
 
+def prepare_scoped_evaluation(db_path: Path):
+    BackendLocator(db_path).prepare_scoped_evaluation()
+
+
 def request(db_path: Path, method: str, resource: str, *, params=None, body=None):
     async def send():
         endpoint = await BackendLocator(db_path).ensure()
