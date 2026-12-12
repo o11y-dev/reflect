@@ -161,9 +161,58 @@ class EvaluationAssignment(ReflectModel):
     delivered_guidance_hash: str | None
 
 
+class AcquisitionReceipt(ReflectModel):
+    """Private evidence of one source/discovery invocation, including failures."""
+
+    id: str
+    kind: Literal["source", "discovery"]
+    status: Literal["started", "completed", "failed", "interrupted", "blocked"]
+    invoked: bool = True
+    requested_model: str
+    configuration_hash: str
+    evidence_hash: str | None = None
+    prompt_hash: str
+    output_hash: str | None = None
+    session_ids: list[str] = Field(default_factory=list)
+    usage: EvaluationUsage = Field(default_factory=EvaluationUsage)
+    elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    exit_code: int | None = None
+    reason: str = ""
+
+
+class EvaluationTreatment(ReflectModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+    skill_id: str
+    version_id: str
+    candidate_id: str
+    revision_hash: str
+    content_hash: str
+    instructions: str
+    project_root: str
+    provenance: dict = Field(default_factory=dict)
+    review: dict
+    discovery_receipt_id: str | None = None
+
+    @model_validator(mode="after")
+    def exact_content(self):
+        if hashlib.sha256(self.instructions.encode("utf-8")).hexdigest() != self.content_hash:
+            raise ValueError("The treatment content hash does not match its exact instructions")
+        if self.review.get("status") not in {"approved", "active"}:
+            raise ValueError("A treatment must bind an approved review")
+        return self
+
+    @property
+    def snapshot_hash(self) -> str:
+        return content_hash(self.model_dump())
+
+
 class EvaluationPlan(ReflectModel):
+    method: Literal["curated_guidance", "skill_mcp"] = "curated_guidance"
+    treatment: EvaluationTreatment | None = None
+    acquisition: list[AcquisitionReceipt] = Field(default_factory=list)
+    max_invocations: int | None = Field(default=None, ge=1, le=4096)
     runner_version: str = Field(default_factory=lambda: version("o11y-reflect"))
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     mode: Literal["agent", "demo"]
     scenarios: list[EvaluationCaseRef] = Field(min_length=1, max_length=64)
     agent: EvaluationAgentSpec
@@ -171,7 +220,9 @@ class EvaluationPlan(ReflectModel):
     seed: int = 20261212
     timeout_seconds: float = Field(default=180, gt=0, le=3600, allow_inf_nan=False)
     rate_card: EvaluationRateCard | None = None
-    delivery_scope: Literal["additional_scenario_guidance"] = "additional_scenario_guidance"
+    delivery_scope: Literal["additional_scenario_guidance", "additional_reflect_guidance"] = (
+        "additional_scenario_guidance"
+    )
 
     @model_validator(mode="after")
     def distinct_cases(self):
@@ -181,7 +232,27 @@ class EvaluationPlan(ReflectModel):
             raise ValueError("The reference runner must remain a demonstration")
         if self.rate_card and self.rate_card.model != self.agent.requested_model:
             raise ValueError("The rate card must name the requested model exactly")
+        if (self.method == "skill_mcp") != (self.treatment is not None):
+            raise ValueError("A skill MCP evaluation must bind one reviewed treatment")
+        if self.treatment:
+            object.__setattr__(self, "delivery_scope", "additional_reflect_guidance")
+        if len({receipt.id for receipt in self.acquisition}) != len(self.acquisition):
+            raise ValueError("Acquisition receipt IDs must be unique")
+        if self.max_invocations is not None and self.planned_invocations > self.max_invocations:
+            raise ValueError("The evaluation exceeds its invocation budget")
         return self
+
+    @property
+    def planned_invocations(self) -> int:
+        return len(self.scenarios) * self.repeats * 2 + sum(
+            receipt.invoked for receipt in self.acquisition
+        )
+
+    @property
+    def invocation_limit(self) -> int:
+        return (
+            self.max_invocations if self.max_invocations is not None else self.planned_invocations
+        )
 
     @property
     def plan_hash(self) -> str:
@@ -209,7 +280,11 @@ class EvaluationPlan(ReflectModel):
                             plan_hash=plan_hash,
                             scenario_hash=case.scenario_hash,
                             input_hash=case.input_hash,
-                            delivered_guidance_hash=case.guidance_hash
+                            delivered_guidance_hash=(
+                                self.treatment.content_hash
+                                if self.treatment
+                                else case.guidance_hash
+                            )
                             if variant == "guided"
                             else None,
                         )
@@ -233,7 +308,9 @@ class EvaluationAttempt(EvaluationAssignment):
         "acceptance_error",
     ] = "started"
     acceptance: Literal["passed", "failed", "unavailable"] = "unavailable"
-    delivery_scope: Literal["additional_scenario_guidance"] = "additional_scenario_guidance"
+    delivery_scope: Literal["additional_scenario_guidance", "additional_reflect_guidance"] = (
+        "additional_scenario_guidance"
+    )
     elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     check_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     total_elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)

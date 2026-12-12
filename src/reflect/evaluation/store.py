@@ -6,7 +6,12 @@ import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from reflect.evaluation.models import EvaluationAssignment, EvaluationAttempt, EvaluationPlan
+from reflect.evaluation.models import (
+    EvaluationAssignment,
+    EvaluationAttempt,
+    EvaluationPlan,
+    content_hash,
+)
 
 
 class EvaluationStore:
@@ -37,14 +42,19 @@ class EvaluationStore:
             conn.executescript("""
                 CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE attempts(id TEXT PRIMARY KEY,ordinal INTEGER NOT NULL UNIQUE,record_json TEXT NOT NULL);
+                CREATE TABLE invocation_reservations(id TEXT PRIMARY KEY,phase TEXT NOT NULL);
             """)
             conn.executemany(
                 "INSERT INTO metadata VALUES (?,?)",
                 [
-                    ("schema_version", "1"),
+                    ("schema_version", "2"),
                     ("plan", plan.model_dump_json()),
                     ("plan_hash", plan.plan_hash),
                 ],
+            )
+            conn.executemany(
+                "INSERT INTO invocation_reservations VALUES (?,?)",
+                [(item.id, item.kind) for item in plan.acquisition if item.invoked],
             )
             conn.commit()
         (store.root / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
@@ -53,8 +63,8 @@ class EvaluationStore:
     def read_plan(self) -> EvaluationPlan:
         with self._connection(readonly=True) as conn:
             metadata = dict(conn.execute("SELECT key,value FROM metadata"))
-        if metadata.get("schema_version") != "1":
-            raise ValueError("Unsupported evaluation evidence version")
+        if metadata.get("schema_version") != "2":
+            raise ValueError("Unsupported evaluation evidence version; run evaluate migrate first")
         plan = EvaluationPlan.model_validate_json(metadata.get("plan", "{}"))
         if plan.plan_hash != metadata.get("plan_hash"):
             raise ValueError(
@@ -63,13 +73,22 @@ class EvaluationStore:
         return plan
 
     def start_attempt(self, assignment: EvaluationAssignment) -> EvaluationAttempt:
-        if assignment not in self.read_plan().assignment_order:
+        plan = self.read_plan()
+        if assignment not in plan.assignment_order:
             raise ValueError("Attempt does not belong to this evaluation plan")
         attempt = EvaluationAttempt(
             **assignment.model_dump(),
+            delivery_scope=plan.delivery_scope,
             directory=f"trials/{assignment.ordinal:04d}-{assignment.scenario_id}-{assignment.variant}",
         )
         with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            count = conn.execute("SELECT COUNT(*) FROM invocation_reservations").fetchone()[0]
+            if count >= plan.invocation_limit:
+                raise ValueError("The invocation budget is exhausted")
+            conn.execute(
+                "INSERT INTO invocation_reservations VALUES (?, 'trial')", (assignment.id,)
+            )
             conn.execute(
                 "INSERT INTO attempts VALUES (?,?,?)",
                 (attempt.id, attempt.ordinal, attempt.model_dump_json()),
@@ -98,7 +117,8 @@ class EvaluationStore:
             conn.commit()
 
     def read_attempts(self) -> list[EvaluationAttempt]:
-        assignments = {item.id: item for item in self.read_plan().assignment_order}
+        plan = self.read_plan()
+        assignments = {item.id: item for item in plan.assignment_order}
         attempts = []
         with self._connection(readonly=True) as conn:
             for key, ordinal, raw in conn.execute(
@@ -113,6 +133,79 @@ class EvaluationStore:
                     for field, value in expected.model_dump().items()
                 ):
                     raise ValueError("Evaluation contains incompatible attempt evidence")
+                if attempt.delivery_scope != plan.delivery_scope:
+                    raise ValueError("Incompatible evaluation delivery scope")
                 attempt.validate_evidence()
                 attempts.append(attempt)
         return attempts
+
+    def invocation_count(self) -> int:
+        with self._connection(readonly=True) as conn:
+            return conn.execute("SELECT COUNT(*) FROM invocation_reservations").fetchone()[0]
+
+    def migrate(self) -> None:
+        """One-way schema 1 upgrade, preserving the entire original SQLite evidence."""
+        with self._connection(readonly=True) as conn:
+            metadata = dict(conn.execute("SELECT key,value FROM metadata"))
+            rows = conn.execute("SELECT id,ordinal,record_json FROM attempts").fetchall()
+            if metadata.get("schema_version") == "2":
+                return
+            if metadata.get("schema_version") != "1":
+                raise ValueError("Unsupported evaluation evidence version")
+            import json
+
+            original = json.loads(metadata["plan"])
+            if content_hash(original) != metadata["plan_hash"]:
+                raise ValueError("The original evaluation plan changed")
+            plan = EvaluationPlan.model_validate({**original, "schema_version": 2})
+            assignments = {item.id: item for item in plan.assignment_order}
+            attempts = []
+            for key, ordinal, raw in rows:
+                value = json.loads(raw)
+                if value.get("plan_hash") != metadata["plan_hash"]:
+                    raise ValueError("Incompatible original attempt plan")
+                value["plan_hash"] = plan.plan_hash
+                attempt = EvaluationAttempt.model_validate(value)
+                expected = assignments.get(key)
+                if (
+                    key != attempt.id
+                    or ordinal != attempt.ordinal
+                    or expected is None
+                    or any(
+                        getattr(attempt, name) != item
+                        for name, item in expected.model_dump().items()
+                    )
+                ):
+                    raise ValueError("Incompatible original attempt identity")
+                attempt.validate_evidence()
+                attempts.append(attempt)
+            backup = self.root / "evidence.schema1.sqlite3"
+            if backup.exists():
+                raise ValueError("A schema 1 backup already exists; inspect it before migrating")
+            with closing(sqlite3.connect(backup)) as target:
+                conn.backup(target)
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "CREATE TABLE invocation_reservations(id TEXT PRIMARY KEY,phase TEXT NOT NULL)"
+            )
+            conn.executemany(
+                "INSERT INTO invocation_reservations VALUES (?, 'trial')",
+                [(item.id,) for item in attempts],
+            )
+            conn.executemany(
+                "UPDATE attempts SET record_json=? WHERE id=?",
+                [(item.model_dump_json(), item.id) for item in attempts],
+            )
+            conn.executemany(
+                "INSERT OR REPLACE INTO metadata VALUES (?,?)",
+                [
+                    ("original_plan", metadata["plan"]),
+                    ("original_plan_hash", metadata["plan_hash"]),
+                    ("schema_version", "2"),
+                    ("plan", plan.model_dump_json()),
+                    ("plan_hash", plan.plan_hash),
+                ],
+            )
+            conn.commit()
+        (self.root / "plan.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
