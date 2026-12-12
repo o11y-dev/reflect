@@ -83,3 +83,17 @@ function loadControlledEvaluations(container, options){
   if (!container || !isLocalDashboard() || !reportSupportsServerFiltering() || isStaticDemo()) return;
   return new ControlledEvaluationPanel(container, options);
 }
+
+let impactEvaluationPanel;
+document.addEventListener('dashboard-route-changed', event => {
+  if (event.detail.tab === 'impact' && !impactEvaluationPanel) {
+    impactEvaluationPanel = loadControlledEvaluations(document.getElementById('impact-controlled-evaluations'));
+  } else if (event.detail.tab === 'impact') {
+    impactEvaluationPanel?.load();
+  } else if (impactEvaluationPanel) {
+    window.clearTimeout(impactEvaluationPanel.timer);
+  }
+});
+if (new URLSearchParams(window.location.search).get('tab') === 'impact') {
+  impactEvaluationPanel = loadControlledEvaluations(document.getElementById('impact-controlled-evaluations'));
+}

@@ -193,6 +193,7 @@ class BackendJobRunner:
         self.refresh_arguments = refresh_arguments
         self.refresh_interval = refresh_interval
         self.next_refresh = 0.0
+        self._scoped_native = False
         self._pool = None
         self._task = None
         self._stopping = False
@@ -205,6 +206,9 @@ class BackendJobRunner:
         self.jobs.initialize()
         from reflect.store.evaluations import EvaluationIndex
         EvaluationIndex(self.jobs.path).migrate()
+        self._scoped_native = EvaluationIndex(self.jobs.path).scoped_native()
+        if self._scoped_native:
+            self.next_refresh = float("inf")
         UserStateStore(self.jobs.path).initialize_authoring_preferences()
 
     async def start(self) -> None:
@@ -275,7 +279,8 @@ class BackendJobRunner:
                                             state=JobState.INTERRUPTED, error=str(exc))
             finally:
                 if not agent and job.kind in {"refresh", "publish"}:
-                    self.next_refresh = asyncio.get_running_loop().time() + self.refresh_interval
+                    self.next_refresh = (float("inf") if self._scoped_native else
+                                         asyncio.get_running_loop().time() + self.refresh_interval)
 
     async def close(self) -> None:
         self._stopping = True

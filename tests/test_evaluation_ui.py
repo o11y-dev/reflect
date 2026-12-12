@@ -30,7 +30,7 @@ assert.match(html,/session\/actual/); assert.doesNotMatch(html,/winner|ROI|confi
 """
     result = subprocess.run(
         [node, "-e", script],
-        input=json.dumps(source.read_text()),
+        input=json.dumps(source.read_text().split("let impactEvaluationPanel;")[0]),
         capture_output=True,
         text=True,
         timeout=10,
