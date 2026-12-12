@@ -195,3 +195,53 @@ def test_saved_skill_execution_requires_application_and_restores_its_package(app
     assert detail["report"]["pairs"]["both_accepted"] == 1
     package = project / ".agents/skills/check-boundaries/SKILL.md"
     assert package.read_text() == treatment.instructions
+
+
+def test_failed_preflight_exposes_error_and_allows_only_zero_attempt_retry(approved, monkeypatch):
+    from reflect.backend_runtime import _execute_job
+    from reflect.evaluation.agents import ReferenceAgent
+    from reflect.evaluation.runner import EvaluationRunner
+    from reflect.evaluation.scenarios import ScenarioCatalog
+    from reflect.evaluation.service import EvaluationService
+    from reflect.evaluation.store import EvaluationStore
+
+    db, app, candidate, _, version, project = approved
+    runner = bind_backend(monkeypatch, db)
+    service = EvaluationService(db)
+    agent = ReferenceAgent()
+    agent.spec.configuration["db_path"] = str(db)
+    plan = EvaluationRunner(ScenarioCatalog()).plan(
+        ["no-change"], agent, treatment=service.freeze_treatment(version, project)
+    )
+    store = EvaluationStore.create(project.parent / "retry-evidence", plan)
+    service.index.register(evaluation_id="retry", root=store.root, plan_hash=plan.plan_hash)
+
+    async def request(method, path, key=None):
+        client = BackendClient(await BackendLocator(db).ensure())
+        return await client.request(method, path, idempotency_key=key)
+
+    first = asyncio.run(request("POST", "/api/evaluations/retry/run", "first"))
+    runner.jobs.claim(first["job_id"], owner="fixture")
+    _execute_job(db, runner.jobs.path, first["job_id"], "fixture")
+    detail = asyncio.run(request("GET", "/api/evaluations/retry"))
+    assert detail["state"] == "failed" and "Apply" in detail["execution"]["error"]
+    assert store.read_attempts() == [] and store.invocation_count() == 0
+    assert (
+        asyncio.run(request("POST", "/api/evaluations/retry/run", "first"))["job_id"]
+        == first["job_id"]
+    )
+    with app.workflow_action(candidate, action_kind="apply") as workflows:
+        workflows.workflows.apply(candidate, project_root=project)
+    retry = asyncio.run(request("POST", "/api/evaluations/retry/run", "second"))
+    assert retry["job_id"] != first["job_id"]
+    assert (
+        asyncio.run(request("POST", "/api/evaluations/retry/run", "duplicate"))["job_id"]
+        == retry["job_id"]
+    )
+    execute_job(runner, retry["job_id"])
+    assert service.show("retry")["report"]["pairs"]["both_accepted"] == 1
+    assert (
+        asyncio.run(request("POST", "/api/evaluations/retry/run", "after"))["job_id"]
+        == retry["job_id"]
+    )
+    assert len(store.read_attempts()) == store.invocation_count() == 2

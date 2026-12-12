@@ -316,3 +316,64 @@ def test_internal_repository_aliases_become_regular_inputs_but_escapes_fail(tmp_
                 owner_id="unsafe",
             )
         ).prepare(case)
+
+
+def test_full_explanation_upgrades_matching_truncated_context_only():
+    from reflect.evaluation.native import inspect_codex_evidence
+
+    def call(tool, body):
+        return {
+            "type": "item.completed",
+            "item": {
+                "type": "mcp_tool_call",
+                "server": "reflect",
+                "tool": tool,
+                "result": {"structuredContent": body},
+            },
+        }
+
+    context = {
+        "task_run_id": "actual-task",
+        "runtime_session_id": "actual-thread",
+        "selected_skills": [
+            {
+                "version_id": "version",
+                "content_hash": "hash",
+                "instructions": "short",
+                "instructions_truncated": True,
+            }
+        ],
+    }
+    full = {
+        "found": True,
+        "kind": "skill_version",
+        "provenance": "reflect_skill_registry",
+        "entity": {
+            "version": {
+                "id": "version",
+                "content_hash": "hash",
+                "content_markdown": "full instructions",
+            },
+            "instructions_truncated": False,
+        },
+    }
+    events = [
+        {"type": "thread.started", "thread_id": "actual-thread"},
+        call("reflect_context", context),
+    ]
+
+    def inspect(items):
+        return inspect_codex_evidence(
+            "\n".join(map(json.dumps, items)), version_id="version", content_hash="hash"
+        )
+
+    assert inspect(events).delivery == "partial"
+    assert inspect(events + [call("reflect_explain", full)]).delivery == "delivered"
+    assert (
+        inspect(events + [call("reflect_explain", full), call("reflect_context", context)]).delivery
+        == "delivered"
+    )
+    full["entity"]["version"]["id"] = "other-version"
+    assert inspect(events + [call("reflect_explain", full)]).delivery == "partial"
+    full["entity"]["version"]["id"] = "version"
+    assert inspect([events[0], call("reflect_explain", full)]).delivery == "missing"

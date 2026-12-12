@@ -249,3 +249,25 @@ def test_setup_usage_is_separate_from_ongoing_cost_and_missing_stays_unknown(tmp
     assert result["variants"]["guided"]["total_tokens"] == 100
     assert result["treatment"]["version_id"] == "version"
     assert "/private" not in json.dumps(result) and "private instructions" not in json.dumps(result)
+
+
+def test_portable_report_retains_delivery_and_completion_independent_of_acceptance(tmp_path):
+    from reflect.evaluation.report import render_report
+
+    store = evidence(tmp_path, repeats=1, rates=False)
+    plan = store.read_plan()
+    other = EvaluationStore.create(tmp_path / "other", plan)
+    for assignment in plan.assignment_order:
+        for target, delivery in [(store, "missing"), (other, "delivered")]:
+            item = target.start_attempt(assignment)
+            item.status, item.exit_code, item.acceptance = "completed", 0, "passed"
+            item.delivery = delivery if assignment.variant == "guided" else "not_applicable"
+            item.completion_recorded = delivery == "delivered" and assignment.variant == "guided"
+            target.finish_attempt(item)
+    missing, delivered = report(store), report(other)
+    assert missing.pairs == delivered.pairs
+    assert delivered.model_dump()["lifecycle"]["guided"]["delivery"] == {"delivered": 1}
+    assert delivered.model_dump()["lifecycle"]["guided"]["completion_recorded"] == 1
+    for format in ("json", "html", "markdown"):
+        assert render_report(missing, format) != render_report(delivered, format)
+        assert "delivery" in render_report(delivered, format).lower()

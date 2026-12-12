@@ -13,6 +13,7 @@ from reflect.evaluation.models import (
     EvaluationAttempt,
     EvaluationCaseReport,
     EvaluationDistribution,
+    EvaluationLifecycleCoverage,
     EvaluationPairs,
     EvaluationPlan,
     EvaluationReport,
@@ -172,6 +173,15 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
     return EvaluationReport(
         reflect_version=plan.runner_version,
         method=plan.method,
+        lifecycle={
+            key: EvaluationLifecycleCoverage(
+                planned=planned_per_variant,
+                recorded=len(selected := [item for item in items if item.variant == key]),
+                delivery=dict(Counter(item.delivery for item in selected)),
+                completion_recorded=sum(item.completion_recorded for item in selected),
+            )
+            for key in keys
+        },
         setup=_setup(plan.acquisition, plan),
         setup_phases={
             kind: _setup([item for item in plan.acquisition if item.kind == kind], plan)
@@ -196,7 +206,7 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
         if plan.treatment
         else None,
         scope=(
-            "Baseline receives no additional Reflect guidance. Guided tasks use the frozen reviewed skill through real Reflect MCP; other provider context is unverified."
+            "Baseline assignments configure no additional Reflect guidance. Guided assignments configure the frozen reviewed skill and real Reflect MCP. Observed delivery and completion are reported separately from independent acceptance; other provider context is unverified."
             if plan.method == "skill_mcp"
             else "Baseline receives no additional scenario guidance from this runner; other provider context is unverified."
         ),
@@ -311,6 +321,10 @@ def _notes(report: EvaluationReport) -> list[str]:
             )
         notes.append(
             f"{key} recorded states: {dict(value.statuses)}. Known partial token sum {_number(value.known_tokens)}; known partial estimate {_number(value.known_cost_usd, '$')} (coverage {value.priced}/{value.planned})."
+        )
+    for key, coverage in report.lifecycle.items():
+        notes.append(
+            f"{key} Reflect MCP guidance delivery states: {coverage.delivery}; observed trial coverage {coverage.recorded}/{coverage.planned}; MCP completion recorded {coverage.completion_recorded}/{coverage.planned}. Delivery and completion claims do not establish adherence or correctness."
         )
     if report.treatment:
         notes.append(
