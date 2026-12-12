@@ -29,6 +29,6 @@ Model invocation budget including failure/interruption; frozen reviewed version 
 - [ ] GREEN product/browser tests, changelog; commit.
 ### 6. Installed validation, bounded live pilot, review and finish
 - [ ] Build/install wheel; installed desktop/mobile flow and all existing e2e checks.
-- [ ] Run selected GPT-6.3 source/discovery/trials within ten-invocation/180s limits; retain blocked/negative outcome without fallback or extra calls.
+- [ ] Run selected GPT-6.1 Sol source/discovery/trials within ten-invocation/180s limits; retain blocked/negative outcome without fallback or extra calls.
 - [ ] Full source suite, Ruff, release notes and fresh whole-change reviewer; fixes RED→GREEN; repeat required final gates only for new changes/failures.
 - [ ] Local commits, office roadmap and durable evidence; offer preview only, do not open/push/merge.

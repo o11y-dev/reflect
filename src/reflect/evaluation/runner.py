@@ -156,6 +156,20 @@ class EvaluationRunner:
             if ref.scenario_hash != cases[ref.id].scenario_hash:
                 raise ValueError("Scenario inputs changed after planning; create a new plan")
         store = EvaluationStore.create(output, plan)
+        return self._execute(plan, store, agent, cases)
+
+    def run_saved(self, store: EvaluationStore, agent: ExternalAgent) -> EvaluationStore:
+        plan = store.read_plan()
+        if store.read_attempts():
+            raise ValueError("This saved plan has already started; retain its partial results")
+        if plan.agent != agent.spec:
+            raise ValueError("The runner configuration changed after planning")
+        cases = {ref.id: self.catalog.get(ref.id) for ref in plan.scenarios}
+        if any(cases[ref.id].scenario_hash != ref.scenario_hash for ref in plan.scenarios):
+            raise ValueError("Scenario inputs changed after planning; create a new plan")
+        return self._execute(plan, store, agent, cases)
+
+    def _execute(self, plan, store, agent, cases):
         for assignment in plan.assignment_order:
             attempt = store.start_attempt(assignment)
             directory = store.root / attempt.directory
