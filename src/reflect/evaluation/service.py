@@ -78,6 +78,31 @@ class EvaluationService:
         ):
             raise ValueError("The reviewed treatment changed; create and review a new plan")
 
+    def validate_execution_treatment(self, treatment):
+        self.validate_treatment(treatment)
+        with self.application.read() as service:
+            applied = service.conn.execute(
+                "SELECT i.target_path,i.applied_hash FROM user_state.interventions i "
+                "JOIN user_state.workflow_versions v ON v.id=i.workflow_version_id "
+                "WHERE v.candidate_id=? AND i.status='active' ORDER BY i.created_at DESC LIMIT 1",
+                (treatment.candidate_id,),
+            ).fetchone()
+        target = (
+            Path(treatment.project_root)
+            / ".agents/skills"
+            / treatment.provenance["skill_slug"]
+            / "SKILL.md"
+        )
+        if (
+            not applied
+            or Path(applied[0]).resolve() != target.resolve()
+            or applied[1] != treatment.content_hash
+        ):
+            raise ValueError(
+                "Apply this exact reviewed skill to the pilot project before execution"
+            )
+        return target
+
     def create_plan(
         self,
         *,
@@ -191,10 +216,12 @@ class EvaluationService:
             )
         adapter.spec = plan.agent.model_copy(deep=True)
         if plan.treatment:
-            self.validate_treatment(plan.treatment)
+            self.validate_execution_treatment(plan.treatment)
         cycle_root = plan.agent.configuration.get("cycle_root")
 
         def before(assignment, prompt, directory, workspace):
+            if plan.treatment:
+                self.validate_execution_treatment(plan.treatment)
             if cycle_root:
                 CycleBudget(Path(cycle_root) / "budget.sqlite3").reserve(
                     f"{plan.plan_hash}:{assignment.id}", "trial"
@@ -203,9 +230,19 @@ class EvaluationService:
                 progress(f"Running {assignment.scenario_id} / {assignment.variant}")
 
         catalog_root = self.index.get(identity)["catalog_root"]
-        EvaluationRunner(
-            ScenarioCatalog(Path(catalog_root) if catalog_root else None), before_invocation=before
-        ).run_saved(store, adapter)
+        catalog = ScenarioCatalog(Path(catalog_root) if catalog_root else None)
+        try:
+            EvaluationRunner(catalog, before_invocation=before).run_saved(store, adapter)
+        finally:
+            # Baseline resets temporarily hide the applied package. Restore its reviewed
+            # deployment in the owned throwaway project, without changing trial evidence.
+            if plan.repository and plan.treatment:
+                from reflect.evaluation.workspace import RepositoryWorkspace
+
+                target = self.validate_execution_treatment(plan.treatment)
+                RepositoryWorkspace(plan.repository).prepare(catalog.get(plan.scenarios[-1].id))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(plan.treatment.instructions, encoding="utf-8")
         report = build_report(store)
         for fmt, suffix in [("json", "json"), ("markdown", "md"), ("html", "html")]:
             (store.root / f"report.{suffix}").write_text(

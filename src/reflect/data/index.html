@@ -6182,6 +6182,20 @@ function loadControlledEvaluations(container, options){
   if (!container || !isLocalDashboard() || !reportSupportsServerFiltering() || isStaticDemo()) return;
   return new ControlledEvaluationPanel(container, options);
 }
+
+let impactEvaluationPanel;
+document.addEventListener('dashboard-route-changed', event => {
+  if (event.detail.tab === 'impact' && !impactEvaluationPanel) {
+    impactEvaluationPanel = loadControlledEvaluations(document.getElementById('impact-controlled-evaluations'));
+  } else if (event.detail.tab === 'impact') {
+    impactEvaluationPanel?.load();
+  } else if (impactEvaluationPanel) {
+    window.clearTimeout(impactEvaluationPanel.timer);
+  }
+});
+if (new URLSearchParams(window.location.search).get('tab') === 'impact') {
+  impactEvaluationPanel = loadControlledEvaluations(document.getElementById('impact-controlled-evaluations'));
+}
 /* Skill evidence is loaded independently from package and installation detail. */
 function skillUsageGraphMarkup(payload) {
   const esc = escHtml;
@@ -10280,20 +10294,6 @@ function buildAchievements(){
     </div>
   `).join('') || '<div class="empty-note">No outcomes are available for the current selection.</div>';
 
-}
-
-let impactEvaluationPanel;
-document.addEventListener('dashboard-route-changed', event => {
-  if (event.detail.tab === 'impact' && !impactEvaluationPanel) {
-    impactEvaluationPanel = loadControlledEvaluations(document.getElementById('impact-controlled-evaluations'));
-  } else if (event.detail.tab === 'impact') {
-    impactEvaluationPanel?.load();
-  } else if (impactEvaluationPanel) {
-    window.clearTimeout(impactEvaluationPanel.timer);
-  }
-});
-if (new URLSearchParams(window.location.search).get('tab') === 'impact') {
-  impactEvaluationPanel = loadControlledEvaluations(document.getElementById('impact-controlled-evaluations'));
 }
 /* ════════════════════ ACTIVITY ════════════════════ */
 
