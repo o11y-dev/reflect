@@ -95,3 +95,42 @@ def test_context_pin_requires_registered_running_guided_assignment(approved):
         service.context_treatment(store.root, assignment.id, **{**kwargs, 'path': project.parent})
     with pytest.raises(ValueError, match='match'):
         service.context_treatment(store.root, assignment.id, **{**kwargs, 'runtime_session_id': ''})
+
+
+def test_zero_call_artifacts_do_not_wait_for_first_telemetry_publication(tmp_path, monkeypatch):
+    db = tmp_path / 'new.db'
+    bind_backend(monkeypatch, db)
+    async def create():
+        client = BackendClient(await BackendLocator(db).ensure())
+        return await client.request('POST', '/api/evaluations',
+                                    body={'demo': True, 'scenarios': ['no-change']})
+    detail = asyncio.run(create())
+    assert detail['state'] == 'planned' and detail['report']['recorded_attempts'] == 0
+    assert not db.exists()
+
+
+def test_private_pilot_backend_never_enables_global_native_refresh(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from reflect.backend_runtime import action_store_path
+    from reflect.store.evaluations import EvaluationIndex
+    db = tmp_path / 'private.db'
+    index = EvaluationIndex(action_store_path(db))
+    index.migrate()
+    index.mark_scoped_native()
+    seen = []
+    class Daemon:
+        def __init__(self, config, **kwargs):
+            seen.append(config)
+        def status(self):
+            return SimpleNamespace(running=False)
+        def start(self):
+            return 123, True
+    async def ready(*args):
+        pass
+    monkeypatch.setattr('reflect.report_server.ReportServerDaemon', Daemon)
+    monkeypatch.setattr('reflect.backend_lifecycle.instance_token', lambda path: 'private')
+    monkeypatch.setattr(BackendLocator, '_await_identity', ready)
+    BackendLocator(db)._ensure_locked()
+    assert seen[0].otlp_traces == Path('/dev/null') and seen[0].refresh

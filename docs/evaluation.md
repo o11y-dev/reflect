@@ -142,7 +142,7 @@ Ctrl-C terminates the current process group and preserves an interrupted attempt
 
 The historical Reflect pilot adds the missing discovery/reuse cycle. It uses three source tasks and three distinct held-out tasks from a frozen Reflect revision. Both arms see the same public requirements and checks. The isolated project is reset to the same path between sessions, with a fresh Git snapshot and no source history or remotes. Your source checkout remains the input to the snapshot.
 
-Use the installed package and an authenticated native Codex CLI. Keep the output outside the source checkout. The default database is a private sibling of the output directory; use that same database for every following command.
+Use the installed package and an authenticated native Codex CLI. Keep the output outside the source checkout. The default database is a private sibling of the output directory. A CLI pilot requires a dedicated database and persists a scoped-only refresh policy across backend restarts; use that same database for every following command.
 
 ```bash
 reflect evaluate pilot prepare --source-root /path/to/reflect \

@@ -65,7 +65,11 @@ class BackendLocator:
                 with socket.socket() as probe:
                     probe.bind(('127.0.0.1', 0))
                     port = probe.getsockname()[1]
+            from reflect.backend_runtime import action_store_path
+            from reflect.store.evaluations import EvaluationIndex
+            scoped_native = EvaluationIndex(action_store_path(self.db_path)).scoped_native()
             daemon = ReportServerDaemon(ReportServerConfig(port=port, db_path=self.db_path,
+                                                          otlp_traces=Path(os.devnull) if scoped_native else None,
                                                           refresh=True, open_browser=False),
                                         state_dir=self.directory)
             status = daemon.status()
