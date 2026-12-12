@@ -16,6 +16,8 @@ from reflect.evaluation.models import (
     EvaluationPairs,
     EvaluationPlan,
     EvaluationReport,
+    EvaluationSetup,
+    EvaluationTreatmentSummary,
     EvaluationVariant,
     content_hash,
 )
@@ -121,6 +123,28 @@ def _public_label(value: str | None) -> str | None:
     return value
 
 
+def _setup(receipts, plan) -> EvaluationSetup:
+    receipts = [item for item in receipts if item.invoked]
+    tokens = [item.usage.total_tokens for item in receipts if item.usage.total_tokens is not None]
+    costs = [
+        _estimate(item, plan)
+        for item in receipts
+        if plan.rate_card and item.requested_model == plan.rate_card.model
+    ]
+    known_costs = [item for item in costs if item is not None]
+    return EvaluationSetup(
+        planned=len(receipts),
+        usage_known=len(tokens),
+        known_tokens=sum(tokens) if tokens else None,
+        total_tokens=sum(tokens) if receipts and len(tokens) == len(receipts) else None,
+        priced=len(known_costs),
+        known_cost_usd=sum(known_costs) if known_costs else None,
+        total_cost_usd=sum(known_costs) if receipts and len(known_costs) == len(receipts) else None,
+        statuses=dict(Counter(item.status for item in receipts)),
+        seconds=_distribution([item.elapsed_seconds for item in receipts]),
+    )
+
+
 def build_report(store: EvaluationStore) -> EvaluationReport:
     plan, items = store.read_plan(), store.read_attempts()
     keys = ("baseline",) if plan.design == "source" else ("baseline", "guided")
@@ -147,6 +171,35 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
     planned_pairs = 0 if plan.design == "source" else planned_per_variant
     return EvaluationReport(
         reflect_version=plan.runner_version,
+        method=plan.method,
+        setup=_setup(plan.acquisition, plan),
+        setup_phases={
+            kind: _setup([item for item in plan.acquisition if item.kind == kind], plan)
+            for kind in ("source", "discovery")
+        },
+        treatment=EvaluationTreatmentSummary(
+            **plan.treatment.model_dump(
+                include={
+                    "skill_id",
+                    "version_id",
+                    "candidate_id",
+                    "revision_hash",
+                    "content_hash",
+                    "discovery_receipt_id",
+                }
+            ),
+            snapshot_hash=plan.treatment.snapshot_hash,
+            source_session_ids=sorted(
+                {value for receipt in plan.acquisition for value in receipt.session_ids}
+            ),
+        )
+        if plan.treatment
+        else None,
+        scope=(
+            "Baseline receives no additional Reflect guidance. Guided tasks use the frozen reviewed skill through real Reflect MCP; other provider context is unverified."
+            if plan.method == "skill_mcp"
+            else "Baseline receives no additional scenario guidance from this runner; other provider context is unverified."
+        ),
         mode=plan.mode,
         design=plan.design,
         plan_hash=plan.plan_hash,
@@ -259,6 +312,13 @@ def _notes(report: EvaluationReport) -> list[str]:
         notes.append(
             f"{key} recorded states: {dict(value.statuses)}. Known partial token sum {_number(value.known_tokens)}; known partial estimate {_number(value.known_cost_usd, '$')} (coverage {value.priced}/{value.planned})."
         )
+    if report.treatment:
+        notes.append(
+            f"Reviewed skill {report.treatment.skill_id}; version {report.treatment.version_id}; content SHA256 {report.treatment.content_hash}; discovery receipt {report.treatment.discovery_receipt_id or 'unavailable'}."
+        )
+    notes.append(
+        f"Source/discovery setup (separate from ongoing task costs): {report.setup.planned} invocations; usage coverage {report.setup.usage_known}/{report.setup.planned}; total tokens {_number(report.setup.total_tokens)}; estimate {_number(report.setup.total_cost_usd, '$')}; known partial estimate {_number(report.setup.known_cost_usd, '$')}. MCP overhead is included in each native task's duration and usage, never added twice."
+    )
     if report.rate_card:
         notes.append(
             "Quoted USD / million tokens: "

@@ -184,3 +184,68 @@ def test_rate_card_requires_real_finite_nonnegative_rates(value):
             output_per_million=0,
             source="quote",
         )
+
+
+def test_setup_usage_is_separate_from_ongoing_cost_and_missing_stays_unknown(tmp_path):
+    from hashlib import sha256
+
+    from reflect.evaluation.models import AcquisitionReceipt, EvaluationTreatment
+
+    agent = ExternalAgent(["unused"], model="test-model")
+    treatment = EvaluationTreatment(
+        skill_id="skill",
+        version_id="version",
+        candidate_id="candidate",
+        revision_hash="revision",
+        content_hash=sha256(b"private instructions").hexdigest(),
+        instructions="private instructions",
+        project_root="/private/project",
+        review={"status": "approved"},
+    )
+    acquisition = [
+        AcquisitionReceipt(
+            id="source",
+            kind="source",
+            status="failed",
+            requested_model="test-model",
+            configuration_hash="config",
+            evidence_hash="evidence",
+            prompt_hash="prompt",
+            usage=EvaluationUsage(
+                input_tokens=20, cached_input_tokens=5, output_tokens=10, complete=True
+            ),
+        ),
+        AcquisitionReceipt(
+            id="discovery",
+            kind="discovery",
+            status="failed",
+            requested_model="test-model",
+            configuration_hash="config",
+            evidence_hash="evidence",
+            prompt_hash="prompt",
+        ),
+    ]
+    plan = EvaluationRunner(ScenarioCatalog()).plan(
+        ["no-change"],
+        agent,
+        treatment=treatment,
+        acquisition=acquisition,
+        rate_card=EvaluationRateCard(
+            model="test-model",
+            input_per_million=1,
+            cached_input_per_million=0.25,
+            output_per_million=2,
+            source="quote",
+        ),
+    )
+    store = EvaluationStore.create(tmp_path / "setup", plan)
+    for assignment in plan.assignment_order:
+        record(store, assignment, tokens=100)
+    result = report(store).model_dump()
+    assert result["schema_version"] == 2
+    assert result["setup"]["planned"] == 2 and result["setup"]["usage_known"] == 1
+    assert result["setup"]["known_tokens"] == 30 and result["setup"]["total_cost_usd"] is None
+    assert result["setup"]["known_cost_usd"] == pytest.approx(0.00003625)
+    assert result["variants"]["guided"]["total_tokens"] == 100
+    assert result["treatment"]["version_id"] == "version"
+    assert "/private" not in json.dumps(result) and "private instructions" not in json.dumps(result)

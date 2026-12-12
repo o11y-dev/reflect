@@ -49,7 +49,7 @@ reflect evaluate report ./reflect-demo --format markdown
 The demo makes no model calls and applies identical reference repairs to both
 variants. It demonstrates the workflow, not a measured benefit. See the
 [engineer quickstart and team pilot](docs/evaluation.md) for bounded live trials,
-custom cases and portable reports.
+custom cases, portable reports and the connected Codex → discovery → reviewed skill → held-out evaluation cycle. The connected pilot defaults to GPT-6.1 Sol with a ten-invocation cap.
 
 ## Quick Start
 
