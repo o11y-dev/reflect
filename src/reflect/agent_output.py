@@ -68,3 +68,19 @@ def decode_codex_output(stdout: str, *, strict_jsonl: bool = False) -> CodexOutp
             ):
                 result.message = item["text"]
     return result
+
+
+def native_usage_counters(decoded: CodexOutput) -> tuple[dict[str, int | None], bool]:
+    """Sum complete per-turn counters without zero-filling missing buckets."""
+    values = {}
+    for key in ("input_tokens", "cached_input_tokens", "output_tokens"):
+        counters = [row.get(key) if isinstance(row, dict) else None for row in decoded.turn_usages]
+        values[key] = (
+            sum(counters)
+            if counters and all(type(value) is int and value >= 0 for value in counters)
+            else None
+        )
+    consistent = all(value is not None for value in values.values()) and all(
+        row["cached_input_tokens"] <= row["input_tokens"] for row in decoded.turn_usages
+    )
+    return values, consistent

@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from reflect.heuristics import GROUPING_BASIS
 from reflect.schema.base import ReflectModel
@@ -419,6 +419,8 @@ class SkillRecord(ReflectModel):
 
 
 class SkillVersionRecord(ReflectModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     id: str
     skill_id: str
     version: int = Field(ge=1)

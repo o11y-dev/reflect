@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from collections.abc import Callable
 from contextlib import closing
 from importlib import resources
@@ -31,6 +30,9 @@ class DiscoveryArguments(JobArguments):
     project_root: str
     period: Literal['day', 'week', 'month', 'all'] = 'week'
     refresh: bool = False
+    model: str | None = None
+    timeout_seconds: float = Field(default=180, gt=0, le=1800)
+    receipt_id: str | None = None
     otlp_traces: str | None = None
     sessions_dir: str | None = None
     spans_dir: str | None = None
@@ -154,11 +156,27 @@ def execute_agent_job(
     # No DB transaction or generation lease is held while the external agent runs.
     if progress:
         progress('authoring')
+    from reflect.evaluation.agents import CodexAgent
+    from reflect.evaluation.discovery import DiscoveryInvocation
+    from reflect.store.evaluations import EvaluationIndex
+    index = EvaluationIndex(application.user_state.path)
+    index.migrate()
+    model = arguments.get('model')
+    if model and agent != 'codex':
+        raise ValueError('Explicit authoring model selection is currently supported for Codex')
+    command = [agent, *capability.skill_cli_flags]
+    if model:
+        command = CodexAgent(model).spec.command
+        command[command.index('workspace-write')] = 'read-only'
+    invocation = DiscoveryInvocation(index, root=db_path.with_name(db_path.name + '.authoring'),
+        requested_model=model,timeout_seconds=arguments.get('timeout_seconds',180),
+        receipt_id=arguments.get('receipt_id'))
     try:
-        result = subprocess.run([agent, *capability.skill_cli_flags, prompt], capture_output=True,
-                                text=True, timeout=1800, check=False, cwd=project_root)
+        result = invocation.run(command,prompt=prompt,evidence=discovery_packet,cwd=project_root,
+            bounded=bool(model),output_format=capability.skill_cli_output)
     except OSError as exc:
         raise RuntimeError(f"Could not run agent CLI '{agent}': {exc}") from exc
+    outcome['discovery_receipt_id'] = invocation.receipt.id
     if result.returncode:
         error = (result.stderr or result.stdout or '(no output)').strip()
         if len(error) > 1500:
@@ -192,6 +210,7 @@ def execute_agent_job(
         outcome['drafts'] = [{'candidate_id': candidate_id, 'skill_id': skill.id, 'title': candidate.title,
                               'status': candidate.status.value}
             for candidate_id, skill in zip(ids, skills, strict=True) if (candidate := service.workflows.show(candidate_id))]
+    index.link_discovery(ids, invocation.receipt.id)
     return {**outcome, 'candidate_ids': ids, 'skill_ids': [skill.id for skill in skills],
             'reason': None if ids else 'Eligible evidence is already covered by existing workflows'}
 
