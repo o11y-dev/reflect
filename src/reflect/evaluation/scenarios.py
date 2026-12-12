@@ -35,7 +35,8 @@ class ScenarioCatalog:
                 total += size
                 if size > 1024 * 1024 or total > 16 * 1024 * 1024 or len(result) >= 512:
                     raise ValueError("Scenario pack exceeds the file or size limit")
-                result[path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8")
+                with path.open(encoding="utf-8", newline="") as source:
+                    result[path.relative_to(root).as_posix()] = source.read()
         return result
 
     def list(self) -> list[Scenario]:

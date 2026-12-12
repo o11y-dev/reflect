@@ -9,5 +9,6 @@
   "value_question": "Does an edge-case verification routine improve accepted changes rather than just happy-path completion?",
   "editable_paths": [
     "solution.py"
-  ]
+  ],
+  "acceptance_protocol": "unittest_receipt"
 }

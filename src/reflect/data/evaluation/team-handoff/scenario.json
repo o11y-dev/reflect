@@ -9,5 +9,6 @@
   "value_question": "Does a reusable handoff procedure help an engineer preserve project conventions and compatibility?",
   "editable_paths": [
     "events.py"
-  ]
+  ],
+  "acceptance_protocol": "unittest_receipt"
 }

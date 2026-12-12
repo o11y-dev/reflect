@@ -35,14 +35,14 @@ class CodexOutput:
         return self.turn_usages[-1] if self.turn_usages else None
 
 
-def decode_codex_output(stdout: str) -> CodexOutput:
+def decode_codex_output(stdout: str, *, strict_jsonl: bool = False) -> CodexOutput:
     result = CodexOutput()
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             prefix = re.match(r'^\s*\{\s*"type"\s*:\s*"([^"]+)"', line)
-            if prefix and prefix[1] in _NATIVE_EVENTS:
+            if (strict_jsonl and line.strip()) or (prefix and prefix[1] in _NATIVE_EVENTS):
                 result.truncated = True
             continue
         kind = event.get("type") if isinstance(event, dict) else None

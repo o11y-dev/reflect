@@ -66,7 +66,7 @@ reflect evaluate run --agent external --runner-config ./runner.json \
   --scenario no-change --output ./external-pilot
 ```
 
-There is no shell interpolation. Configure isolation, noninteractive execution and model selection in your adapter. External configuration is unverified. Inherited environment/authentication is available to the selected process; it is not copied into reports. Plain output provides no supported usage counts. Use `codex_jsonl` only for an adapter that actually emits Codex's native turn/completion/usage protocol; those counters are labelled external-reported in private evidence. A JSON answer claiming success never replaces acceptance.
+There is no shell interpolation. Configure isolation, noninteractive execution and model selection in your adapter. External configuration is unverified. Filesystem guards check the workspace identity, links, protected files, unreadable paths and unexpected trial-directory writes. They are not an OS sandbox: a malicious external command can write elsewhere on your machine. Use trusted commands and configure their own containment. Inherited environment/authentication is available to the selected process; it is not copied into reports. Plain output provides no supported usage counts. Use `codex_jsonl` only for an adapter that actually emits Codex's native turn/completion/usage protocol; those counters are labelled external-reported in private evidence. A JSON answer claiming success never replaces acceptance.
 
 ## Optional explicit cost estimates
 
@@ -102,7 +102,7 @@ A tie can mean the common task was already sufficient. A negative result can mea
 
 Choose one recurring problem from reviewed work, such as changing the wrong layer or missing a security edge case. Agree on acceptance and the reusable procedure before running. Keep requirements and initial files identical across variants; do not hide a needed policy from baseline. Choose a model, deadline, repetitions, seed and pricing assumptions your team can afford. Set a concrete adoption criterion, for example: all mandatory security cases pass, with no loss of acceptance and acceptable resource cost on the selected cases.
 
-Run the packaged demo together first, then a small live case. Inspect the paired outcomes and failures together. Share `report.html`, `report.md` or `report.json`, which contain aggregate outcomes, case metadata and hashes. Review your custom case titles/value questions and model names before sharing; those are intentionally public report metadata. Keep the whole experiment directory private: SQLite, prompts, workspaces and agent/check logs are local audit material. No upload happens automatically.
+Run the packaged demo together first, then a small live case. Inspect the paired outcomes and failures together. Share `report.html`, `report.md` or `report.json`, which contain aggregate outcomes, case metadata and hashes. Review your custom case titles/value questions and model names before sharing; those are intentionally public report metadata. Fields containing recognizable absolute local paths are replaced with a hash label. Keep the whole experiment directory private: SQLite, prompts, workspaces and agent/check logs are local audit material. No upload happens automatically.
 
 Adapt a trusted local pack when you need realistic team tasks. Copy a packaged case directory from `reflect/data/evaluation/` in the installed distribution. A pack can be one case or a directory of case directories:
 
@@ -126,12 +126,14 @@ reflect evaluate --scenario-dir ./my-pack run --model YOUR_MODEL \
 
 When copying a built-in case, update its manifest `id` to `my-case`, title and value question, then adapt its public task, workspace, guidance, reference and checker together. Run the demo to verify the reference passes before spending live-agent calls.
 
+The optional manifest `acceptance_protocol` defaults to `exit_code`, preserving the custom checker contract below. Built-in cases use `unittest_receipt`: the runner supplies `argv[2]` for a small JSON receipt written only after a nonempty unittest suite finishes (`{"passed": true, "tests_run": N}`). A missing receipt is an acceptance error; an early zero exit cannot establish success. Keep this protocol when adapting a built-in oracle, or explicitly choose `exit_code` for your own trusted checker.
+
 Custom acceptance code is trusted local Python, executed after the agent with a restricted environment, not a sandbox for hostile code. It must exit zero only for acceptance and import submitted modules explicitly from `argv[1]` (Python runs with `-I -B`). Keep every reference change within `editable_paths`; all other public files must remain identical. Files must be UTF-8, regular, relative, without links or `.git` paths; bounded pack sizes prevent accidental giant imports. The six built-in starter/reference tests show the expected pack contract.
 
 Change one guidance procedure at a time. Compare the per-case evidence, improve the procedure and run a new experiment directory. No resuming or pooling incompatible experiments is supported. Preserve negative/control cases as well as successful examples; team adoption should remain a reviewable decision, not an automatically generated ranking of engineers.
 
 ## Evidence and recovery
 
-Each output owns `plan.json`, `evidence.sqlite3`, `trials/` and three reports. SQLite schema 1 is separate from Reflect's normal telemetry database; commands do not start its backend or modify production guidance assessments. A plan hash fixes adapter settings, case/input/guidance versions and order. Changed or incompatible evidence is rejected when reading.
+Each output owns `plan.json`, `evidence.sqlite3`, `trials/` and three reports. SQLite schema 1 is separate from Reflect's normal telemetry database; commands do not start its backend or modify production guidance assessments. The original runner version is retained when reports are regenerated. A plan hash fixes adapter settings, case/input/guidance versions and order. Changed or incompatible evidence is rejected when reading.
 
 Ctrl-C terminates the current process group and preserves an interrupted attempt. A crash can leave a started record; it remains unknown. Regenerate a partial report with `reflect evaluate report OUTPUT`. Existing directories and export files are never overwritten. Choose a new output for a rerun. Agent and acceptance stdout/stderr retention is bounded to 2 MiB each. Keep private logs if you need to diagnose a failure; reports never reproduce them.

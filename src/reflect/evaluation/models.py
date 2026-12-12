@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from reflect.schema.base import ReflectModel
 
@@ -31,6 +32,8 @@ def relative_path(value: str) -> str:
 
 
 class Scenario(ReflectModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     schema_version: Literal[1] = 1
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
     title: str = Field(min_length=1)
@@ -42,6 +45,7 @@ class Scenario(ReflectModel):
     files: dict[str, str]
     reference_files: dict[str, str]
     oracle: str = Field(min_length=1)
+    acceptance_protocol: Literal["exit_code", "unittest_receipt"] = "exit_code"
 
     @field_validator("editable_paths")
     @classmethod
@@ -116,6 +120,8 @@ class EvaluationRateCard(ReflectModel):
 
 
 class EvaluationAgentSpec(ReflectModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     kind: Literal["codex", "external", "reference"]
     command: list[str]
     requested_model: str | None = None
@@ -156,6 +162,7 @@ class EvaluationAssignment(ReflectModel):
 
 
 class EvaluationPlan(ReflectModel):
+    runner_version: str = Field(default_factory=lambda: version("o11y-reflect"))
     schema_version: Literal[1] = 1
     mode: Literal["agent", "demo"]
     scenarios: list[EvaluationCaseRef] = Field(min_length=1, max_length=64)
@@ -211,6 +218,8 @@ class EvaluationPlan(ReflectModel):
 
 
 class EvaluationAttempt(EvaluationAssignment):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     directory: str
     status: Literal[
         "started",
@@ -232,6 +241,30 @@ class EvaluationAttempt(EvaluationAssignment):
     usage: EvaluationUsage = Field(default_factory=EvaluationUsage)
     reason: str = ""
     guard_violations: list[str] = Field(default_factory=list)
+
+    def validate_evidence(self) -> None:
+        relative_path(self.directory)
+        inconsistent = (
+            (
+                self.status == "completed"
+                and (self.exit_code != 0 or self.acceptance == "unavailable")
+            )
+            or (self.status != "completed" and self.acceptance != "unavailable")
+            or (bool(self.guard_violations) != (self.status == "guard_failed"))
+            or (
+                self.status == "started"
+                and (
+                    self.exit_code is not None
+                    or self.elapsed_seconds is not None
+                    or self.check_seconds is not None
+                    or self.total_elapsed_seconds is not None
+                    or self.usage != EvaluationUsage()
+                    or self.reason
+                )
+            )
+        )
+        if inconsistent:
+            raise ValueError("Inconsistent evaluation attempt state")
 
     @property
     def accepted(self) -> bool | None:
