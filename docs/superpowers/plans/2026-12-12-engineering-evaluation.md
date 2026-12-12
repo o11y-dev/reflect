@@ -77,12 +77,12 @@
 
 **Interfaces:** `build_report(store: EvaluationStore) -> EvaluationReport`; `render_report(report: EvaluationReport, format: Literal['json','markdown','html']) -> str`. Reports consume only SQLite evidence. Optional `EvaluationRateCard` maps inclusive input/cached input/output into `calculate_cost(..., aliases={})` with explicit rate provenance.
 
-- [ ] Write failing tests that retain all failed/unknown attempts, compute complete-only pair counts, preserve zero cost/tokens, withhold cost per accepted task for any unknown cost or zero accepted tasks, and refuse incompatible pair manifests. Pin the example where 30% cheaper runs but 2/5 accepted tasks cost 75% more per accepted task.
-- [ ] Write `test_team_renderers_exclude_paths_prompts_and_output` and `test_partial_experiment_stays_partial`. Insert distinctive local paths, output text and unknown counters; assert aggregate HTML/Markdown omit them and incomplete attempts never become successful zeros.
-- [ ] Implement per-case variant counts, paired acceptance table, measured duration distributions, usage/estimate coverage and failure-inclusive cost. Aggregate equally by task case and show the selected-case scope. No benefit score, invented uncertainty percentage or automatic winner.
-- [ ] Implement portable HTML using the current palette and readable responsive tables; include simulation banner and version/source details.
-- [ ] Run report tests, lint and a generated report parse/readback.
-- [ ] Commit the shared read models and report renderers.
+- [x] Write failing tests that retain all failed/unknown attempts, compute complete-only pair counts, preserve zero cost/tokens, withhold cost per accepted task for any unknown cost or zero accepted tasks, and refuse incompatible pair manifests. Pin the example where 30% cheaper runs but 2/5 accepted tasks cost 75% more per accepted task.
+- [x] Write `test_team_renderers_exclude_paths_prompts_and_output` and `test_partial_experiment_stays_partial`. Insert distinctive local paths, output text and unknown counters; assert aggregate HTML/Markdown omit them and incomplete attempts never become successful zeros.
+- [x] Implement per-case variant counts, paired acceptance table, measured duration distributions, usage/estimate coverage and failure-inclusive cost. Aggregate equally by task case and show the selected-case scope. No benefit score, invented uncertainty percentage or automatic winner.
+- [x] Implement portable HTML using the current palette and readable responsive tables; include simulation banner and version/source details.
+- [x] Run report tests, lint and a generated report parse/readback.
+- [x] Commit the shared read models and report renderers.
 
 ### Task 4: Engineer/team commands, documentation and installed validation
 
