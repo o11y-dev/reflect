@@ -9,7 +9,7 @@ from reflect.evaluation.models import EvaluationAgentSpec, EvaluationUsage, Scen
 
 
 def usage_from_codex(stdout: str) -> EvaluationUsage:
-    decoded = decode_codex_output(stdout)
+    decoded = decode_codex_output(stdout, strict_jsonl=True)
     values = {}
     for key in ("input_tokens", "cached_input_tokens", "output_tokens"):
         counters = [row.get(key) if isinstance(row, dict) else None for row in decoded.turn_usages]
@@ -24,7 +24,7 @@ def usage_from_codex(stdout: str) -> EvaluationUsage:
         and not decoded.failed
         and not decoded.truncated
         and all(value is not None for value in values.values())
-        and values["cached_input_tokens"] <= values["input_tokens"]
+        and all(row["cached_input_tokens"] <= row["input_tokens"] for row in decoded.turn_usages)
     )
     return EvaluationUsage(
         **values, complete=complete, provenance="codex_jsonl" if decoded.native else "not_reported"

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import functools
 import json
-import sqlite3
 from pathlib import Path
 from typing import Literal
 
 import click
+from pydantic import ConfigDict
 
 from reflect.evaluation.agents import CodexAgent, ExternalAgent, ReferenceAgent
 from reflect.evaluation.models import EvaluationRateCard
@@ -20,6 +20,8 @@ from reflect.schema.base import ReflectModel
 
 
 class ExternalRunnerConfig(ReflectModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     command: list[str]
     model: str | None = None
     output_format: Literal["plain", "codex_jsonl"] = "plain"
@@ -30,7 +32,7 @@ def _errors(fn):
     def wrapped(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except (OSError, ValueError, sqlite3.Error) as exc:
+        except (OSError, ValueError) as exc:
             raise click.ClickException(str(exc)) from exc
 
     return wrapped

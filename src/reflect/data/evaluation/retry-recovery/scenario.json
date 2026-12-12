@@ -9,5 +9,6 @@
   "value_question": "Does a diagnose-before-retry routine reduce wasted attempts while preserving correct configuration behavior?",
   "editable_paths": [
     "solution.py"
-  ]
+  ],
+  "acceptance_protocol": "unittest_receipt"
 }

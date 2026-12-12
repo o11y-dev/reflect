@@ -90,9 +90,9 @@
 
 **Interfaces:** `reflect evaluate list|show|plan|run|demo|report`. `run` requires case/model/adapter settings and a new output directory; `demo` defaults to all six cases with simulation tagging. `report` supports JSON, Markdown and HTML. Local commands do not start the telemetry backend.
 
-- [ ] Write failing CLI tests for list/show help, plan with zero invocations, missing model or runner, refusing overwrite, custom scenario packs, and demo/report output. Verify the exact documented quickstart commands work.
-- [ ] Register the thin command and package every scenario asset. Add the engineer quickstart, a team pilot playbook and interpretation examples, including neutral/negative and incomplete results.
-- [ ] Build the wheel, install it into the isolated validation environment, run all packaged scenarios via demo, regenerate all report formats, and inspect desktop/mobile HTML. Verify local paths/raw logs are absent, native counters unknown remain unknown, and no network assets are required.
-- [ ] Run focused suites, full `pytest -q --no-cov`, Ruff and release notes for 0.9.8. Keep enough temporary disk space for the existing publication reserve; retain logs/screenshots, remove completed test databases when needed.
-- [ ] Obtain fresh whole-change code review using the requesting-code-review skill; reproduce/fix important findings, rerun affected checks and complete the required final gates.
-- [ ] Commit the finished feature locally. Update the office roadmap and final implementation evidence; offer a preview without opening a browser unless requested.
+- [x] Write failing CLI tests for list/show help, plan with zero invocations, missing model or runner, refusing overwrite, custom scenario packs, and demo/report output. Verify the exact documented quickstart commands work.
+- [x] Register the thin command and package every scenario asset. Add the engineer quickstart, a team pilot playbook and interpretation examples, including neutral/negative and incomplete results.
+- [x] Build the wheel, install it into the isolated validation environment, run all packaged scenarios via demo, regenerate all report formats, and inspect desktop/mobile HTML. Verify local paths/raw logs are absent, native counters unknown remain unknown, and no network assets are required.
+- [x] Run focused suites, full `pytest -q --no-cov`, Ruff and release notes for 0.9.8. Keep enough temporary disk space for the existing publication reserve; retain logs/screenshots, remove completed test databases when needed.
+- [x] Obtain fresh whole-change code review using the requesting-code-review skill; reproduce/fix important findings, rerun affected checks and complete the required final gates.
+- [x] Commit the finished feature locally. Update the office roadmap and final implementation evidence; offer a preview without opening a browser unless requested.
