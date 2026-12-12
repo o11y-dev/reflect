@@ -80,3 +80,163 @@ class Scenario(ReflectModel):
             target = workspace / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
+
+
+class EvaluationUsage(ReflectModel):
+    input_tokens: int | None = Field(default=None, ge=0, strict=True)
+    cached_input_tokens: int | None = Field(default=None, ge=0, strict=True)
+    output_tokens: int | None = Field(default=None, ge=0, strict=True)
+    complete: bool = False
+    provenance: str = "not_reported"
+
+    @model_validator(mode="after")
+    def consistent_complete_usage(self):
+        if self.complete and (
+            self.input_tokens is None
+            or self.cached_input_tokens is None
+            or self.output_tokens is None
+            or self.cached_input_tokens > self.input_tokens
+        ):
+            raise ValueError("Complete usage requires consistent native counters")
+        return self
+
+    @property
+    def total_tokens(self) -> int | None:
+        if not self.complete or self.input_tokens is None or self.output_tokens is None:
+            return None
+        return self.input_tokens + self.output_tokens
+
+
+class EvaluationRateCard(ReflectModel):
+    model: str = Field(min_length=1)
+    input_per_million: float = Field(ge=0, allow_inf_nan=False)
+    cached_input_per_million: float = Field(ge=0, allow_inf_nan=False)
+    output_per_million: float = Field(ge=0, allow_inf_nan=False)
+    source: str = Field(min_length=1)
+
+
+class EvaluationAgentSpec(ReflectModel):
+    kind: Literal["codex", "external", "reference"]
+    command: list[str]
+    requested_model: str | None = None
+    output_format: Literal["plain", "codex_jsonl"] = "plain"
+    isolation: list[str] = Field(default_factory=list)
+
+
+class EvaluationCaseRef(ReflectModel):
+    id: str
+    title: str
+    value_question: str
+    scenario_hash: str
+    input_hash: str
+    guidance_hash: str
+
+    @classmethod
+    def from_scenario(cls, case: Scenario) -> EvaluationCaseRef:
+        return cls(
+            id=case.id,
+            title=case.title,
+            value_question=case.value_question,
+            scenario_hash=case.scenario_hash,
+            input_hash=case.input_hash,
+            guidance_hash=case.guidance_hash,
+        )
+
+
+class EvaluationAssignment(ReflectModel):
+    id: str
+    ordinal: int = Field(ge=0)
+    scenario_id: str
+    repetition: int = Field(ge=1)
+    variant: Literal["baseline", "guided"]
+    plan_hash: str
+    scenario_hash: str
+    input_hash: str
+    delivered_guidance_hash: str | None
+
+
+class EvaluationPlan(ReflectModel):
+    schema_version: Literal[1] = 1
+    mode: Literal["agent", "demo"]
+    scenarios: list[EvaluationCaseRef] = Field(min_length=1, max_length=64)
+    agent: EvaluationAgentSpec
+    repeats: int = Field(default=1, ge=1, le=20)
+    seed: int = 20261212
+    timeout_seconds: float = Field(default=180, gt=0, le=3600, allow_inf_nan=False)
+    rate_card: EvaluationRateCard | None = None
+    delivery_scope: Literal["additional_scenario_guidance"] = "additional_scenario_guidance"
+
+    @model_validator(mode="after")
+    def distinct_cases(self):
+        if len({case.id for case in self.scenarios}) != len(self.scenarios):
+            raise ValueError("Choose each scenario once; use repeats for repetitions")
+        if (self.mode == "demo") != (self.agent.kind == "reference"):
+            raise ValueError("The reference runner must remain a demonstration")
+        if self.rate_card and self.rate_card.model != self.agent.requested_model:
+            raise ValueError("The rate card must name the requested model exactly")
+        return self
+
+    @property
+    def plan_hash(self) -> str:
+        return content_hash(self.model_dump())
+
+    @property
+    def assignment_order(self) -> list[EvaluationAssignment]:
+        import random
+
+        rng = random.Random(self.seed)
+        plan_hash = self.plan_hash
+        result = []
+        for repetition in range(1, self.repeats + 1):
+            for case in self.scenarios:
+                variants = ["baseline", "guided"]
+                rng.shuffle(variants)
+                for variant in variants:
+                    result.append(
+                        EvaluationAssignment(
+                            id=f"{case.id}:{repetition}:{variant}",
+                            ordinal=len(result),
+                            scenario_id=case.id,
+                            repetition=repetition,
+                            variant=variant,
+                            plan_hash=plan_hash,
+                            scenario_hash=case.scenario_hash,
+                            input_hash=case.input_hash,
+                            delivered_guidance_hash=case.guidance_hash
+                            if variant == "guided"
+                            else None,
+                        )
+                    )
+        return result
+
+
+class EvaluationAttempt(EvaluationAssignment):
+    directory: str
+    status: Literal[
+        "started",
+        "completed",
+        "agent_error",
+        "timed_out",
+        "output_limit",
+        "guard_failed",
+        "interrupted",
+        "setup_error",
+        "acceptance_error",
+    ] = "started"
+    acceptance: Literal["passed", "failed", "unavailable"] = "unavailable"
+    delivery_scope: Literal["additional_scenario_guidance"] = "additional_scenario_guidance"
+    elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    check_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    total_elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    exit_code: int | None = None
+    usage: EvaluationUsage = Field(default_factory=EvaluationUsage)
+    reason: str = ""
+    guard_violations: list[str] = Field(default_factory=list)
+
+    @property
+    def accepted(self) -> bool | None:
+        if self.status in {"agent_error", "timed_out", "output_limit", "guard_failed"}:
+            return False
+        if self.status == "completed" and self.acceptance != "unavailable":
+            return self.acceptance == "passed"
+        return None

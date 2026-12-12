@@ -68,40 +68,19 @@ def _decode_skill_authoring_output(stdout: str, *, output_format: str) -> tuple[
     if output_format != 'codex_jsonl':
         return _load_extracted_skills(stdout), {'status': 'unsupported'}
 
-    native_events = {'thread.started', 'turn.started', 'turn.completed', 'turn.failed',
-                     'item.started', 'item.updated', 'item.completed', 'error'}
-    saw_native_stream = False
-    completed = False
-    assistant_message = ''
-    terminal_usage = None
-    for line in stdout.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            prefix = re.match(r'^\s*\{\s*"type"\s*:\s*"([^"]+)"', line)
-            if prefix and prefix.group(1) in native_events:
-                raise ValueError('Codex authoring output contains a truncated native event') from None
-            continue
-        kind = event.get('type') if isinstance(event, dict) else None
-        if not isinstance(kind, str) or kind not in native_events:
-            continue
-        saw_native_stream = True
-        if kind == 'turn.started':
-            completed, assistant_message, terminal_usage = False, '', None
-        elif kind == 'turn.failed':
-            raise ValueError('Codex authoring turn failed')
-        elif kind == 'turn.completed':
-            completed, terminal_usage = True, event.get('usage')
-        elif kind == 'item.completed' and not completed:
-            item = event.get('item')
-            if isinstance(item, dict) and item.get('type') == 'agent_message' and isinstance(item.get('text'), str):
-                assistant_message = item['text']
+    from reflect.agent_output import decode_codex_output
 
-    if not saw_native_stream:
-        # Continue accepting plain final output from older wrappers and stubs.
+    decoded = decode_codex_output(stdout)
+    if decoded.truncated:
+        raise ValueError('Codex authoring output contains a truncated native event')
+    if decoded.failed:
+        raise ValueError('Codex authoring turn failed')
+    if not decoded.native:
         return _load_extracted_skills(stdout), {'status': 'not_reported'}
-    if not completed or not assistant_message.strip():
+    if not decoded.completed or not decoded.message.strip():
         raise ValueError('Codex authoring output is missing a completed turn or final agent message')
+    terminal_usage = decoded.latest_usage
+    assistant_message = decoded.message
 
     counters = {}
     if isinstance(terminal_usage, dict):

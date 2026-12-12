@@ -111,6 +111,6 @@ def test_installed_style_bytecode_is_not_task_input(tmp_path):
 
     target = custom_case(tmp_path)
     assert compileall.compile_dir(target, quiet=1)
-    case = catalog(target.parent).get('security-regression')
-    assert set(case.files) == {'solution.py', 'README.md', 'test_public.py'}
-    assert set(case.reference_files) == {'solution.py'}
+    case = catalog(target.parent).get("security-regression")
+    assert set(case.files) == {"solution.py", "README.md", "test_public.py"}
+    assert set(case.reference_files) == {"solution.py"}
