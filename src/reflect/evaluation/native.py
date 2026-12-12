@@ -68,10 +68,30 @@ def inspect_codex_evidence(stdout: str, *, version_id: str, content_hash: str) -
                         and skill.get("version_id") == version_id
                         and skill.get("content_hash") == content_hash
                         and skill.get("instructions")
+                        and result.delivery != "delivered"
                     ):
                         result.delivery = (
                             "partial" if skill.get("instructions_truncated") else "delivered"
                         )
+            if (
+                tool == "reflect_explain"
+                and result.task_run_ids
+                and body.get("kind") == "skill_version"
+                and body.get("provenance") == "reflect_skill_registry"
+            ):
+                entity = body.get("entity")
+                if not isinstance(entity, dict):
+                    continue
+                version = entity.get("version")
+                if not isinstance(version, dict):
+                    continue
+                if (
+                    version.get("id") == version_id
+                    and version.get("content_hash") == content_hash
+                    and version.get("content_markdown")
+                    and entity.get("instructions_truncated") is False
+                ):
+                    result.delivery = "delivered"
             if (
                 tool == "reflect_complete"
                 and body.get("task_run_id", body.get("id")) in result.task_run_ids

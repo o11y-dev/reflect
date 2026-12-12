@@ -353,6 +353,7 @@ def test_demo_skill_discovery_uses_explicit_raw_evidence(product_backend, monkey
     })
     assert prompts
     assert run_kwargs[0]['cwd'] == tmp_path
+    assert run_kwargs[0]['timeout'] == 1800
     assert result['reason'] == 'No reusable candidates supported by the evidence'
 
 
