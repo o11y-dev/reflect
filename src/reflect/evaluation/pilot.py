@@ -350,15 +350,9 @@ assert hashlib.sha256((workspace/"src/reflect/agent_output.py").read_bytes()).he
                 path = directory / folder / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
-        hashes[identity] = content_hash(
-            {
-                "manifest": manifest,
-                "task": task,
-                "files": files,
-                "references": references,
-                "oracle": oracle,
-            }
-        )
+        from reflect.evaluation.scenarios import ScenarioCatalog
+
+        hashes[f"{group}/{identity}"] = ScenarioCatalog(directory).get(identity).scenario_hash
     (output / "manifest.json").write_text(
         json.dumps({"revision": PILOT_REVISION, "cases": hashes}, indent=2) + "\n"
     )
@@ -429,6 +423,18 @@ class PilotCycle:
         cycle.set_state("prepared")
         return cycle
 
+    def validate_pack(self):
+        from reflect.evaluation.scenarios import ScenarioCatalog
+
+        manifest = json.loads((self.root / "pack/manifest.json").read_text())
+        observed = {
+            f"{group}/{case.id}": case.scenario_hash
+            for group in ("source", "heldout")
+            for case in ScenarioCatalog(self.root / "pack" / group).list()
+        }
+        if content_hash(manifest) != self.manifest["pack_hash"] or observed != manifest["cases"]:
+            raise ValueError("The scenario pack changed after the acquisition freeze")
+
     def set_state(self, stage: str, *, reason: str = "", **fields) -> None:
         previous = json.loads(self.state_path.read_text()) if self.state_path.exists() else {}
         temporary = self.state_path.with_suffix(".tmp")
@@ -460,6 +466,7 @@ class PilotCycle:
         }
 
     def collect(self, *, progress=None) -> dict:
+        self.validate_pack()
         from reflect.backend_runtime import action_store_path
         from reflect.evaluation.agents import CycleCodexAgent
         from reflect.evaluation.models import RepositorySpec
@@ -562,6 +569,7 @@ class PilotCycle:
         return result
 
     def discover(self, *, progress=None) -> dict:
+        self.validate_pack()
         from uuid import uuid4
 
         from reflect.backend_operations import execute_agent_job
@@ -626,6 +634,7 @@ class PilotCycle:
         return self.status()
 
     def prepare_comparison(self, version_id: str):
+        self.validate_pack()
         from uuid import uuid4
 
         from reflect.evaluation.agents import CycleCodexAgent

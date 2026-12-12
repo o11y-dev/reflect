@@ -2,7 +2,7 @@
 
 Reflect's local evaluation kit compares the same engineering task with and without **additional scenario guidance**. Independent acceptance checks establish correctness. Time, reported tokens and optional cost estimates help you decide whether a routine is useful enough to keep.
 
-These are curated procedures, not skills learned from your team's sessions. The kit measures the value of the supplied guidance; it does not measure the whole Reflect product, developer productivity or real-world savings automatically. A tie, regression or incomplete result is useful evidence too.
+The original six packaged scenarios use curated procedures. The connected historical pilot below discovers a skill from actual native sessions. The kit measures the value of the supplied guidance; it does not measure the whole Reflect product, developer productivity or real-world savings automatically. A tie, regression or incomplete result is useful evidence too.
 
 ## Start without model calls
 
@@ -137,3 +137,37 @@ Change one guidance procedure at a time. Compare the per-case evidence, improve 
 Each output owns `plan.json`, `evidence.sqlite3`, `trials/` and three reports. SQLite schema 1 is separate from Reflect's normal telemetry database; commands do not start its backend or modify production guidance assessments. The original runner version is retained when reports are regenerated. A plan hash fixes adapter settings, case/input/guidance versions and order. Changed or incompatible evidence is rejected when reading.
 
 Ctrl-C terminates the current process group and preserves an interrupted attempt. A crash can leave a started record; it remains unknown. Regenerate a partial report with `reflect evaluate report OUTPUT`. Existing directories and export files are never overwritten. Choose a new output for a rerun. Agent and acceptance stdout/stderr retention is bounded to 2 MiB each. Keep private logs if you need to diagnose a failure; reports never reproduce them.
+
+## Connect real Codex sessions to a reviewed Reflect skill
+
+The historical Reflect pilot adds the missing discovery/reuse cycle. It uses three source tasks and three distinct held-out tasks from a frozen Reflect revision. Both arms see the same public requirements and checks. The isolated project is reset to the same path between sessions, with a fresh Git snapshot and no source history or remotes. Your source checkout remains the input to the snapshot.
+
+Use the installed package and an authenticated native Codex CLI. Keep the output outside the source checkout. The default database is a private sibling of the output directory; use that same database for every following command.
+
+```bash
+reflect evaluate pilot prepare --source-root /path/to/reflect \
+  --output /tmp/reflect-value-pilot --model gpt-6.1-sol
+# Preparation freezes inputs and makes no model calls. Collection starts paid work.
+reflect evaluate pilot collect PILOT_ID --db-path /tmp/reflect-value-pilot.db
+reflect evaluate pilot show PILOT_ID --db-path /tmp/reflect-value-pilot.db
+```
+
+Collection records three actual native sessions, queues a refresh of only their identified copies, then queues actual model discovery. Follow the returned discovery job with `reflect jobs wait JOB_ID --db-path DB`. All phases request the same model at low reasoning effort. The default cap is ten process starts: three source sessions, one discovery call and six held-out attempts. Failed, interrupted and timed-out starts count too; there are no automatic model substitutions or paid retries. Each invocation has a 180-second deadline by default.
+
+Discovery may find no eligible evidence or produce no valid skill. In that case the pilot reports **blocked**, retains receipts and stops. It does not seed a candidate or manufacture a win. If a candidate is produced, inspect its source sessions and exact skill instructions in Skills, then use the existing review and application flow for that isolated project. Approval and deployment remain real prerequisites for context delivery.
+
+```bash
+# Freeze the exact reviewed version from this pilot. No model calls.
+reflect evaluate pilot plan PILOT_ID --version VERSION_ID --db-path DB
+# Execute the saved plan without overriding its settings.
+reflect evaluate run --plan EVALUATION_ID --db-path DB
+reflect evaluate inspect EVALUATION_ID --db-path DB
+```
+
+Guided trials use real `reflect_context` and `reflect_complete` calls tied to the native Codex thread. Baseline trials have no additional Reflect MCP server. Both arms retain native sessions. Source receipt IDs, reviewed version/content hashes, actual delivery, completion claims and independent acceptance remain separate facts. Completion claims alone never establish correctness or adherence.
+
+Skills shows compatible pilot/version choices, freezes plans without running them, and offers an explicit **Run frozen plan** action. Skills and Impact read the same controlled report as CLI and the read-only `reflect_evaluations` MCP tool. Controlled comparisons have their own section; normal before/after Impact retains its existing cohort and sample requirements.
+
+Source acquisition and discovery usage/time appear as setup overhead. Ongoing cost per accepted task includes failed trials and excludes setup; native task totals already include MCP overhead. Missing counters or a missing explicit rate card leave totals unavailable. Three pairs are a small controlled sample, with no automatic winner, confidence verdict or extrapolated ROI.
+
+For the packaged curated scenarios, `reflect evaluate plan --save --demo --scenario no-change --db-path DB` creates a durable no-cost simulation that can also be run and inspected through these shared surfaces. API clients now use version 5. Artifact schema 2 adds frozen treatments and invocation budgets; upgrade schema-1 evidence explicitly with `reflect evaluate migrate DIRECTORY`, which preserves its original SQLite evidence before migration. Canonical telemetry remains schema 71.

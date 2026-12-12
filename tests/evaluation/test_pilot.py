@@ -109,3 +109,23 @@ def test_discovery_requires_captured_source_phase_without_charging(tmp_path):
     with pytest.raises(ValueError, match="source|refresh"):
         cycle.discover()
     assert cycle.budget.used == 0
+
+
+def test_acquisition_freeze_rejects_pack_changes_before_any_start(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from reflect.evaluation.pilot import PilotCycle
+
+    cycle = PilotCycle.create(
+        tmp_path / "pilot", source_root=Path(__file__).resolve().parents[2], model="selected"
+    )
+    task = cycle.root / "pack/heldout/heldout-no-change/task.md"
+    task.write_text(task.read_text() + "\nChanged after freeze")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("No agent may start from a changed pack")
+
+    monkeypatch.setattr("reflect.evaluation.agents.CycleCodexAgent", forbidden)
+    with pytest.raises(ValueError, match="pack|changed|freeze"):
+        cycle.collect()
+    assert cycle.budget.used == 0
