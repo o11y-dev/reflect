@@ -191,3 +191,15 @@ class EvaluationIndex:
             return [row[0] for row in conn.execute(
                 'SELECT id FROM engineering_pilots ORDER BY created_at DESC,id LIMIT ? OFFSET ?',
                 (limit, offset))]
+
+    def mark_scoped_native(self):
+        """Persist the dedicated pilot's no-global-history startup policy."""
+        with closing(connect_sqlite(self.path, strict_durability=True)) as conn:
+            conn.execute("INSERT OR REPLACE INTO user_state_metadata VALUES ('engineering_scoped_native',1)")
+            conn.commit()
+
+    def scoped_native(self) -> bool:
+        if not self._ready():
+            return False
+        with closing(connect_sqlite_read_only(self.path, profile=None)) as conn:
+            return conn.execute("SELECT value FROM user_state_metadata WHERE key='engineering_scoped_native'").fetchone() == (1,)
