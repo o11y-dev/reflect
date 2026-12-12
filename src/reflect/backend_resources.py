@@ -45,6 +45,8 @@ class ContextRequest(RequestModel):
     memory_limit: int = Field(default=5, ge=0, le=100)
     runtime_session_id: str | None = None
     runtime_agent: str | None = None
+    evaluation_root: str | None = None
+    evaluation_assignment: str | None = None
 
 
 class CompletionRequest(RequestModel):
@@ -101,6 +103,15 @@ class ProductResources:
         arguments = request.model_dump()
         arguments['path'] = Path(arguments['path']).expanduser().resolve()
         arguments['task_file'] = Path(arguments['task_file']) if arguments['task_file'] else None
+        evaluation_root = arguments.pop('evaluation_root')
+        assignment = arguments.pop('evaluation_assignment')
+        if evaluation_root or assignment:
+            from reflect.evaluation.service import EvaluationService
+            if not evaluation_root or not assignment:
+                raise ValueError('An evaluation requires its root and assignment')
+            arguments['evaluation_treatment'] = EvaluationService(self.application.db_path).context_treatment(
+                evaluation_root, assignment, path=arguments['path'],
+                runtime_session_id=arguments['runtime_session_id'], runtime_agent=arguments['runtime_agent'])
         with self.context() as service:
             answer, start = service.prepare_task(**arguments)
         self.inbox.start(start)
@@ -114,6 +125,8 @@ def install_product_resources(app, runner):
     """Explicit resource routes; never expose arbitrary method or shell dispatch."""
     from fastapi import HTTPException
 
+    from reflect.evaluation.resources import install_evaluation_resources
+    install_evaluation_resources(app, runner)
     application = ReflectApplication(runner.db_path)
     resources = ProductResources(application, runner)
     harnesses = AuthoringHarnesses(application.user_state)

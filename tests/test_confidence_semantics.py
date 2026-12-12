@@ -160,16 +160,16 @@ def test_old_clients_cannot_read_new_confidence_contracts(tmp_path):
 
     client, _ = _job_client(tmp_path / "api.db", refresh=False)
     try:
-        for version in range(1, 4):
+        for version in range(1, 5):
             assert (
                 client.get(
                     "/api/backend", headers={"X-Reflect-API-Version": str(version)}
                 ).status_code
                 == 409
             )
-        current = client.get("/api/backend", headers={"X-Reflect-API-Version": "4"})
+        current = client.get("/api/backend", headers={"X-Reflect-API-Version": "5"})
         assert current.status_code == 200
-        assert current.json()["api_version"] == 4
+        assert current.json()["api_version"] == 5
     finally:
         client.close()
 

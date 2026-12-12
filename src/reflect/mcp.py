@@ -98,6 +98,9 @@ def _db_path() -> Path:
 async def _request(method: str, path: str, arguments: dict) -> dict[str, Any]:
     from reflect.backend_client import BackendClient
     from reflect.backend_lifecycle import BackendLocator
+    if method == 'POST' and path == '/api/context' and os.environ.get('REFLECT_EVALUATION_ROOT'):
+        arguments = {**arguments, 'evaluation_root': os.environ['REFLECT_EVALUATION_ROOT'],
+                     'evaluation_assignment': os.environ.get('REFLECT_EVALUATION_ASSIGNMENT')}
     endpoint = await BackendLocator(_db_path()).ensure()
     client = BackendClient(endpoint)
     return await client.request(method, path, **({'params': arguments} if method == 'GET' else {'body': arguments}))
@@ -320,6 +323,16 @@ def main() -> None:
 
     mcp.run(transport="stdio")
 
+
+
+@mcp.tool(annotations=READ_ONLY_TOOL)
+async def reflect_evaluations(evaluation_id: str = '', skill_id: str = '', limit: int = 20,
+                              offset: int = 0) -> dict[str, Any]:
+    """Inspect frozen controlled evaluations and independent acceptance; never starts agents."""
+    if evaluation_id:
+        return await _request('GET', '/api/evaluations/' + quote(evaluation_id, safe=''), {})
+    return await _request('GET', '/api/evaluations',
+                          {'skill_id': skill_id or None, 'limit': limit, 'offset': offset})
 
 if __name__ == "__main__":
     main()

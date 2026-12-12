@@ -25,6 +25,9 @@ class EvaluationIndex:
                     skill_id TEXT, version_id TEXT, candidate_id TEXT, catalog_root TEXT,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS engineering_pilots (
+                    id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS discovery_receipts (
                     id TEXT PRIMARY KEY, record_json TEXT NOT NULL, private_directory TEXT NOT NULL
                 );
@@ -165,3 +168,26 @@ class EvaluationIndex:
             if row is None:
                 raise KeyError("Evaluation not found")
             return dict(zip(keys, row, strict=True))
+
+    def register_pilot(self, identity: str, root: Path):
+        with closing(connect_sqlite(self.path, strict_durability=True)) as conn:
+            conn.execute('INSERT INTO engineering_pilots VALUES (?,?,?)',
+                         (identity, str(root.resolve()), datetime.now(UTC).isoformat()))
+            conn.commit()
+
+    def pilot(self, identity: str) -> Path:
+        with closing(connect_sqlite_read_only(self.path, profile=None)) as conn:
+            row = conn.execute('SELECT root FROM engineering_pilots WHERE id=?', (identity,)).fetchone()
+            if row is None:
+                raise KeyError('Pilot not found')
+            return Path(row[0])
+
+    def pilots(self, *, limit=20, offset=0):
+        if not 1 <= limit <= 100 or offset < 0:
+            raise ValueError('Choose a bounded pilot page')
+        if not self._ready():
+            return []
+        with closing(connect_sqlite_read_only(self.path, profile=None)) as conn:
+            return [row[0] for row in conn.execute(
+                'SELECT id FROM engineering_pilots ORDER BY created_at DESC,id LIMIT ? OFFSET ?',
+                (limit, offset))]

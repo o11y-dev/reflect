@@ -112,7 +112,7 @@ def test_cursor_estimates_match_api_and_visible_usage(dashboard, tmp_path):
         rebuild_rollups(conn)
         mark_snapshot(conn, ready=True)
     PublishedSnapshotStore(db, reserve_bytes=0).publish(evidence_revision='estimated-usage')
-    with httpx.Client(base_url=dashboard, trust_env=False, headers={'X-Reflect-API-Version':'4'}) as client:
+    with httpx.Client(base_url=dashboard, trust_env=False, headers={'X-Reflect-API-Version':'5'}) as client:
         client.get('/').raise_for_status()
         response = client.get('/api/session/estimate')
         response.raise_for_status()
@@ -161,7 +161,7 @@ def test_memory_shows_source_checks_instead_of_confidence(dashboard, tmp_path):
             reported_confidence=0, source_metadata=MemorySourceMetadata(source_kind='hook', source_ref='capture:1')))
         mark_snapshot(conn, ready=True)
     PublishedSnapshotStore(db, reserve_bytes=0).publish(evidence_revision='memory-source-checks')
-    with httpx.Client(base_url=dashboard, trust_env=False, headers={'X-Reflect-API-Version':'4'}) as client:
+    with httpx.Client(base_url=dashboard, trust_env=False, headers={'X-Reflect-API-Version':'5'}) as client:
         client.get('/').raise_for_status()
         response = client.get('/api/explore/context')
         response.raise_for_status()
