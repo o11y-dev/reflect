@@ -38,6 +38,37 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
     if job is None or job.state != JobState.RUNNING or job.owner != owner:
         return
     try:
+        if job.kind in {'engineering_evaluation', 'pilot_collect', 'pilot_discovery', 'engineering_refresh'}:
+            from reflect.evaluation.pilot import PilotCycle
+            from reflect.evaluation.service import EvaluationService
+            service = EvaluationService(db_path)
+            def cycle_progress(stage):
+                registry.update(job_id, owner=owner, progress={'stage': stage})
+            if job.kind == 'engineering_evaluation':
+                identity = job.arguments['evaluation_id']
+                result = service.run(identity, progress=cycle_progress)
+                if (service.store(identity).root / 'native/sources.json').exists():
+                    refresh = registry.submit('engineering_refresh', {'evaluation_id': identity})
+                    result['refresh_job_id'] = refresh.job_id
+            elif job.kind == 'engineering_refresh':
+                if job.arguments.get('pilot_id'):
+                    cycle = PilotCycle(service.index.pilot(job.arguments['pilot_id']))
+                    result = cycle.refresh_sources()
+                else:
+                    from reflect.evaluation.native import CapturedCodexSessions
+                    result = CapturedCodexSessions(service.store(job.arguments['evaluation_id']).root / 'native').refresh(db_path)
+            else:
+                cycle = PilotCycle(service.index.pilot(job.arguments['pilot_id']))
+                if job.kind == 'pilot_collect':
+                    result = cycle.collect(progress=cycle_progress)
+                    if result['stage'] == 'sources_complete':
+                        discovery = registry.submit('pilot_discovery', {'pilot_id': result['id']},
+                            dependency=('engineering_refresh', {'pilot_id': result['id']}))
+                        result['discovery_job_id'] = discovery.job_id
+                else:
+                    result = cycle.discover(progress=cycle_progress)
+            registry.update(job_id, owner=owner, state=JobState.SUCCEEDED, result=result)
+            return
         if job.kind in {'skill_discovery', 'loop_build'}:
             from reflect.backend_operations import execute_agent_job
             def agent_progress(stage: str) -> None:
@@ -169,6 +200,8 @@ class BackendJobRunner:
         from reflect.store.user_state import UserStateStore
 
         self.jobs.initialize()
+        from reflect.store.evaluations import EvaluationIndex
+        EvaluationIndex(self.jobs.path).migrate()
         UserStateStore(self.jobs.path).initialize_authoring_preferences()
 
     async def start(self) -> None:

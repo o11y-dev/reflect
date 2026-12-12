@@ -10,6 +10,8 @@ from typing import Literal
 import click
 from pydantic import ConfigDict
 
+from reflect.cli import backend
+from reflect.cli.common import REFLECT_HOME, echo_json
 from reflect.evaluation.agents import CodexAgent, ExternalAgent, ReferenceAgent
 from reflect.evaluation.models import EvaluationRateCard
 from reflect.evaluation.report import build_report, render_report
@@ -150,11 +152,25 @@ def _plan(catalog, *, agent, model, runner_config, rate_card, scenarios, repeats
 
 
 @evaluate.command("plan")
+@click.option('--save', is_flag=True, help='Save through the shared local backend; zero agent calls.')
+@click.option('--demo', is_flag=True, help='Use the reference simulation, with no model calls.')
+@click.option('--db-path', type=click.Path(path_type=Path), default=REFLECT_HOME / 'state/reflect.db')
 @_settings
 @click.pass_obj
 @_errors
-def plan_evaluation(catalog, **settings):
-    """Print a frozen plan and assignment order; make zero agent calls."""
+def plan_evaluation(catalog, save, demo, db_path, **settings):
+    """Print or save a frozen plan; make zero agent calls."""
+    if save:
+        if settings['runner_config'] or settings['agent'] != 'codex' or catalog.root != ScenarioCatalog().root:
+            raise ValueError('Saved plans use the packaged scenarios and built-in adapters')
+        rates = EvaluationRateCard.model_validate_json(settings['rate_card'].read_text()).model_dump() if settings['rate_card'] else None
+        echo_json(backend.request(db_path, 'POST', '/api/evaluations', body={
+            'demo': demo, 'scenarios': list(settings['scenarios']), 'model': settings['model'],
+            'repeats': settings['repeats'], 'seed': settings['seed'],
+            'timeout_seconds': settings['timeout'], 'rate_card': rates}))
+        return
+    if demo:
+        raise ValueError('--demo requires --save; use evaluate demo for a local simulation')
     _, _, plan = _plan(catalog, **settings)
     click.echo(
         json.dumps(
@@ -191,17 +207,27 @@ def _run(runner, agent, plan, output):
 
 
 @evaluate.command("run")
+@click.option('--plan', 'plan_id', help='Execute an exact saved plan through its durable job.')
+@click.option('--db-path', type=click.Path(path_type=Path), default=REFLECT_HOME / 'state/reflect.db')
 @_settings
 @click.option(
     "--output",
-    required=True,
     type=click.Path(path_type=Path),
     help="New local evidence directory, never overwritten.",
 )
 @click.pass_obj
 @_errors
-def run_evaluation(catalog, output, **settings):
+def run_evaluation(catalog, output, plan_id, db_path, **settings):
     """Invoke the selected agent for both variants; may incur provider charges."""
+    if plan_id:
+        from click.core import ParameterSource
+        context = click.get_current_context()
+        if output or any(context.get_parameter_source(name) == ParameterSource.COMMANDLINE for name in settings):
+            raise ValueError('A saved plan cannot be overridden; create a new plan instead')
+        backend.submit(db_path, f'/api/evaluations/{plan_id}/run', as_json=True)
+        return
+    if output is None:
+        raise ValueError('Choose --output or --plan')
     runner, agent, plan = _plan(catalog, **settings)
     _run(runner, agent, plan, output)
 
@@ -248,3 +274,66 @@ def report_evaluation(experiment, format_, output):
         click.echo(str(output))
     else:
         click.echo(report)
+
+
+@evaluate.command('inspect')
+@click.argument('identity')
+@click.option('--db-path', type=click.Path(path_type=Path), default=REFLECT_HOME / 'state/reflect.db')
+def inspect_evaluation(identity, db_path):
+    """Read a registered result without starting an agent."""
+    from urllib.parse import quote
+    echo_json(backend.request(db_path, 'GET', '/api/evaluations/' + quote(identity, safe='')))
+
+
+@evaluate.command('migrate')
+@click.argument('experiment', type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_errors
+def migrate_evaluation(experiment):
+    """Explicitly upgrade old local evidence, preserving the original database."""
+    EvaluationStore(experiment).migrate()
+    click.echo('Evaluation artifact migrated; original evidence retained.')
+
+
+@evaluate.group('pilot')
+def pilot():
+    """Run the bounded historical Codex discovery/reuse cycle in an isolated project."""
+
+
+@pilot.command('prepare')
+@click.option('--output', required=True, type=click.Path(path_type=Path))
+@click.option('--source-root', required=True, type=click.Path(exists=True, path_type=Path))
+@click.option('--model', default='gpt-6.1-sol', show_default=True)
+@click.option('--db-path', type=click.Path(path_type=Path))
+@click.option('--timeout', type=click.FloatRange(min=0, min_open=True, max=1800), default=180)
+@_errors
+def prepare_pilot(output, source_root, model, db_path, timeout):
+    database = db_path or output.with_name(output.name + '.db')
+    echo_json(backend.request(database, 'POST', '/api/evaluation-pilots', body={
+        'root': str(output.resolve()), 'source_root': str(source_root.resolve()), 'model': model,
+        'timeout_seconds': timeout, 'max_invocations': 10}))
+
+
+@pilot.command('collect')
+@click.argument('identity')
+@click.option('--db-path', required=True, type=click.Path(path_type=Path))
+@click.option('--wait/--no-wait', default=True)
+def collect_pilot(identity, db_path, wait):
+    """Collect three sessions, then queue scoped refresh and real discovery."""
+    backend.submit(db_path, f'/api/evaluation-pilots/{identity}/collect', wait=wait, as_json=True)
+
+
+@pilot.command('show')
+@click.argument('identity')
+@click.option('--db-path', required=True, type=click.Path(path_type=Path))
+def show_pilot(identity, db_path):
+    echo_json(backend.request(db_path, 'GET', f'/api/evaluation-pilots/{identity}'))
+
+
+@pilot.command('plan')
+@click.argument('identity')
+@click.option('--version', 'version_id', required=True)
+@click.option('--db-path', required=True, type=click.Path(path_type=Path))
+def plan_pilot(identity, version_id, db_path):
+    """Freeze the exact approved skill from this pilot for held-out comparison."""
+    echo_json(backend.request(db_path, 'POST', f'/api/evaluation-pilots/{identity}/plan',
+                              body={'version_id': version_id}))
