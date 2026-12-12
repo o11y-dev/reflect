@@ -277,7 +277,8 @@ def render_report(report: EvaluationReport, format: Literal["json", "markdown", 
         )
     if format != "html":
         raise ValueError("Choose json, markdown or html")
-    paragraphs = "".join(f"<p>{escape(note)}</p>" for note in notes)
+    paragraphs = "".join(f"<p>{escape(note)}</p>" for note in notes[:2])
+    methodology = "".join(f"<p>{escape(note)}</p>" for note in notes[2:])
     head = "".join(f'<th scope="col">{escape(value)}</th>' for value in _HEADERS)
     body = "".join(
         "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in row) + "</tr>" for row in rows
@@ -294,6 +295,6 @@ main{{max-width:1440px;margin:auto;padding:clamp(20px,4vw,64px)}}h1{{font-size:c
 .eyebrow{{color:#f28a1a;font-size:13px;letter-spacing:.12em;text-transform:uppercase}}.notice{{border-left:3px solid #f28a1a;padding:4px 20px;background:#11110f}}
 .table{{overflow:auto;border:1px solid #30302b;border-radius:8px}}table{{border-collapse:collapse;width:100%;font-size:14px}}th,td{{padding:14px 16px;text-align:left;border-bottom:1px solid #30302b;white-space:nowrap}}th{{background:#191917}}td:first-child{{white-space:normal;min-width:180px}}tr:nth-child(even){{background:#10100e}}article{{border-top:1px solid #30302b;padding:12px 0}}summary{{cursor:pointer;color:#f28a1a}}details p{{font:12px/1.8 ui-monospace,monospace}}a{{color:#f28a1a}}
 </style></head><body><main><div class="eyebrow">Reflect · Engineering evaluation</div><h1>Does guidance help your work?</h1>
-<div class="notice">{paragraphs}</div><h2>Acceptance and resources</h2><p>Accepted / planned includes every assigned attempt. Unknown includes unstarted and unfinished attempts. Coverage is known / planned. Complete totals require full coverage; estimates include failures.</p>
+<div class="notice">{paragraphs}</div><p><strong>{report.recorded_attempts}/{report.planned_attempts} attempts recorded · {report.pairs.complete}/{report.pairs.planned} complete pairs</strong></p><h2>Acceptance and resources</h2><p>Accepted / planned includes every assigned attempt. Unknown includes unstarted and unfinished attempts. Coverage is known / planned. Complete totals require full coverage; estimates include failures.</p>
 <div class="table" role="region" aria-label="Evaluation results" tabindex="0"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>
-<h2>Selected value questions</h2>{cases}<p>Compare the paired outcomes first, then resource coverage. Use the local evidence artifact for private audit and repeat with representative team tasks before changing a workflow.</p></main></body></html>"""
+<details><summary>Method, paired outcomes and resource details</summary>{methodology}</details><h2>Selected value questions</h2>{cases}<p>Compare the paired outcomes first, then resource coverage. Use the local evidence artifact for private audit and repeat with representative team tasks before changing a workflow.</p></main></body></html>"""

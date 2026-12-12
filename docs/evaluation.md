@@ -1,0 +1,137 @@
+# Test Reflect guidance on engineering work
+
+Reflect's local evaluation kit compares the same engineering task with and without **additional scenario guidance**. Independent acceptance checks establish correctness. Time, reported tokens and optional cost estimates help you decide whether a routine is useful enough to keep.
+
+These are curated procedures, not skills learned from your team's sessions. The kit measures the value of the supplied guidance; it does not measure the whole Reflect product, developer productivity or real-world savings automatically. A tie, regression or incomplete result is useful evidence too.
+
+## Start without model calls
+
+```bash
+reflect evaluate list
+reflect evaluate show retry-recovery
+reflect evaluate demo --output ./reflect-demo
+reflect evaluate report ./reflect-demo --format markdown
+reflect evaluate report ./reflect-demo --format html --output ./team-demo.html
+```
+
+Open `reflect-demo/report.html` or `team-demo.html` in a browser. No server, account, telemetry database or network assets are needed. `demo` applies the same known reference repair to both variants: all six cases should tie. The simulation banner stays in every human-readable report. Demo process time is reference-script execution, not agent or engineering productivity. Usage and USD estimates remain unavailable.
+
+## Pick a value question
+
+| Case | Engineering question | Acceptance |
+| --- | --- | --- |
+| `retry-recovery` | Does diagnosis before retrying help recover a failing configuration path? | Defaults, valid settings, invalid values and caller data remain correct. |
+| `repository-navigation` | Does locating the public API's real implementation prevent unrelated edits? | Lookup behavior changes correctly while another normalization API stays unchanged. |
+| `change-verification` | Does checking boundaries improve feature correctness? | Empty/partial inputs, generators and invalid batch sizes are checked independently. |
+| `security-regression` | Does a security checklist fix unsafe paths without breaking valid ones? | Path escapes, links and ambiguous inputs fail; valid nested paths work. |
+| `team-handoff` | Does using documented project knowledge improve a change? | Existing slug conventions, event fields and validation remain consistent. |
+| `no-change` | Does guidance avoid needless changes to correct code? | Stable deduplication still works; the reference solution changes nothing. |
+
+All requirements and project conventions are available to **both** variants. `show` lists the public inputs, common task, allowed edits and exact extra guidance. The trusted checker and reference solution stay outside the agent workspace. Acceptance establishes the stated case behavior, not general software quality.
+
+The kit currently reports wall time and correctness. It does not count wasted reasoning steps, establish that an agent followed guidance, or turn a scenario's value question into a measured benefit automatically.
+
+## Plan a bounded live trial
+
+With an authenticated Codex CLI that supports `--ephemeral`, `--ignore-user-config` and `--ignore-rules`, replace `YOUR_MODEL` with your selected model:
+
+```bash
+reflect evaluate plan --agent codex --model YOUR_MODEL \
+  --scenario retry-recovery --repeats 3
+reflect evaluate run --agent codex --model YOUR_MODEL \
+  --scenario retry-recovery --repeats 3 --output ./retry-pilot
+```
+
+`plan` invokes no agent. It prints the frozen settings, hashes and assignment order. `run` invokes the configured agent and may incur provider charges. Defaults are one case (`retry-recovery`), one pair and a 180-second deadline per invocation. Each independent acceptance check has a separate 30-second limit. Repeat `--scenario` to include more cases; `--repeats` accepts 1–20. `--seed` freezes randomized order within pairs. The selected model is recorded as **requested**, not verified server identity.
+
+The runner supplies identical initial repository files and common instructions. Only the guided prompt receives the recorded guidance suffix. Baseline means this runner delivered no additional scenario guidance. It does not prove the absence of every provider instruction, memory, tool or external context. Codex uses fresh workspaces, ephemeral sessions, ignored user config/rules and its workspace-write sandbox; authentication remains inherited.
+
+No paid trial is run by `list`, `show`, `plan`, `demo` or `report`. This kit does not install or alter your agent configuration.
+
+## Use another local agent
+
+Create `runner.json` with an explicit argv list. The program receives its prompt on stdin and runs in the fresh task workspace. Use an absolute executable/script path if it is not on PATH; relative file paths resolve inside that workspace.
+
+```json
+{
+  "command": ["/absolute/path/to/your-runner", "--noninteractive"],
+  "model": "your-requested-model",
+  "output_format": "plain"
+}
+```
+
+```bash
+reflect evaluate plan --agent external --runner-config ./runner.json --scenario no-change
+reflect evaluate run --agent external --runner-config ./runner.json \
+  --scenario no-change --output ./external-pilot
+```
+
+There is no shell interpolation. Configure isolation, noninteractive execution and model selection in your adapter. External configuration is unverified. Inherited environment/authentication is available to the selected process; it is not copied into reports. Plain output provides no supported usage counts. Use `codex_jsonl` only for an adapter that actually emits Codex's native turn/completion/usage protocol; those counters are labelled external-reported in private evidence. A JSON answer claiming success never replaces acceptance.
+
+## Optional explicit cost estimates
+
+Without a rate card, USD totals stay unavailable. Supply your own quote, including its source; these example numbers are illustrative, not provider prices:
+
+```json
+{
+  "model": "YOUR_MODEL",
+  "input_per_million": 1.0,
+  "cached_input_per_million": 0.25,
+  "output_per_million": 2.0,
+  "source": "Illustrative test quote; replace with your dated provider rate"
+}
+```
+
+Pass `--rate-card ./rates.json` to `plan` and `run`. The model must match the requested model exactly. The three buckets treat native input as inclusive: uncached input is input minus cached input, with no extra invented cache-write charge. Quotes, hashes and exact native counters stay in local evidence. Shared reports expose the rates and quote hash; the free-text source stays local because it may contain private paths.
+
+Every failure's known cost belongs in the total. For example, five baseline attempts at $0.01 with five accepted tasks cost $0.01 per accepted task. Five guided attempts at $0.007 with only two accepted tasks cost $0.0175 per accepted task: 30% cheaper attempts, 75% more expensive accepted work. Complete native zeroes remain zero. Missing counters are never zero-filled.
+
+## Read a result honestly
+
+Inspect correctness before resources:
+
+1. Check **recorded / planned** attempts, unknown outcomes and complete pairs. Both accepted, baseline only, guided only and neither describe the matched outcomes; they do not declare a winner.
+2. Check each case separately. The overall acceptance summary weights cases equally. Small toy cases establish mechanics; repeat with representative tasks before adopting a routine.
+3. Check usage and price coverage. Known partial subtotals are descriptive. Complete totals require all planned observations. Cost per accepted task stays unavailable when cost or acceptance is incomplete, or when nothing was accepted.
+4. Inspect measured agent, acceptance-check and total durations separately. Medians, p90 and observation counts are available; wall time includes process overhead. This is not time saved by an engineer.
+5. Read the local audit when something fails. Nonzero exits, timeout, excessive output, protected-file edits, links and incomplete native output remain explicit states. There is no automatic benefit score or claim of statistical/causal certainty.
+
+A tie can mean the common task was already sufficient. A negative result can mean guidance distracted the agent, added overhead or failed to address the failure mode. An incomplete trial means collect the missing evidence, not assume success or no cost.
+
+## Run a team pilot
+
+Choose one recurring problem from reviewed work, such as changing the wrong layer or missing a security edge case. Agree on acceptance and the reusable procedure before running. Keep requirements and initial files identical across variants; do not hide a needed policy from baseline. Choose a model, deadline, repetitions, seed and pricing assumptions your team can afford. Set a concrete adoption criterion, for example: all mandatory security cases pass, with no loss of acceptance and acceptable resource cost on the selected cases.
+
+Run the packaged demo together first, then a small live case. Inspect the paired outcomes and failures together. Share `report.html`, `report.md` or `report.json`, which contain aggregate outcomes, case metadata and hashes. Review your custom case titles/value questions and model names before sharing; those are intentionally public report metadata. Keep the whole experiment directory private: SQLite, prompts, workspaces and agent/check logs are local audit material. No upload happens automatically.
+
+Adapt a trusted local pack when you need realistic team tasks. Copy a packaged case directory from `reflect/data/evaluation/` in the installed distribution. A pack can be one case or a directory of case directories:
+
+```text
+my-pack/my-case/
+  scenario.json       # schema_version=1, id/title/audiences/value_question/editable_paths
+  task.md             # common task; every requirement is public
+  guidance.md         # exact extra procedure
+  oracle.py           # trusted checker; argv[1] is the submitted workspace
+  workspace/          # public starting files, including requirements/docs/tests
+  reference/          # a verified solution, for demo and pack validation only
+```
+
+```bash
+reflect evaluate --scenario-dir ./my-pack list
+reflect evaluate --scenario-dir ./my-pack show my-case
+reflect evaluate --scenario-dir ./my-pack demo --output ./pack-check
+reflect evaluate --scenario-dir ./my-pack run --model YOUR_MODEL \
+  --scenario my-case --repeats 3 --output ./team-pilot
+```
+
+When copying a built-in case, update its manifest `id` to `my-case`, title and value question, then adapt its public task, workspace, guidance, reference and checker together. Run the demo to verify the reference passes before spending live-agent calls.
+
+Custom acceptance code is trusted local Python, executed after the agent with a restricted environment, not a sandbox for hostile code. It must exit zero only for acceptance and import submitted modules explicitly from `argv[1]` (Python runs with `-I -B`). Keep every reference change within `editable_paths`; all other public files must remain identical. Files must be UTF-8, regular, relative, without links or `.git` paths; bounded pack sizes prevent accidental giant imports. The six built-in starter/reference tests show the expected pack contract.
+
+Change one guidance procedure at a time. Compare the per-case evidence, improve the procedure and run a new experiment directory. No resuming or pooling incompatible experiments is supported. Preserve negative/control cases as well as successful examples; team adoption should remain a reviewable decision, not an automatically generated ranking of engineers.
+
+## Evidence and recovery
+
+Each output owns `plan.json`, `evidence.sqlite3`, `trials/` and three reports. SQLite schema 1 is separate from Reflect's normal telemetry database; commands do not start its backend or modify production guidance assessments. A plan hash fixes adapter settings, case/input/guidance versions and order. Changed or incompatible evidence is rejected when reading.
+
+Ctrl-C terminates the current process group and preserves an interrupted attempt. A crash can leave a started record; it remains unknown. Regenerate a partial report with `reflect evaluate report OUTPUT`. Existing directories and export files are never overwritten. Choose a new output for a rerun. Agent and acceptance stdout/stderr retention is bounded to 2 MiB each. Keep private logs if you need to diagnose a failure; reports never reproduce them.
