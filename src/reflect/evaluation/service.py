@@ -46,6 +46,7 @@ class EvaluationService:
                 instructions=version.content_markdown,
                 project_root=str(project_root.expanduser().resolve()),
                 provenance={
+                    "skill_slug": detail.skill.slug,
                     "workflow": version.workflow,
                     "candidate": candidate.provenance,
                     "source_kind": version.source_kind,

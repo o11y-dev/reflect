@@ -127,6 +127,7 @@ class EvaluationAgentSpec(ReflectModel):
     requested_model: str | None = None
     output_format: Literal["plain", "codex_jsonl"] = "plain"
     isolation: list[str] = Field(default_factory=list)
+    configuration: dict = Field(default_factory=dict)
 
 
 class EvaluationCaseRef(ReflectModel):
@@ -178,6 +179,7 @@ class AcquisitionReceipt(ReflectModel):
     elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     exit_code: int | None = None
     reason: str = ""
+    source_accepted: bool | None = None
 
 
 class EvaluationTreatment(ReflectModel):
@@ -206,7 +208,16 @@ class EvaluationTreatment(ReflectModel):
         return content_hash(self.model_dump())
 
 
+class RepositorySpec(ReflectModel):
+    source_root: str
+    revision: str = Field(pattern=r"^[a-f0-9]{40,64}$")
+    project_root: str
+    owner_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
+
+
 class EvaluationPlan(ReflectModel):
+    design: Literal["paired", "source"] = "paired"
+    repository: RepositorySpec | None = None
     method: Literal["curated_guidance", "skill_mcp"] = "curated_guidance"
     treatment: EvaluationTreatment | None = None
     acquisition: list[AcquisitionReceipt] = Field(default_factory=list)
@@ -244,7 +255,7 @@ class EvaluationPlan(ReflectModel):
 
     @property
     def planned_invocations(self) -> int:
-        return len(self.scenarios) * self.repeats * 2 + sum(
+        return len(self.scenarios) * self.repeats * (1 if self.design == "source" else 2) + sum(
             receipt.invoked for receipt in self.acquisition
         )
 
@@ -267,7 +278,7 @@ class EvaluationPlan(ReflectModel):
         result = []
         for repetition in range(1, self.repeats + 1):
             for case in self.scenarios:
-                variants = ["baseline", "guided"]
+                variants = ["baseline"] if self.design == "source" else ["baseline", "guided"]
                 rng.shuffle(variants)
                 for variant in variants:
                     result.append(
@@ -318,6 +329,13 @@ class EvaluationAttempt(EvaluationAssignment):
     usage: EvaluationUsage = Field(default_factory=EvaluationUsage)
     reason: str = ""
     guard_violations: list[str] = Field(default_factory=list)
+    native_thread_id: str | None = None
+    task_run_ids: list[str] = Field(default_factory=list)
+    delivery: Literal["not_applicable", "missing", "partial", "delivered", "unverified"] = (
+        "not_applicable"
+    )
+    completion_recorded: bool = False
+    native_sources: list[str] = Field(default_factory=list)
 
     def validate_evidence(self) -> None:
         relative_path(self.directory)
@@ -400,6 +418,7 @@ class EvaluationCaseReport(ReflectModel):
 
 
 class EvaluationReport(ReflectModel):
+    design: Literal["paired", "source"] = "paired"
     schema_version: Literal[1] = 1
     reflect_version: str
     mode: Literal["agent", "demo"]
