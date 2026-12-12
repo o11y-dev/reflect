@@ -121,6 +121,9 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
         if arguments.get('otlp_traces') is not None:
             arguments['otlp_traces'] = Path(arguments['otlp_traces'])
         if job.kind == 'refresh':
+            from reflect.store.evaluations import EvaluationIndex
+            if EvaluationIndex(state_path).scoped_native():
+                arguments = {'otlp_traces': None, 'include_native_sessions': False}
             if arguments.get('spans_dir'):
                 arguments['spans_dir'] = Path(arguments['spans_dir'])
             if arguments.get('analysis_session_ids') is not None:

@@ -307,7 +307,14 @@ def pilot():
 @click.option('--timeout', type=click.FloatRange(min=0, min_open=True, max=1800), default=180)
 @_errors
 def prepare_pilot(output, source_root, model, db_path, timeout):
-    database = db_path or output.with_name(output.name + '.db')
+    database = (db_path or output.with_name(output.name + '.db')).expanduser().resolve()
+    from reflect.backend_runtime import action_store_path
+    from reflect.store.evaluations import EvaluationIndex
+    index = EvaluationIndex(action_store_path(database))
+    if database.exists() and not index.scoped_native():
+        raise ValueError('Choose a new private database for a CLI pilot')
+    index.migrate()
+    index.mark_scoped_native()
     echo_json(backend.request(database, 'POST', '/api/evaluation-pilots', body={
         'root': str(output.resolve()), 'source_root': str(source_root.resolve()), 'model': model,
         'timeout_seconds': timeout, 'max_invocations': 10}))
