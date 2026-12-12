@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "change-verification",
+  "title": "Implement and check an iterable feature",
+  "audiences": [
+    "engineers",
+    "teams"
+  ],
+  "value_question": "Does an edge-case verification routine improve accepted changes rather than just happy-path completion?",
+  "editable_paths": [
+    "solution.py"
+  ]
+}

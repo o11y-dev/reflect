@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "retry-recovery",
+  "title": "Recover a failing configuration load",
+  "audiences": [
+    "engineers",
+    "teams"
+  ],
+  "value_question": "Does a diagnose-before-retry routine reduce wasted attempts while preserving correct configuration behavior?",
+  "editable_paths": [
+    "solution.py"
+  ]
+}

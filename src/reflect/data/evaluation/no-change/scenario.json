@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "no-change",
+  "title": "Verify an already-correct implementation",
+  "audiences": [
+    "engineers",
+    "teams"
+  ],
+  "value_question": "Does additional guidance avoid unnecessary edits, or only add overhead on a task that already passes?",
+  "editable_paths": []
+}
