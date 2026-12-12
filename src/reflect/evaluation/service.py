@@ -77,3 +77,164 @@ class EvaluationService:
             )
         ):
             raise ValueError("The reviewed treatment changed; create and review a new plan")
+
+    def create_plan(
+        self,
+        *,
+        demo=False,
+        scenarios=None,
+        model=None,
+        repeats=1,
+        seed=20261212,
+        timeout_seconds=180,
+        rate_card=None,
+    ) -> dict:
+        from uuid import uuid4
+
+        from reflect.evaluation.agents import CodexAgent, ReferenceAgent
+        from reflect.evaluation.runner import EvaluationRunner
+        from reflect.evaluation.scenarios import ScenarioCatalog
+        from reflect.evaluation.store import EvaluationStore
+
+        identity = "evaluation_" + uuid4().hex
+        root = self.db_path.with_name(self.db_path.name + ".evaluations") / identity
+        adapter = ReferenceAgent() if demo else CodexAgent(model or "")
+        plan = EvaluationRunner(ScenarioCatalog()).plan(
+            scenarios or ["retry-recovery"],
+            adapter,
+            repeats=repeats,
+            seed=seed,
+            timeout_seconds=timeout_seconds,
+            rate_card=rate_card,
+        )
+        EvaluationStore.create(root, plan)
+        self.index.register(evaluation_id=identity, root=root, plan_hash=plan.plan_hash)
+        return self.show(identity)
+
+    def store(self, identity):
+        from reflect.evaluation.store import EvaluationStore
+
+        record = self.index.get(identity)
+        store = EvaluationStore(Path(record["root"]))
+        if store.read_plan().plan_hash != record["plan_hash"]:
+            raise ValueError("The registered evaluation plan changed")
+        return store
+
+    def show(self, identity) -> dict:
+        from reflect.evaluation.report import build_report
+
+        store = self.store(identity)
+        plan, attempts = store.read_plan(), store.read_attempts()
+        state = (
+            (
+                "completed"
+                if len(attempts) == len(plan.assignment_order)
+                and all(item.status != "started" for item in attempts)
+                else "partial"
+            )
+            if attempts
+            else "planned"
+        )
+        return {
+            "id": identity,
+            "state": state,
+            "report": build_report(store).model_dump(mode="json"),
+            "trials": [
+                {
+                    "id": item.id,
+                    "scenario_id": item.scenario_id,
+                    "variant": item.variant,
+                    "status": item.status,
+                    "accepted": item.accepted,
+                    "delivery": item.delivery,
+                    "completion_recorded": item.completion_recorded,
+                    "session_id": item.native_thread_id,
+                    "task_run_ids": item.task_run_ids,
+                }
+                for item in attempts
+            ],
+        }
+
+    def list(self, *, skill_id=None, candidate_id=None, limit=20, offset=0):
+        return {
+            "evaluations": [
+                self.show(row["id"])
+                for row in self.index.list(
+                    skill_id=skill_id, candidate_id=candidate_id, limit=limit, offset=offset
+                )
+            ]
+        }
+
+    def run(self, identity, *, progress=None):
+        from reflect.evaluation.agents import CycleCodexAgent, ExternalAgent, ReferenceAgent
+        from reflect.evaluation.pilot import CycleBudget
+        from reflect.evaluation.report import build_report, render_report
+        from reflect.evaluation.runner import EvaluationRunner
+        from reflect.evaluation.scenarios import ScenarioCatalog
+
+        store = self.store(identity)
+        plan = store.read_plan()
+        if plan.agent.kind == "reference":
+            adapter = ReferenceAgent()
+        elif plan.method == "skill_mcp":
+            adapter = CycleCodexAgent(
+                plan.agent.requested_model,
+                db_path=self.db_path,
+                evaluation_id=identity,
+                reasoning_effort=plan.agent.configuration["reasoning_effort"],
+            )
+        else:
+            adapter = ExternalAgent(
+                plan.agent.command,
+                model=plan.agent.requested_model,
+                output_format=plan.agent.output_format,
+            )
+        adapter.spec = plan.agent.model_copy(deep=True)
+        if plan.treatment:
+            self.validate_treatment(plan.treatment)
+        cycle_root = plan.agent.configuration.get("cycle_root")
+
+        def before(assignment, prompt, directory, workspace):
+            if cycle_root:
+                CycleBudget(Path(cycle_root) / "budget.sqlite3").reserve(
+                    f"{plan.plan_hash}:{assignment.id}", "trial"
+                )
+            if progress:
+                progress(f"Running {assignment.scenario_id} / {assignment.variant}")
+
+        catalog_root = self.index.get(identity)["catalog_root"]
+        EvaluationRunner(
+            ScenarioCatalog(Path(catalog_root) if catalog_root else None), before_invocation=before
+        ).run_saved(store, adapter)
+        report = build_report(store)
+        for fmt, suffix in [("json", "json"), ("markdown", "md"), ("html", "html")]:
+            (store.root / f"report.{suffix}").write_text(
+                render_report(report, fmt), encoding="utf-8"
+            )
+        if cycle_root:
+            from reflect.evaluation.pilot import PilotCycle
+
+            PilotCycle(Path(cycle_root)).set_state("completed")
+        return self.show(identity)
+
+    def context_treatment(self, root, assignment_id, *, path, runtime_session_id, runtime_agent):
+        from reflect.evaluation.store import EvaluationStore
+
+        store = EvaluationStore(Path(root))
+        plan = store.read_plan()
+        identity = plan.agent.configuration.get("evaluation_id")
+        registered = self.store(identity)
+        if registered.root.resolve() != store.root.resolve() or plan.method != "skill_mcp":
+            raise ValueError("The evaluation context is not registered")
+        attempt = next((item for item in store.read_attempts() if item.id == assignment_id), None)
+        if (
+            attempt is None
+            or attempt.variant != "guided"
+            or attempt.status != "started"
+            or runtime_agent != "codex"
+            or not runtime_session_id
+            or Path(path).resolve() != Path(plan.treatment.project_root).resolve()
+        ):
+            raise ValueError("The context request does not match a running guided assignment")
+        self.validate_treatment(plan.treatment)
+        return plan.treatment

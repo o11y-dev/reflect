@@ -233,7 +233,7 @@ def test_default_cache_reload_does_not_block_status_on_the_same_event_loop(monke
     app = server.build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, BackendJobRunner(db), token="test", port=8765)
     # Context-managed TestClient uses one portal/event loop for both requests.
-    with TestClient(app, base_url="http://127.0.0.1:8765", headers={"Authorization":"Bearer test","X-Reflect-API-Version":"4"}) as client, ThreadPoolExecutor(max_workers=2) as requests:
+    with TestClient(app, base_url="http://127.0.0.1:8765", headers={"Authorization":"Bearer test","X-Reflect-API-Version":"5"}) as client, ThreadPoolExecutor(max_workers=2) as requests:
         data = requests.submit(client.get, "/api/data")
         assert entered.wait(2)
         try:

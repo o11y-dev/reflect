@@ -123,6 +123,8 @@ class JobRegistry:
                     raise JobConflict('Idempotency key belongs to a different request')
                 return self._decode(self._select(conn, 'WHERE job_id=?', (row[0],)).fetchone())
         states = "('queued')" if kind == "task_projection" else "('queued','running')"
+        if kind in {'engineering_evaluation', 'pilot_collect', 'pilot_discovery', 'engineering_refresh'}:
+            states = "('queued','running','succeeded','failed','interrupted')"
         existing = self._select(conn, f"WHERE kind=? AND fingerprint=? AND state IN {states}",
                                 (kind, fingerprint)).fetchone()
         if existing:
@@ -161,7 +163,7 @@ class JobRegistry:
             row = None
             for candidate in rows:
                 decoded = self._decode(candidate)
-                if (decoded.kind in {'skill_discovery', 'loop_build'}) != agent:
+                if (decoded.kind in {'skill_discovery', 'loop_build', 'engineering_evaluation', 'pilot_collect', 'pilot_discovery'}) != agent:
                     continue
                 dependency_id = decoded.arguments.get('_depends_on')
                 if dependency_id:

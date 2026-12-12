@@ -138,6 +138,7 @@ class CycleCodexAgent(CodexAgent):
             env = {
                 "REFLECT_DB_PATH": self.spec.configuration["db_path"],
                 "REFLECT_EVALUATION_ID": self.spec.configuration["evaluation_id"],
+                "REFLECT_EVALUATION_ROOT": self.spec.configuration.get("evaluation_root", ""),
                 "REFLECT_EVALUATION_ASSIGNMENT": assignment.id,
             }
             settings = [

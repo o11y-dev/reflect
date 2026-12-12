@@ -27,7 +27,7 @@ def _job_client(db_path, *, refresh=True):
     runner.jobs.initialize()
     app = build_dashboard_app(docs_dir=db_path.parent, db_path=db_path)
     install_backend(app, runner, token='fixture', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer fixture', 'X-Reflect-API-Version':'4'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer fixture', 'X-Reflect-API-Version':'5'})
     return client, runner
 
 
