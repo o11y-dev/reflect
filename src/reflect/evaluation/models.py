@@ -109,9 +109,9 @@ class EvaluationUsage(ReflectModel):
 
 class EvaluationRateCard(ReflectModel):
     model: str = Field(min_length=1)
-    input_per_million: float = Field(ge=0, allow_inf_nan=False)
-    cached_input_per_million: float = Field(ge=0, allow_inf_nan=False)
-    output_per_million: float = Field(ge=0, allow_inf_nan=False)
+    input_per_million: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    cached_input_per_million: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    output_per_million: float = Field(ge=0, allow_inf_nan=False, strict=True)
     source: str = Field(min_length=1)
 
 
@@ -240,3 +240,73 @@ class EvaluationAttempt(EvaluationAssignment):
         if self.status == "completed" and self.acceptance != "unavailable":
             return self.acceptance == "passed"
         return None
+
+
+class EvaluationDistribution(ReflectModel):
+    count: int
+    total: float | None = None
+    median: float | None = None
+    p90: float | None = None
+
+
+class EvaluationVariant(ReflectModel):
+    planned: int
+    recorded: int
+    accepted: int
+    failed: int
+    unknown: int
+    statuses: dict[str, int]
+    agent_seconds: EvaluationDistribution
+    check_seconds: EvaluationDistribution
+    total_seconds: EvaluationDistribution
+    usage_known: int
+    known_tokens: int | None
+    total_tokens: int | None
+    priced: int
+    known_cost_usd: float | None
+    total_cost_usd: float | None
+    cost_per_accepted_usd: float | None
+
+
+class EvaluationPairs(ReflectModel):
+    planned: int
+    complete: int
+    unknown: int
+    both_accepted: int
+    baseline_only: int
+    guided_only: int
+    neither_accepted: int
+
+
+class EvaluationCaseReport(ReflectModel):
+    id: str
+    title: str
+    value_question: str
+    scenario_hash: str
+    input_hash: str
+    guidance_hash: str
+    variants: dict[str, EvaluationVariant]
+    pairs: EvaluationPairs
+
+
+class EvaluationReport(ReflectModel):
+    schema_version: Literal[1] = 1
+    reflect_version: str
+    mode: Literal["agent", "demo"]
+    plan_hash: str
+    requested_model: str | None
+    agent_kind: str
+    seed: int
+    repeats: int
+    timeout_seconds: float
+    planned_attempts: int
+    recorded_attempts: int
+    scope: str = "Baseline receives no additional scenario guidance from this runner; other provider context is unverified."
+    interpretation: str = "Selected local cases only; acceptance is independently checked. No automatic winner or causal certainty."
+    price_basis: str = "Optional user-supplied rate estimate, not a provider bill; inclusive input is split into uncached and cached input."
+    rate_card_hash: str | None
+    rate_card: dict[str, float] | None
+    variants: dict[str, EvaluationVariant]
+    pairs: EvaluationPairs
+    case_mean_acceptance: dict[str, float | None]
+    cases: list[EvaluationCaseReport]
