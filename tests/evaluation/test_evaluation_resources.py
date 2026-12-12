@@ -122,7 +122,7 @@ def test_private_pilot_backend_never_enables_global_native_refresh(tmp_path, mon
     db = tmp_path / "private.db"
     index = EvaluationIndex(action_store_path(db))
     index.migrate()
-    index.mark_scoped_native()
+    BackendLocator(db).prepare_scoped_evaluation()
     from reflect.backend_runtime import BackendJobRunner
 
     runner = BackendJobRunner(db, refresh_arguments={"include_native_sessions": False})
