@@ -657,6 +657,7 @@ class ImprovementService:
         *,
         task_file: Path | None = None,
         path: Path | None = None,
+        candidate_id: str | None = None,
     ) -> AskAnswer:
         terms = {
             term.lower()
@@ -682,6 +683,10 @@ class ImprovementService:
             or self._candidate_is_unscoped_guidance(item.observation_id)
             or self._candidate_is_installed_for_path(item.id, path)
         ][:200]
+        if candidate_id is not None:
+            candidates = [item for item in candidates if item.id == candidate_id]
+            allowed = {item.observation_id for item in candidates}
+            observations = [item for item in observations if item.id in allowed]
         if not scope.matched:
             limitations.append(
                 f"No telemetry workspace matches {scope.label}; Reflect did not fall back to global findings."

@@ -5,7 +5,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from reflect.changes import (
     ChangeAction,
@@ -96,6 +96,8 @@ class SkillInstallationState(StrEnum):
 
 
 class ContextSkill(ReflectModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     """A versioned skill selected for the current task."""
 
     skill_id: str
@@ -171,6 +173,7 @@ class ReflectContextService:
         path: Path | None = None,
         memory_provider: str = "local_sqlite",
         memory_limit: int = 5,
+        candidate_id: str | None = None,
     ) -> ReflectContextAnswer:
         from reflect.store.sqlite import read_transaction, snapshot_incomplete
 
@@ -184,10 +187,10 @@ class ReflectContextService:
                     limitations=["The telemetry snapshot is incomplete; only independent memory context is available."],
                 )
             else:
-                answer = self.improvements.ask(question, task_file=task_file, path=resolved_path)
+                answer = self.improvements.ask(question, task_file=task_file, path=resolved_path, **({"candidate_id":candidate_id} if candidate_id else {}))
             limitations = list(answer.limitations)
             try:
-                rows = self.memory.select_context(
+                rows = [] if memory_limit == 0 else self.memory.select_context(
                     question,
                     path=resolved_path,
                     provider=memory_provider,
@@ -255,11 +258,19 @@ class ReflectContextService:
         memory_limit: int = 5,
         runtime_session_id: str | None = None,
         runtime_agent: str | None = None,
+        evaluation_treatment=None,
     ) -> tuple[ReflectContextAnswer, TaskStart]:
         """Freeze guidance and task metadata without writing to the store."""
 
         resolved_path = (path or Path.cwd()).expanduser().resolve()
         resolved_task = task_file.expanduser().resolve() if task_file else None
+        if evaluation_treatment is not None:
+            if resolved_path != Path(evaluation_treatment.project_root).resolve():
+                raise ValueError("The evaluation context path differs from its frozen project scope")
+            candidate = self.improvements.workflows.show(evaluation_treatment.candidate_id)
+            if candidate.status.value not in {"approved", "active"} or candidate.revision_hash != evaluation_treatment.revision_hash:
+                raise ValueError("The reviewed evaluation workflow changed")
+            memory_limit = 0
         from reflect.store.sqlite import read_transaction
 
         with read_transaction(self.conn):
@@ -269,8 +280,11 @@ class ReflectContextService:
                 path=resolved_path,
                 memory_provider=memory_provider,
                 memory_limit=memory_limit,
+                **({"candidate_id":evaluation_treatment.candidate_id} if evaluation_treatment else {}),
             )
-            selected_skills = self._selected_skills(answer.workflow_id)
+            selected_skills = self._selected_skills(answer.workflow_id, **({"version_id":evaluation_treatment.version_id} if evaluation_treatment else {}))
+            if evaluation_treatment and any(skill.content_hash != evaluation_treatment.content_hash or skill.instructions != evaluation_treatment.instructions[:20_000] for skill in selected_skills):
+                raise ValueError("The exact frozen skill instructions changed")
         skill_refs = [
             MCPSelectedSkillRef(
                 skill_id=skill.skill_id,
@@ -701,7 +715,7 @@ class ReflectContextService:
             agent=agent,
         ).model_dump(mode="json")
 
-    def _selected_skills(self, workflow_id: str | None) -> list[ContextSkill]:
+    def _selected_skills(self, workflow_id: str | None, *, version_id: str | None = None) -> list[ContextSkill]:
         if not workflow_id:
             return []
         workflow = self.improvements.repository.get_candidate(workflow_id)
@@ -717,11 +731,13 @@ class ReflectContextService:
             (
                 version
                 for version in detail.versions
-                if version.id == detail.skill.current_version_id
+                if version.id == (version_id or detail.skill.current_version_id)
             ),
-            detail.versions[0] if detail.versions else None,
+            None if version_id else detail.versions[0] if detail.versions else None,
         )
         if current is None:
+            if version_id:
+                raise ValueError("The frozen skill version is no longer available")
             return []
         instructions_limit = 20_000
         instructions_truncated = len(current.content_markdown) > instructions_limit

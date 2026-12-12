@@ -23,7 +23,7 @@ from reflect.evaluation.scenarios import ScenarioCatalog
 from reflect.evaluation.store import EvaluationStore
 
 
-def _snapshot(workspace: Path) -> tuple[dict[str, str], list[str]]:
+def _snapshot(workspace: Path, *, repository: bool = False) -> tuple[dict[str, str], list[str]]:
     files, issues = {}, []
     try:
         if not stat.S_ISDIR(workspace.lstat().st_mode):
@@ -35,7 +35,7 @@ def _snapshot(workspace: Path) -> tuple[dict[str, str], list[str]]:
             onerror=lambda _: issues.append("Unreadable workspace directory"),
         ):
             entries += len(children) + len(names)
-            if entries > 1024:
+            if entries > (25000 if repository else 1024):
                 return files, [*issues, "Workspace exceeds the entry limit"]
             for name in [*children, *names]:
                 path = Path(directory) / name
@@ -44,7 +44,13 @@ def _snapshot(workspace: Path) -> tuple[dict[str, str], list[str]]:
             children[:] = [
                 name
                 for name in children
-                if name != "__pycache__" and not (Path(directory) / name).is_symlink()
+                if name
+                not in (
+                    {"__pycache__", ".git", ".pytest_cache", ".ruff_cache"}
+                    if repository
+                    else {"__pycache__"}
+                )
+                and not (Path(directory) / name).is_symlink()
             ]
             for name in names:
                 path = Path(directory) / name
@@ -57,7 +63,10 @@ def _snapshot(workspace: Path) -> tuple[dict[str, str], list[str]]:
                 if path.suffix in {".pyc", ".pyo"}:
                     continue
                 total += info.st_size
-                if info.st_size > 1024 * 1024 or total > 16 * 1024 * 1024:
+                if (
+                    info.st_size > (32 if repository else 1) * 1024 * 1024
+                    or total > (512 if repository else 16) * 1024 * 1024
+                ):
                     issues.append("Workspace exceeds the size limit")
                     continue
                 files[path.relative_to(workspace).as_posix()] = hashlib.sha256(
@@ -123,8 +132,10 @@ def _purge_bytecode(workspace: Path) -> None:
 
 
 class EvaluationRunner:
-    def __init__(self, catalog: ScenarioCatalog):
+    def __init__(self, catalog: ScenarioCatalog, *, before_invocation=None, after_attempt=None):
         self.catalog = catalog
+        self.before_invocation = before_invocation
+        self.after_attempt = after_attempt
 
     def plan(
         self,
@@ -135,9 +146,20 @@ class EvaluationRunner:
         seed: int = 20261212,
         timeout_seconds: float = 180,
         rate_card: EvaluationRateCard | None = None,
+        treatment=None,
+        acquisition=(),
+        max_invocations=None,
+        repository=None,
+        design="paired",
     ) -> EvaluationPlan:
         return EvaluationPlan(
             mode="demo" if agent.spec.kind == "reference" else "agent",
+            method="skill_mcp" if treatment else "curated_guidance",
+            design=design,
+            treatment=treatment,
+            acquisition=list(acquisition),
+            max_invocations=max_invocations,
+            repository=repository,
             scenarios=[
                 EvaluationCaseRef.from_scenario(self.catalog.get(case_id)) for case_id in case_ids
             ],
@@ -170,15 +192,45 @@ class EvaluationRunner:
         return self._execute(plan, store, agent, cases)
 
     def _execute(self, plan, store, agent, cases):
+        from reflect.evaluation.native import CapturedCodexSessions, inspect_codex_evidence
+        from reflect.evaluation.workspace import RepositoryWorkspace
+
+        workspace_strategy = RepositoryWorkspace(plan.repository) if plan.repository else None
+        capture = (
+            CapturedCodexSessions(store.root / "native")
+            if plan.agent.configuration.get("evaluation_id")
+            else None
+        )
         for assignment in plan.assignment_order:
+            if plan.treatment:
+                from reflect.evaluation.service import EvaluationService
+
+                EvaluationService(Path(agent.spec.configuration["db_path"])).validate_treatment(
+                    plan.treatment
+                )
             attempt = store.start_attempt(assignment)
             directory = store.root / attempt.directory
             workspace = directory / "workspace"
             case = cases[attempt.scenario_id]
             start = time.monotonic()
             try:
-                case.materialize(workspace)
-                expected, initial_issues = _snapshot(workspace)
+                directory.mkdir(parents=True, exist_ok=True)
+                if workspace_strategy:
+                    workspace = workspace_strategy.prepare(case)
+                else:
+                    case.materialize(workspace)
+                if plan.treatment and assignment.variant == "guided":
+                    slug = plan.treatment.provenance.get("skill_slug")
+                    from reflect.evaluation.models import relative_path
+
+                    if not slug:
+                        raise ValueError("The frozen treatment has no registry skill slug")
+                    target = workspace / relative_path(f".agents/skills/{slug}/SKILL.md")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(plan.treatment.instructions, encoding="utf-8")
+                expected, initial_issues = _snapshot(
+                    workspace, repository=workspace_strategy is not None
+                )
                 if initial_issues:
                     raise ValueError("The initial scenario workspace could not be inspected")
                 original = workspace.lstat()
@@ -186,7 +238,9 @@ class EvaluationRunner:
                     case.task
                     + "\n\nUse only this workspace for the task; keep protected inputs intact.\n"
                 )
-                if attempt.variant == "guided":
+                if attempt.variant == "guided" and plan.method == "skill_mcp":
+                    prompt += "\nUse the configured Reflect MCP server: read the actual CODEX_THREAD_ID from the runtime environment, call reflect_context once with this task, this workspace path, runtime_agent=codex and that runtime_session_id. Follow a selected skill only when applicable; retrieve complete instructions when requested. After checking your work call reflect_complete exactly once with the returned task_run_id and actual runtime identity. Completion is a report, not independent acceptance.\n"
+                elif attempt.variant == "guided":
                     prompt += (
                         "\n<reflect_scenario_guidance>\n"
                         + case.guidance
@@ -199,8 +253,13 @@ class EvaluationRunner:
                     if not key.startswith(("REFLECT_", "OTEL_"))
                 }
                 env["NO_COLOR"] = "1"
+                if self.before_invocation:
+                    self.before_invocation(assignment, prompt, directory, workspace)
                 proc = EvaluationProcess(directory, timeout_seconds=plan.timeout_seconds).run(
-                    agent.command(workspace, case), cwd=workspace, prompt=prompt, env=env
+                    agent.command(workspace, case, assignment=assignment, directory=directory),
+                    cwd=workspace,
+                    prompt=prompt,
+                    env=env,
                 )
                 attempt.status, attempt.exit_code = proc.status, proc.exit_code
                 attempt.elapsed_seconds, attempt.reason = proc.elapsed_seconds, proc.reason
@@ -227,8 +286,20 @@ class EvaluationRunner:
                             "agent_error",
                             "The native turn did not complete cleanly",
                         )
+                if capture:
+                    evidence = inspect_codex_evidence(
+                        stdout,
+                        version_id=plan.treatment.version_id if plan.treatment else "",
+                        content_hash=plan.treatment.content_hash if plan.treatment else "",
+                    )
+                    attempt.native_thread_id = evidence.thread_id
+                    attempt.task_run_ids = evidence.task_run_ids
+                    attempt.delivery = (
+                        evidence.delivery if attempt.variant == "guided" else "not_applicable"
+                    )
+                    attempt.completion_recorded = evidence.completion_recorded
                 if attempt.status == "completed":
-                    actual, issues = _snapshot(workspace)
+                    actual, issues = _snapshot(workspace, repository=workspace_strategy is not None)
                     issues.extend(
                         _trial_guard(directory, workspace, original, prompt, plan.mode == "demo")
                     )
@@ -289,7 +360,16 @@ class EvaluationRunner:
             except (OSError, ValueError) as exc:
                 attempt.status, attempt.reason = "setup_error", str(exc)
                 attempt.total_elapsed_seconds = time.monotonic() - start
+            if capture and attempt.native_thread_id:
+                try:
+                    attempt.native_sources = [
+                        str(path) for path in capture.retain(attempt.native_thread_id)
+                    ]
+                except (OSError, ValueError) as exc:
+                    attempt.reason += " Native capture unavailable: " + str(exc)
             store.finish_attempt(attempt)
+            if self.after_attempt:
+                self.after_attempt(attempt)
             if attempt.status == "interrupted":
                 raise KeyboardInterrupt
         return store

@@ -123,6 +123,7 @@ def _public_label(value: str | None) -> str | None:
 
 def build_report(store: EvaluationStore) -> EvaluationReport:
     plan, items = store.read_plan(), store.read_attempts()
+    keys = ("baseline",) if plan.design == "source" else ("baseline", "guided")
     cases = []
     for case in plan.scenarios:
         selected = [item for item in items if item.scenario_id == case.id]
@@ -137,22 +138,24 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
                     key: _variant(
                         [item for item in selected if item.variant == key], plan.repeats, plan
                     )
-                    for key in ("baseline", "guided")
+                    for key in keys
                 },
-                pairs=_pairs(selected, plan.repeats),
+                pairs=_pairs(selected, 0 if plan.design == "source" else plan.repeats),
             )
         )
-    planned_pairs = len(cases) * plan.repeats
+    planned_per_variant = len(cases) * plan.repeats
+    planned_pairs = 0 if plan.design == "source" else planned_per_variant
     return EvaluationReport(
         reflect_version=plan.runner_version,
         mode=plan.mode,
+        design=plan.design,
         plan_hash=plan.plan_hash,
         requested_model=_public_label(plan.agent.requested_model),
         agent_kind=plan.agent.kind,
         repeats=plan.repeats,
         seed=plan.seed,
         timeout_seconds=plan.timeout_seconds,
-        planned_attempts=planned_pairs * 2,
+        planned_attempts=planned_per_variant * len(keys),
         recorded_attempts=len(items),
         rate_card_hash=content_hash(plan.rate_card.model_dump()) if plan.rate_card else None,
         rate_card=plan.rate_card.model_dump(
@@ -161,8 +164,10 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
         if plan.rate_card
         else None,
         variants={
-            key: _variant([item for item in items if item.variant == key], planned_pairs, plan)
-            for key in ("baseline", "guided")
+            key: _variant(
+                [item for item in items if item.variant == key], planned_per_variant, plan
+            )
+            for key in keys
         },
         pairs=_pairs(items, planned_pairs),
         cases=cases,
@@ -171,7 +176,7 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
             if any(case.variants[key].unknown for case in cases)
             else sum(case.variants[key].accepted / case.variants[key].planned for case in cases)
             / len(cases)
-            for key in ("baseline", "guided")
+            for key in keys
         },
     )
 
@@ -226,6 +231,8 @@ def _notes(report: EvaluationReport) -> list[str]:
     notes = [
         "DEMO / SIMULATION: identical reference repairs in both variants; no paid agent calls or evidence of guidance benefit."
         if report.mode == "demo"
+        else "SOURCE ACQUISITION: discovery inputs only; no paired value comparison."
+        if report.design == "source"
         else "LIVE AGENT EVALUATION: measured results on the selected cases.",
         report.scope,
         report.interpretation,
