@@ -206,6 +206,9 @@ class BackendJobRunner:
         self.jobs.initialize()
         from reflect.store.evaluations import EvaluationIndex
         EvaluationIndex(self.jobs.path).migrate()
+        from reflect.backend_lifecycle import BackendLocator
+        if BackendLocator(self.db_path).scoped_evaluation():
+            EvaluationIndex(self.jobs.path).mark_scoped_native()
         self._scoped_native = EvaluationIndex(self.jobs.path).scoped_native()
         if self._scoped_native:
             self.next_refresh = float("inf")
