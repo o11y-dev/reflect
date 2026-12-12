@@ -102,6 +102,11 @@ reflect = [
     "data/skills/reflect-usage/SKILL.md",
     "data/skills/reflect-usage/agents/openai.yaml",
     "data/nudges/contract.json",
+    "data/evaluation/*/*",
+    "data/evaluation/*/workspace/*",
+    "data/evaluation/*/workspace/*/*",
+    "data/evaluation/*/reference/*",
+    "data/evaluation/*/reference/*/*",
     "store/migrations/*.sql",
 ]
 
