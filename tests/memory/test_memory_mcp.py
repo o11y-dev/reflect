@@ -541,6 +541,7 @@ def test_reflect_mcp_supports_initialize_list_and_call(tmp_path):
     assert "Use reflect_impact before concluding" in initialized.instructions
     assert "only after the user explicitly approves" in initialized.instructions
     assert names == {
+        "reflect_evaluations",
         "reflect_apply_change",
         "reflect_complete",
         "reflect_context",
@@ -583,6 +584,7 @@ def test_reflect_mcp_supports_initialize_list_and_call(tmp_path):
     assert not applied.isError
     assert applied.structuredContent["state"] == "applied"
     assert not {"memory_search", "memory_remember", "memory_validate"} & names
+    assert discovered["reflect_evaluations"].annotations.readOnlyHint is True
     assert discovered["reflect_context"].annotations.readOnlyHint is False
     assert discovered["reflect_complete"].annotations.readOnlyHint is False
     assert discovered["reflect_record_milestone"].annotations.readOnlyHint is False

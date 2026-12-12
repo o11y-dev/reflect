@@ -333,7 +333,7 @@ def _run_complete_bootstrap_contract(initial_tab):
         pytest.skip("Node is required for complete dashboard initialization")
     frontend = Path("src/reflect/frontend")
     bundle = "\n".join((frontend / name).read_text() for name in (
-        "js_demo.js", "js_bootstrap.js", "js_ledger.js", "js_skill_usage.js", "js_navigation.js", "js_sessions.js",
+        "js_demo.js", "js_bootstrap.js", "js_ledger.js", "js_evaluations.js", "js_skill_usage.js", "js_navigation.js", "js_sessions.js",
         "js_comparisons.js", "js_impact.js", "js_explore.js", "js_graphs.js",
     ))
     # Surface initialization errors instead of the packaged top-level catch.
@@ -347,7 +347,7 @@ const empty = input.initial_tab === 'skills_empty', initialTab = empty ? 'skills
 const elements = new Map(), listeners = new Map(), requests = [];
 class Element {
   constructor(id='') {
-    this.id=id;this.children=[];this.dataset={};this.style={setProperty:()=>{}};
+    this.id=id;this.isConnected=true;this.children=[];this.dataset={};this.style={setProperty:()=>{}};
     this.hidden=false;this.value='all';this.options=[{textContent:'All'}];this.selectedIndex=0;
     this.clientWidth=800;this.scrollLeft=0;this.scrollTop=0;this.attributes={};
     this.firstChild={textContent:'0'};
@@ -417,6 +417,7 @@ const context={URL,URLSearchParams,AbortController,AbortSignal,console,navigator
     activeElement:element('body'),
     querySelector:selector=>selector==='.tab.active' ? tabs.find(tab=>tab.classList.contains('active')) : selector.startsWith('.tab[data-tab=') ? tabs.find(tab=>selector.includes('"'+tab.dataset.tab+'"')) : null,
     querySelectorAll:selector=>selector==='.tab' ? tabs : selector==='.tab-panel' ? panels : selector==='[data-demo-step]' ? demoSteps : [],
+    removeEventListener:()=>{},
     addEventListener:(name,fn)=>{if(!listeners.has(name))listeners.set(name,[]);listeners.get(name).push(fn);},
     dispatchEvent:event=>{for(const fn of listeners.get(event.type)||[])fn(event);return !event.defaultPrevented;}},
   window:{location,innerWidth:1200,setTimeout:()=>1,setInterval:()=>1,clearTimeout:()=>{},addEventListener:()=>{},

@@ -21,7 +21,7 @@ const context = {ledgerDialog:{dataset:{}},escHtml:String, fmt:String, humanizeL
   currentParams:()=>params, updateUrlParams:fn=>fn(params), skillTargetLabel:String,
   skillAvailabilityPresentation:()=>({kind:'installed',label:'Recorded installation',detail:'One recorded package'}),
   document:{addEventListener:(event,fn)=>{if(event==='reflect-status-polled')context.tick=fn;}},
-  window:{},
+  window:{}, loadControlledEvaluations:()=>{},
 };
 vm.createContext(context);vm.runInContext(source,context);
 (async()=>{

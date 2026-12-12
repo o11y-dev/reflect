@@ -79,33 +79,36 @@ def test_context_pin_requires_registered_running_guided_assignment(approved):
     service = EvaluationService(db)
     service.index.migrate()
     treatment = service.freeze_treatment(version, project)
-    agent = CycleCodexAgent('selected', db_path=db, evaluation_id='saved')
-    plan = EvaluationRunner(ScenarioCatalog()).plan(['no-change'], agent, treatment=treatment)
-    store = EvaluationStore.create(project.parent / 'evidence', plan)
-    kwargs = {'path': project, 'runtime_agent': 'codex', 'runtime_session_id': 'real-thread'}
-    assignment = next(item for item in plan.assignment_order if item.variant == 'guided')
+    agent = CycleCodexAgent("selected", db_path=db, evaluation_id="saved")
+    plan = EvaluationRunner(ScenarioCatalog()).plan(["no-change"], agent, treatment=treatment)
+    store = EvaluationStore.create(project.parent / "evidence", plan)
+    kwargs = {"path": project, "runtime_agent": "codex", "runtime_session_id": "real-thread"}
+    assignment = next(item for item in plan.assignment_order if item.variant == "guided")
     with pytest.raises(KeyError):
         service.context_treatment(store.root, assignment.id, **kwargs)
-    service.index.register(evaluation_id='saved', root=store.root, plan_hash=plan.plan_hash)
-    with pytest.raises(ValueError, match='running'):
+    service.index.register(evaluation_id="saved", root=store.root, plan_hash=plan.plan_hash)
+    with pytest.raises(ValueError, match="running"):
         service.context_treatment(store.root, assignment.id, **kwargs)
     store.start_attempt(assignment)
     assert service.context_treatment(store.root, assignment.id, **kwargs) == treatment
-    with pytest.raises(ValueError, match='match'):
-        service.context_treatment(store.root, assignment.id, **{**kwargs, 'path': project.parent})
-    with pytest.raises(ValueError, match='match'):
-        service.context_treatment(store.root, assignment.id, **{**kwargs, 'runtime_session_id': ''})
+    with pytest.raises(ValueError, match="match"):
+        service.context_treatment(store.root, assignment.id, **{**kwargs, "path": project.parent})
+    with pytest.raises(ValueError, match="match"):
+        service.context_treatment(store.root, assignment.id, **{**kwargs, "runtime_session_id": ""})
 
 
 def test_zero_call_artifacts_do_not_wait_for_first_telemetry_publication(tmp_path, monkeypatch):
-    db = tmp_path / 'new.db'
+    db = tmp_path / "new.db"
     bind_backend(monkeypatch, db)
+
     async def create():
         client = BackendClient(await BackendLocator(db).ensure())
-        return await client.request('POST', '/api/evaluations',
-                                    body={'demo': True, 'scenarios': ['no-change']})
+        return await client.request(
+            "POST", "/api/evaluations", body={"demo": True, "scenarios": ["no-change"]}
+        )
+
     detail = asyncio.run(create())
-    assert detail['state'] == 'planned' and detail['report']['recorded_attempts'] == 0
+    assert detail["state"] == "planned" and detail["report"]["recorded_attempts"] == 0
     assert not db.exists()
 
 
@@ -115,22 +118,80 @@ def test_private_pilot_backend_never_enables_global_native_refresh(tmp_path, mon
 
     from reflect.backend_runtime import action_store_path
     from reflect.store.evaluations import EvaluationIndex
-    db = tmp_path / 'private.db'
+
+    db = tmp_path / "private.db"
     index = EvaluationIndex(action_store_path(db))
     index.migrate()
     index.mark_scoped_native()
+    from reflect.backend_runtime import BackendJobRunner
+
+    runner = BackendJobRunner(db, refresh_arguments={"include_native_sessions": False})
+    runner.initialize_local_state()
+    assert runner.next_refresh == float("inf")
     seen = []
+
     class Daemon:
         def __init__(self, config, **kwargs):
             seen.append(config)
+
         def status(self):
             return SimpleNamespace(running=False)
+
         def start(self):
             return 123, True
+
     async def ready(*args):
         pass
-    monkeypatch.setattr('reflect.report_server.ReportServerDaemon', Daemon)
-    monkeypatch.setattr('reflect.backend_lifecycle.instance_token', lambda path: 'private')
-    monkeypatch.setattr(BackendLocator, '_await_identity', ready)
+
+    monkeypatch.setattr("reflect.report_server.ReportServerDaemon", Daemon)
+    monkeypatch.setattr("reflect.backend_lifecycle.instance_token", lambda path: "private")
+    monkeypatch.setattr(BackendLocator, "_await_identity", ready)
     BackendLocator(db)._ensure_locked()
-    assert seen[0].otlp_traces == Path('/dev/null') and seen[0].refresh
+    assert seen[0].otlp_traces == Path("/dev/null") and seen[0].refresh
+
+
+def test_saved_skill_execution_requires_application_and_restores_its_package(approved):
+    from pathlib import Path
+
+    import pytest
+
+    from reflect.evaluation.agents import ReferenceAgent
+    from reflect.evaluation.models import RepositorySpec
+    from reflect.evaluation.pilot import PILOT_REVISION
+    from reflect.evaluation.runner import EvaluationRunner
+    from reflect.evaluation.scenarios import ScenarioCatalog
+    from reflect.evaluation.service import EvaluationService
+    from reflect.evaluation.store import EvaluationStore
+    from reflect.evaluation.workspace import RepositoryWorkspace
+
+    db, app, candidate, _, version, project = approved
+    service = EvaluationService(db)
+    service.index.migrate()
+    treatment = service.freeze_treatment(version, project)
+    agent = ReferenceAgent()
+    agent.spec.configuration["db_path"] = str(db)
+    project.rmdir()
+    repository = RepositorySpec(
+        source_root=str(Path(__file__).resolve().parents[2]),
+        revision=PILOT_REVISION,
+        project_root=str(project),
+        owner_id="fixture",
+    )
+    catalog = ScenarioCatalog()
+    RepositoryWorkspace(repository).prepare(catalog.get("no-change"))
+    # Seed 1 finishes with baseline, which temporarily removes the actual applied package.
+    plan = EvaluationRunner(catalog).plan(
+        ["no-change"], agent, seed=1, treatment=treatment, repository=repository
+    )
+    assert plan.assignment_order[-1].variant == "baseline"
+    store = EvaluationStore.create(project.parent / "comparison", plan)
+    service.index.register(evaluation_id="saved", root=store.root, plan_hash=plan.plan_hash)
+    with pytest.raises(ValueError, match="[Aa]ppl|deploy"):
+        service.run("saved")
+    assert store.read_attempts() == []
+    with app.workflow_action(candidate, action_kind="apply") as workflows:
+        workflows.workflows.apply(candidate, project_root=project)
+    detail = service.run("saved")
+    assert detail["report"]["pairs"]["both_accepted"] == 1
+    package = project / ".agents/skills/check-boundaries/SKILL.md"
+    assert package.read_text() == treatment.instructions
