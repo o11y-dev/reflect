@@ -24,10 +24,12 @@ class DiscoveryInvocation:
         requested_model: str | None,
         timeout_seconds: float = 180,
         receipt_id: str | None = None,
+        before_invocation=None,
     ):
         self.index = index
         self.receipt_id = receipt_id or "discovery_" + uuid4().hex
         self.directory = root / self.receipt_id
+        self.before_invocation = before_invocation
         self.requested_model = requested_model
         self.timeout_seconds = timeout_seconds
         self.receipt: AcquisitionReceipt | None = None
@@ -60,6 +62,8 @@ class DiscoveryInvocation:
                 }
             ),
         )
+        if self.before_invocation:
+            self.before_invocation(receipt)
         self.index.start_receipt(receipt, self.directory)
         self.receipt = receipt
         started = time.monotonic()

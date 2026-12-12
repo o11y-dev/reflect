@@ -37,7 +37,9 @@ class ExternalAgent:
             isolation=["fresh_workspace", "external_configuration_unverified"],
         )
 
-    def command(self, workspace: Path, scenario: Scenario) -> list[str]:
+    def command(
+        self, workspace: Path, scenario: Scenario, *, assignment=None, directory=None
+    ) -> list[str]:
         return list(self.spec.command)
 
 
@@ -82,8 +84,10 @@ class ReferenceAgent(ExternalAgent):
         self.spec.kind = "reference"
         self.spec.isolation = ["fresh_workspace", "deterministic_reference_fixture"]
 
-    def command(self, workspace: Path, scenario: Scenario) -> list[str]:
-        reference = workspace.parent / "reference.json"
+    def command(
+        self, workspace: Path, scenario: Scenario, *, assignment=None, directory=None
+    ) -> list[str]:
+        reference = (directory or workspace.parent) / "reference.json"
         reference.write_text(json.dumps(scenario.reference_files), encoding="utf-8")
         return [
             sys.executable,
@@ -93,3 +97,57 @@ class ReferenceAgent(ExternalAgent):
             "[(pathlib.Path(name).parent.mkdir(parents=True,exist_ok=True),pathlib.Path(name).write_text(text)) for name,text in data.items()]",
             str(reference),
         ]
+
+
+class CycleCodexAgent(CodexAgent):
+    """Normal saved Codex sessions, with a scoped Reflect server only in the guided arm."""
+
+    def __init__(
+        self,
+        model: str,
+        *,
+        db_path: Path,
+        evaluation_id: str,
+        reasoning_effort: str = "medium",
+        executable="codex",
+    ):
+        super().__init__(model, executable=executable)
+        self.spec.command.remove("--ephemeral")
+        self.spec.command.extend(["--config", f'model_reasoning_effort="{reasoning_effort}"'])
+        self.spec.configuration = {
+            "db_path": str(db_path.resolve()),
+            "evaluation_id": evaluation_id,
+            "reasoning_effort": reasoning_effort,
+        }
+        self.spec.isolation = [
+            "fresh_session",
+            "retained_native_session",
+            "ignored_user_config",
+            "ignored_rules",
+            "workspace_write_sandbox",
+            "scoped_reflect_mcp",
+        ]
+
+    def command(
+        self, workspace: Path, scenario: Scenario, *, assignment=None, directory=None
+    ) -> list[str]:
+        if assignment is None:
+            raise ValueError("A cycle command requires its frozen assignment")
+        command = list(self.spec.command)
+        if assignment.variant == "guided":
+            env = {
+                "REFLECT_DB_PATH": self.spec.configuration["db_path"],
+                "REFLECT_EVALUATION_ID": self.spec.configuration["evaluation_id"],
+                "REFLECT_EVALUATION_ASSIGNMENT": assignment.id,
+            }
+            settings = [
+                f"mcp_servers.reflect.command={json.dumps(sys.executable)}",
+                'mcp_servers.reflect.args=["-m","reflect.mcp"]',
+                *(
+                    f"mcp_servers.reflect.env.{key}={json.dumps(value)}"
+                    for key, value in env.items()
+                ),
+            ]
+            for setting in settings:
+                command.extend(["--config", setting])
+        return command

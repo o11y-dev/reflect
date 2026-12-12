@@ -297,6 +297,7 @@ def prepare_sql_report_db(
     otlp_traces: Path | None,
     include_native_sessions: bool = False,
     native_session_ids: tuple[str, ...] = (),
+    native_sources: tuple[tuple[str, Path], ...] | None = None,
     spans_dir: Path | None = None,
     progress: PreparationProgressReporter | None = None,
     defer_otlp_replay: bool = False,
@@ -454,7 +455,7 @@ def prepare_sql_report_db(
             )
             native_result = {"inserted": 0, "skipped": 0, "unchanged": 0}
             context_result = {"inserted": 0, "skipped": 0, "unchanged": 0}
-            for agent, session_file in _discover_rich_session_files():
+            for agent, session_file in (native_sources if native_sources is not None else _discover_rich_session_files()):
                 if native_session_ids and agent != 'opencode' and not any(
                     _native_session_path_matches_id(session_file, candidate)
                     for candidate in native_session_ids
