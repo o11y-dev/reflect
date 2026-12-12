@@ -1,6 +1,6 @@
 # Engineering Evaluation Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Give engineers and teams runnable, fair paired scenarios and inspectable reports for the value of additional Reflect guidance.
 
@@ -52,11 +52,11 @@
 
 **Interfaces:** `ScenarioCatalog(root: Path | None = None).list() -> list[Scenario]`; `.get(case_id: str) -> Scenario`; `Scenario.materialize(workspace: Path) -> None`; scenario exposes task, guidance, files, reference files, oracle code, allowed edits and content hashes.
 
-- [ ] Write tests named `test_starters_fail_and_references_pass`, `test_no_change_reference_is_identical`, `test_task_and_repository_inputs_are_equal`, `test_case_rejects_links_and_escaping_paths`. Assert five buggy starters fail, every reference passes, no-change starter passes without edits, and both variants start from the same hashed public inputs.
-- [ ] Run the scenario tests; confirm missing implementation fails.
-- [ ] Implement strict, bounded regular-file scenario loading with normalized relative paths. Keep task information in public repository docs; guidance supplies a reusable procedure, not an oracle answer. Acceptance executes outside the mutable workspace.
-- [ ] Run scenario tests and lint. Inspect every case's stated value question against its acceptance program.
-- [ ] Commit the usable case catalog and its package resources.
+- [x] Write tests named `test_starters_fail_and_references_pass`, `test_no_change_reference_is_identical`, `test_task_and_repository_inputs_are_equal`, `test_case_rejects_links_and_escaping_paths`. Assert five buggy starters fail, every reference passes, no-change starter passes without edits, and both variants start from the same hashed public inputs.
+- [x] Run the scenario tests; confirm missing implementation fails.
+- [x] Implement strict, bounded regular-file scenario loading with normalized relative paths. Keep task information in public repository docs; guidance supplies a reusable procedure, not an oracle answer. Acceptance executes outside the mutable workspace.
+- [x] Run scenario tests and lint. Inspect every case's stated value question against its acceptance program.
+- [x] Commit the usable case catalog and its package resources.
 
 ### Task 2: Paired runner and durable evidence
 
@@ -64,12 +64,12 @@
 
 **Interfaces:** `EvaluationRunner(catalog: ScenarioCatalog).plan(...) -> EvaluationPlan`; `.run(plan: EvaluationPlan, output: Path, adapter: EvaluationAgent) -> EvaluationReport`; `EvaluationStore(path: Path).read_report() -> EvaluationReport`. Named plan settings are case IDs, repeats (default 1), seed, requested model, adapter identity, timeout (180), mode and optional rate card. `EvaluationAgent.command(prompt: str, workspace: Path) -> list[str]`; native interpretation returns typed nullable `EvaluationUsage`. Demo is its own adapter/mode.
 
-- [ ] Write failing integration tests for seeded order, equal task snapshots, known delivery scope, protected-file and symlink edits, timeout descendant cleanup, nonzero exit, interrupted records, and missing/zero native counters. Validate the reference/demo adapter succeeds equally in both variants and is tagged simulation.
-- [ ] Run those tests; confirm missing runner/store/adapter behavior fails.
-- [ ] Implement the owned SQLite schema, frozen manifest/hashes and immutable plan identity. Refuse existing nonempty output. Persist each started attempt before execution; finish with exit/state, observed process/oracle durations, logs, native counters and independent acceptance outcome. Records left running are incomplete in read models.
-- [ ] Implement native Codex command settings from the spec and a shell-free external argv/stdin adapter. Capture logs to bounded files; kill the process group on timeout/interruption. Preserve inherited auth without archiving environment values. Run trusted oracles only after path/protected-input guards pass.
-- [ ] Run runner/store regressions; use genuine child processes for timeout, output and acceptance tests, with no paid agents.
-- [ ] Commit runnable local paired experiments with durable audit evidence.
+- [x] Write failing integration tests for seeded order, equal task snapshots, known delivery scope, protected-file and symlink edits, timeout descendant cleanup, nonzero exit, interrupted records, and missing/zero native counters. Validate the reference/demo adapter succeeds equally in both variants and is tagged simulation.
+- [x] Run those tests; confirm missing runner/store/adapter behavior fails.
+- [x] Implement the owned SQLite schema, frozen manifest/hashes and immutable plan identity. Refuse existing nonempty output. Persist each started attempt before execution; finish with exit/state, observed process/oracle durations, logs, native counters and independent acceptance outcome. Records left running are incomplete in read models.
+- [x] Implement native Codex command settings from the spec and a shell-free external argv/stdin adapter. Capture logs to bounded files; kill the process group on timeout/interruption. Preserve inherited auth without archiving environment values. Run trusted oracles only after path/protected-input guards pass.
+- [x] Run runner/store regressions; use genuine child processes for timeout, output and acceptance tests, with no paid agents.
+- [x] Commit runnable local paired experiments with durable audit evidence.
 
 ### Task 3: Honest metrics and team reports
 
