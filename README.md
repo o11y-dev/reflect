@@ -34,6 +34,23 @@ the result.
 No hosted backend and no Reflect account are required. Telemetry, task
 evidence, workflow reviews, and SQLite state remain on your machine.
 
+## Try guidance on engineering tasks
+
+Run six paired scenarios for recovery, navigation, verification, security, team
+handoff and a no-change control. Independent acceptance checks and resource
+coverage keep ties, failures and unknown measurements visible.
+
+```bash
+reflect evaluate list
+reflect evaluate demo --output ./reflect-demo
+reflect evaluate report ./reflect-demo --format markdown
+```
+
+The demo makes no model calls and applies identical reference repairs to both
+variants. It demonstrates the workflow, not a measured benefit. See the
+[engineer quickstart and team pilot](docs/evaluation.md) for bounded live trials,
+custom cases and portable reports.
+
 ## Quick Start
 
 Reflect requires Python 3.12+. The supported operating systems are macOS and

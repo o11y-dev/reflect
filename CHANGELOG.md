@@ -14,6 +14,8 @@
 
 ### Added
 
+- Evaluate additional guidance with six local paired engineering scenarios, independent acceptance checks, retained failure/incomplete evidence, optional explicit price estimates and portable HTML/Markdown/JSON team reports. `reflect evaluate` supports native Codex, external argv runners and a no-cost simulation that repairs both variants identically.
+
 - Browse sessions beside the conversation, with persistent desktop navigation, a compact mobile session switcher, visible search and a search keyboard shortcut. Session selection preserves the current filters and browser history.
 
 - Compare session resources and versioned heuristic quality through Sessions A/B, matched Explore cohorts, `reflect compare`, and read-only MCP tools. Shared backend responses include complete-history membership, distributions, context profiles, coverage and paginated source evidence.
