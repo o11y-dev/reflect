@@ -14,6 +14,8 @@
 
 ### Added
 
+- Connect bounded Codex source sessions, scoped discovery, exact reviewed skill versions and independently checked held-out trials. Share frozen plans and controlled reports across Skills/Impact, CLI, API 5 and read-only MCP inspection. Keep setup costs, delivery, completion claims and correctness distinct; preserve unknowns and blocked discovery.
+
 - Evaluate additional guidance with six local paired engineering scenarios, independent acceptance checks, retained failure/incomplete evidence, optional explicit price estimates and portable HTML/Markdown/JSON team reports. `reflect evaluate` supports native Codex, external argv runners and a no-cost simulation that repairs both variants identically.
 
 - Browse sessions beside the conversation, with persistent desktop navigation, a compact mobile session switcher, visible search and a search keyboard shortcut. Session selection preserves the current filters and browser history.

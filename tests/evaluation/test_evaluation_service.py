@@ -171,3 +171,31 @@ def test_bounded_authoring_retains_receipt_for_real_child(tmp_path):
     assert receipt.prompt_hash and receipt.output_hash and receipt.evidence_hash
     assert (invocation.directory / "prompt.txt").read_text() == "private task"
     assert receipt.requested_model == "selected"
+
+
+def test_failed_discovery_keeps_completed_usage_and_source_links(tmp_path):
+    import sys
+
+    from reflect.evaluation.discovery import DiscoveryInvocation
+    from reflect.store.evaluations import EvaluationIndex
+
+    index = EvaluationIndex(tmp_path / "actions.db")
+    index.migrate()
+    events = json.dumps(
+        {
+            "type": "turn.completed",
+            "usage": {"input_tokens": 9, "cached_input_tokens": 1, "output_tokens": 2},
+        }
+    )
+    invocation = DiscoveryInvocation(index, root=tmp_path / "receipts", requested_model="selected")
+    invocation.run(
+        [sys.executable, "-c", f"import sys;print({events!r});sys.exit(1)"],
+        prompt="task",
+        evidence={"sessions": [{"id": "real-source"}]},
+        cwd=tmp_path,
+        bounded=True,
+        output_format="codex_jsonl",
+    )
+    receipt = index.receipt(invocation.receipt_id)
+    assert receipt.status == "failed" and receipt.usage.total_tokens == 11
+    assert receipt.session_ids == ["real-source"]

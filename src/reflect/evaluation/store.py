@@ -37,7 +37,7 @@ class EvaluationStore:
             raise ValueError(
                 "Choose a new evaluation output directory; existing results are never overwritten"
             )
-        store.root.mkdir(parents=True)
+        store.root.mkdir(parents=True, mode=0o700)
         with store._connection() as conn:
             conn.executescript("""
                 CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);

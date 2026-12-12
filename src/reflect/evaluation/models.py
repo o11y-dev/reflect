@@ -417,9 +417,36 @@ class EvaluationCaseReport(ReflectModel):
     pairs: EvaluationPairs
 
 
+class EvaluationSetup(ReflectModel):
+    planned: int = 0
+    usage_known: int = 0
+    known_tokens: int | None = None
+    total_tokens: int | None = None
+    priced: int = 0
+    known_cost_usd: float | None = None
+    total_cost_usd: float | None = None
+    statuses: dict[str, int] = Field(default_factory=dict)
+    seconds: EvaluationDistribution = Field(default_factory=lambda: EvaluationDistribution(count=0))
+
+
+class EvaluationTreatmentSummary(ReflectModel):
+    skill_id: str
+    version_id: str
+    candidate_id: str
+    revision_hash: str
+    content_hash: str
+    snapshot_hash: str
+    discovery_receipt_id: str | None = None
+    source_session_ids: list[str] = Field(default_factory=list)
+
+
 class EvaluationReport(ReflectModel):
+    method: Literal["curated_guidance", "skill_mcp"] = "curated_guidance"
+    setup: EvaluationSetup = Field(default_factory=EvaluationSetup)
+    setup_phases: dict[str, EvaluationSetup] = Field(default_factory=dict)
+    treatment: EvaluationTreatmentSummary | None = None
     design: Literal["paired", "source"] = "paired"
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     reflect_version: str
     mode: Literal["agent", "demo"]
     plan_hash: str

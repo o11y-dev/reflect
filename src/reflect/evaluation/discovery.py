@@ -54,6 +54,12 @@ class DiscoveryInvocation:
             requested_model=self.requested_model,
             prompt_hash=content_hash(prompt),
             evidence_hash=content_hash(evidence),
+            session_ids=[
+                item.get("id") if isinstance(item, dict) else item
+                for item in (evidence or {}).get("sessions", [])
+                if isinstance(item, str)
+                or (isinstance(item, dict) and isinstance(item.get("id"), str))
+            ],
             configuration_hash=content_hash(
                 {
                     "command": command,
@@ -111,7 +117,7 @@ class DiscoveryInvocation:
             receipt.output_hash = content_hash(result.stdout)
             if output_format == "codex_jsonl":
                 receipt.usage = usage_from_codex(result.stdout)
-                if receipt.status != "completed":
+                if receipt.reason in {"timed_out", "output_limit", "interrupted"}:
                     receipt.usage.complete = False
             self.index.finish_receipt(receipt)
             return result
