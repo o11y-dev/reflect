@@ -82,6 +82,8 @@
 
 ### Fixed
 
+- Preserve more literal discovery evidence within the prompt budget by removing duplicated complete-window summaries and the largest middle excerpts before smaller observations. Keep boundary context, unique commands, partial-history summaries and omission flags.
+
 - Focus discovery authoring on the captured mechanism and target, reuse current context, and separate concise runtime instructions from historical evidence and review details.
 
 - Share the explicit discovery prompt budget across sessions before dropping source sessions; preserve opening and latest observations and mark omitted context.

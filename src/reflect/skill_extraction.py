@@ -1243,11 +1243,30 @@ def _compact_discovery_prompt(template: str, packet: dict) -> str:
     ) + '\n'
 
 
+def _explicit_discovery_session_view(session: dict, *, complete_window: bool) -> dict:
+    shown = dict(session)
+    invocations = shown.get('invocations')
+    if invocations and complete_window:
+        # Prefer literal observations to summaries derived from the complete source window.
+        redundant = ['tool_flow', 'error_recovery']
+        commands = {item['command'] for item in invocations if item.get('command')
+                    and item.get('command_truncated') is False}
+        if set(shown.get('shell_cmds') or []) <= commands:
+            redundant.append('shell_cmds')
+        if any(key in shown for key in redundant):
+            for key in redundant:
+                shown.pop(key, None)
+            shown['derived_summaries_omitted'] = True
+    return shown
+
+
 def _render_explicit_skill_discovery(conn: sqlite3.Connection, template: str, packet: dict) -> tuple[str, dict]:
     policy = {**packet['selection_policy'], 'scope_mode': 'explicit', 'prompt_byte_limit': _DISCOVERY_PROMPT_BYTE_LIMIT}
     keys = ('id', 'agent', 'tool_flow', 'shell_cmds', 'prompts', 'error_recovery',
-            'prompt_context', 'prompt_context_truncated', 'invocations', 'invocations_truncated')
+            'prompt_context', 'prompt_context_truncated', 'invocations', 'invocations_truncated',
+            'derived_summaries_omitted')
     sessions = [{key: item[key] for key in keys if key in item} for item in packet['sessions']]
+    complete_windows = {item['id'] for item in sessions if item.get('invocations_truncated') is False}
     for session in sessions:
         if session.get('prompt_context'):
             session.pop('prompts', None)
@@ -1259,7 +1278,8 @@ def _render_explicit_skill_discovery(conn: sqlite3.Connection, template: str, pa
         scoped = {item['id'] for item in sessions}
         supporting_sessions = {sid for item in compact for sid in item['session_ids']}
         shown = {'schema_version': 1, 'selection_policy': {**policy,
-                 'session_selection_truncated': len(sessions) < len(packet['sessions'])}, 'sessions': sessions + [
+                 'session_selection_truncated': len(sessions) < len(packet['sessions'])}, 'sessions': [
+            _explicit_discovery_session_view(item, complete_window=item['id'] in complete_windows) for item in sessions] + [
             {'id': sid} for sid in sorted(supporting_sessions - scoped)]}
         if procedures:
             shown['procedure_evidence'] = {**procedures, 'procedures': compact}
@@ -1270,13 +1290,17 @@ def _render_explicit_skill_discovery(conn: sqlite3.Connection, template: str, pa
         prompt = _compact_discovery_prompt(template, shown)
         if len(prompt.encode('utf-8')) <= _DISCOVERY_PROMPT_BYTE_LIMIT:
             return prompt, shown
-        trimmable = [item for item in sessions if len(item.get('invocations', [])) > 3]
+        trimmable = [(session, index) for session in sessions
+                     for index in range(1, len(session.get('invocations') or []) - 2)]
         if trimmable:
-            largest = max(trimmable, key=lambda item: len(json.dumps(item, ensure_ascii=False).encode('utf-8')))
-            # Keep the opening observation and the latest transition/result.
-            # Rebuild the list so the caller's captured evidence stays intact.
-            largest['invocations'] = [largest['invocations'][0], *largest['invocations'][2:]]
-            largest['invocations_truncated'] = True
+            session, index = max(trimmable, key=lambda item: len(json.dumps(
+                item[0]['invocations'][item[1]], ensure_ascii=False, separators=(',', ': '),
+            ).encode('utf-8')))
+            # Keep the opening and latest two observations; remove the largest
+            # middle excerpt across sessions without mutating the captured packet.
+            context = session['invocations']
+            session['invocations'] = [*context[:index], *context[index + 1:]]
+            session['invocations_truncated'] = True
             continue
         if compact:
             compact.pop()
