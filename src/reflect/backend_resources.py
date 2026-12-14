@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from reflect.application import ReflectApplication
 from reflect.authoring_harnesses import AuthoringHarnesses
 from reflect.changes import ChangeAction
-from reflect.context import ReflectContextService
+from reflect.context import ReflectContextService, SkillExplanationView
 from reflect.improvements.contracts import WorkflowMilestoneEvidence
 from reflect.improvements.milestones import WorkflowMilestoneState
 from reflect.improvements.models import LoopKind, LoopStatus, SkillLifecycleState, WorkflowStatus
@@ -229,9 +229,9 @@ def install_product_resources(app, runner):
                                                model=model, limit=limit)
 
     @app.get('/api/entities/{entity_id}')
-    def explain(entity_id: str):
+    def explain(entity_id: str, view: SkillExplanationView = "full"):
         with resources.context() as service:
-            return service.explain(entity_id)
+            return service.explain(entity_id, view=view)
 
     @contextmanager
     def comparisons():

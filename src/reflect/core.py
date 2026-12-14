@@ -2027,14 +2027,37 @@ def skills_discover(
 @skills.command("show")
 @click.argument("skill_id", shell_complete=complete_skill_id)
 @click.option("--json", "as_json", is_flag=True)
+@click.option("--view", type=click.Choice(["full", "applicability", "instructions"]), default="full",
+              help="Compact views require an exact skill version ID.")
 @click.option(
     "--db-path",
     type=click.Path(path_type=Path),
     default=REFLECT_HOME / "state" / "reflect.db",
 )
-def skills_show(skill_id: str, as_json: bool, db_path: Path) -> None:
+def skills_show(skill_id: str, as_json: bool, db_path: Path, view: str) -> None:
     "Show a skill's versions, evidence, installations, and usage summary."
     from reflect.improvements.models import SkillDetail
+    if view != "full":
+        payload = backend_request(db_path, 'GET', '/api/entities/' + quote(skill_id, safe=''), params={'view': view})
+        if as_json:
+            echo_json(payload)
+        elif not payload.get('found'):
+            raise click.ClickException('Skill version not found.')
+        elif view == "instructions":
+            click.echo(payload['entity']['version']['content_markdown'], nl=False)
+        else:
+            entity = payload['entity']
+            click.echo(f"{entity['slug']} ({entity['version_id']})")
+            click.echo(entity['description'])
+            click.echo("Applicability: unassessed. Confirm all preconditions before use.")
+            for key, label in (('preconditions', 'Requires'), ('abstain_when', 'Abstain')):
+                for value in entity[key]:
+                    click.echo(f"  {label}: {value}")
+            if entity['preview_truncated']:
+                click.echo("Preview incomplete; inspect the full version before deciding.")
+            elif not entity['conditions_available']:
+                click.echo("Conditions unavailable; inspect the full version before deciding.")
+        return
     payload = backend_request(db_path, 'GET', '/api/skills/' + quote(skill_id, safe=''))
     detail = SkillDetail.model_validate({key: value for key, value in payload.items() if key in SkillDetail.model_fields})
     pending = payload.get('analysis_pending', False)

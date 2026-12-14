@@ -402,7 +402,7 @@ def test_context_service_requires_full_skill_retrieval_when_inline_content_is_tr
         assert selected.full_instructions_action is not None
         assert selected.full_instructions_action.tool == "reflect_explain"
         assert selected.full_instructions_action.arguments == {
-            "entity_id": selected.version_id
+            "entity_id": selected.version_id, "view": "instructions"
         }
 
         explanation = context.explain(selected.version_id)

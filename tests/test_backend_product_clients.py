@@ -87,6 +87,33 @@ def test_usage_cli_reports_backend_failure_without_traceback(monkeypatch, error,
     assert not result.stdout
 
 
+@pytest.mark.parametrize("view", ["applicability", "instructions"])
+def test_compact_skill_views_share_one_read_model_across_api_mcp_and_cli(product_backend, view):
+    import json
+
+    from reflect.application import ReflectApplication
+    from reflect.mcp import reflect_explain
+
+    db, _, client = product_backend
+    application = ReflectApplication(db)
+    candidate = application.create_workflow(content={
+        "slug": "bounded-check", "description": "Check the requested boundary",
+        "steps": ["Inspect the boundary", "Run its check"],
+        "verification": ["Inspect the actual result"], "abstain_when": ["The target differs"],
+    })
+    with application.read() as service:
+        skill = service.skills.skill_for_candidate(candidate["id"])
+        version = service.skills.show(skill.id).versions[0].id
+    expected = asyncio.run(client.request("GET", f"/api/entities/{version}", params={"view": view}))
+    assert expected["found"] is True
+    assert asyncio.run(reflect_explain(version, view=view)) == expected
+    cli = CliRunner().invoke(main, [
+        "skills", "show", version, "--view", view, "--json", "--db-path", str(db),
+    ])
+    assert cli.exit_code == 0, cli.output
+    assert json.loads(cli.output) == expected
+
+
 def test_usage_cli_mcp_and_api_share_evidence_during_writer(product_backend):
     from reflect.mcp import reflect_usage
     db, _, client = product_backend
