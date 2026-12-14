@@ -14,6 +14,8 @@
 
 ### Added
 
+- Inspect compact skill-version applicability and exact-instruction views through CLI, API and MCP. Applicability remains explicitly unassessed, and incomplete previews carry truncation flags.
+
 - Connect bounded Codex source sessions, scoped discovery, exact reviewed skill versions and independently checked held-out trials. Share frozen plans and controlled reports across Skills/Impact, CLI, API 5 and read-only MCP inspection. Keep setup costs, delivery, completion claims and correctness distinct; preserve unknowns and blocked discovery.
 
 - Evaluate additional guidance with six local paired engineering scenarios, independent acceptance checks, retained failure/incomplete evidence, optional explicit price estimates and portable HTML/Markdown/JSON team reports. `reflect evaluate` supports native Codex, external argv runners and a no-cost simulation that repairs both variants identically.
@@ -79,6 +81,8 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Focus discovery authoring on the captured mechanism and target, reuse current context, and separate concise runtime instructions from historical evidence and review details.
 
 - Share the explicit discovery prompt budget across sessions before dropping source sessions; preserve opening and latest observations and mark omitted context.
 
