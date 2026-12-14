@@ -765,6 +765,25 @@ class SkillRegistryService:
             raise KeyError(f"No registered skill for workflow candidate: {candidate_id}")
         return self.show(str(row[0])).skill
 
+    def reviewed_version(self, version_id: str) -> tuple[SkillVersionRecord, WorkflowCandidateRecord]:
+        """Resolve exact instructions that still correspond to the reviewed workflow."""
+        row = self.conn.execute(
+            """SELECT id, skill_id, version, content_markdown, content_hash, workflow_json,
+                      source_kind, source_agent, source_loop_id, source_workflow_id,
+                      workflow_candidate_id, status, created_at, updated_at
+               FROM skill_versions WHERE id=?""", (version_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("The exact skill version was not found")
+        version = self._version_record(row)
+        candidate = self.repository.get_candidate(version.workflow_candidate_id or "")
+        if candidate is None or candidate.status.value not in {"approved", "active"}:
+            raise ValueError("Select a version linked to a currently approved workflow")
+        rendered = self.workflows._render_skill(candidate)
+        if version.content_hash != _hash(rendered) or version.content_markdown != rendered:
+            raise ValueError("The skill version no longer matches the reviewed workflow")
+        return version, candidate
+
     def _track_version(
         self,
         *,

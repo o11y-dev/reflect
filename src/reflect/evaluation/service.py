@@ -18,18 +18,8 @@ class EvaluationService:
 
     def freeze_treatment(self, version_id: str, project_root: Path) -> EvaluationTreatment:
         with self.application.read() as service:
-            row = service.conn.execute(
-                "SELECT skill_id FROM skill_versions WHERE id=?", (version_id,)
-            ).fetchone()
-            if row is None:
-                raise ValueError("The exact skill version was not found")
-            detail = service.skills.show(row[0])
-            version = next((item for item in detail.versions if item.id == version_id), None)
-            if version is None or not version.workflow_candidate_id:
-                raise ValueError("Select a version linked to a reviewed workflow")
-            candidate = service.workflows.show(version.workflow_candidate_id)
-            if candidate.status.value not in {"approved", "active"}:
-                raise ValueError("The exact workflow must be approved before evaluation")
+            version, candidate = service.skills.reviewed_version(version_id)
+            detail = service.skills.show(version.skill_id)
             review = service.conn.execute(
                 "SELECT reviewer,reviewed_at FROM user_state.workflow_candidates WHERE id=?",
                 (candidate.id,),

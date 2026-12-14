@@ -16,7 +16,7 @@
 
 - Inspect compact skill-version applicability and exact-instruction views through CLI, API and MCP. Applicability remains explicitly unassessed, and incomplete previews carry truncation flags.
 
-- Connect bounded Codex source sessions, scoped discovery, exact reviewed skill versions and independently checked held-out trials. Share frozen plans and controlled reports across Skills/Impact, CLI, API 5 and read-only MCP inspection. Keep setup costs, delivery, completion claims and correctness distinct; preserve unknowns and blocked discovery.
+- Connect bounded Codex source sessions, scoped discovery, exact reviewed skill versions and independently checked held-out trials. Share frozen plans and controlled reports across Skills/Impact, CLI, API and read-only MCP inspection. Keep setup costs, delivery, completion claims and correctness distinct; preserve unknowns and blocked discovery.
 
 - Evaluate additional guidance with six local paired engineering scenarios, independent acceptance checks, retained failure/incomplete evidence, optional explicit price estimates and portable HTML/Markdown/JSON team reports. `reflect evaluate` supports native Codex, external argv runners and a no-cost simulation that repairs both variants identically.
 
@@ -55,6 +55,8 @@
 - Guidance comparisons expose cache token mix, observed cache-read share, verified success rate, and cost per verified success to show cost drivers alongside outcome.
 
 ### Changed
+
+- Require caller selection of an exact reviewed, deployed skill version before returning task instructions. Word matches retrieve unassessed candidates; draft steps are withheld. CLI `ask --skill-version`, API and MCP share selection and scope guards, and task starts no longer refresh or load the full skill evidence graph. Advance the backend API to 6 so clients cannot reuse automatic-selection backends.
 
 - Remove unsupported confidence claims from memory, pricing, specs and agent support. Memory shows source-check state; explicitly supplied scores remain nullable `reported_confidence` with a `reported_uncalibrated` basis, preserving real zeroes. Evidence, skill, workspace and execution weights use `rule_score` without changing their ranking policies. Schema 71 retains legacy memory values and raw evidence; backend API version 4 requires upgraded clients and publications.
 

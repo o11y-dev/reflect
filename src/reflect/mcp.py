@@ -24,7 +24,13 @@ from reflect.task_runs import MCPTaskOutcome
 SERVER_INSTRUCTIONS = """
 Reflect provides local telemetry evidence, reviewed workflows, scoped context, and exact usage.
 At the start of every non-trivial repository task, call reflect_context once after identifying the
-task and repository path, and before implementation or file changes. Follow a selected skill only
+task and repository path, and before implementation or file changes. Before that call, use the
+read-only reflect_skills search when additional workflow guidance may help. Inspect the candidate's
+exact current_version_id with reflect_explain view=applicability. Match its mechanism, target,
+preconditions and abstention conditions against task context already available to you. Pass that
+exact version as skill_version_id only if you choose it; otherwise omit it and continue without
+workflow instructions. Word matches retrieve candidates and never select an executable workflow.
+Caller selection is reported applicability, not independently verified success. Follow a selected skill only
 when execution_state is follow_allowed and its preconditions match. When
 execution_state is retrieve_full_instructions, call the provided full_instructions_action first.
 For inspecting an exact skill version, reflect_explain view=applicability returns compact
@@ -120,9 +126,10 @@ async def reflect_context(
     memory_limit: int = 5,
     runtime_session_id: str = "",
     runtime_agent: str = "",
+    skill_version_id: str = "",
 ) -> dict[str, Any]:
-    'Call once at task start before implementation to get guidance and selected skills.'
-    arguments = {'question': question, 'path': path, 'task_file': task_file, 'memory_provider': memory_provider, 'memory_limit': memory_limit, 'runtime_session_id': runtime_session_id, 'runtime_agent': runtime_agent}
+    'Start one task; pass an exact skill_version_id only after assessing its applicability.'
+    arguments = {'question': question, 'path': path, 'task_file': task_file, 'memory_provider': memory_provider, 'memory_limit': memory_limit, 'runtime_session_id': runtime_session_id, 'runtime_agent': runtime_agent, 'skill_version_id': skill_version_id}
     arguments['path'] = str(Path(path).expanduser().resolve()) if path else str(Path.cwd())
     if task_file:
         arguments['task_file'] = str(Path(task_file).expanduser().resolve())

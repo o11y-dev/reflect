@@ -1170,6 +1170,7 @@ def _render_improvement_detail(console: Console, observation, *, ledger=None) ->
 @click.option("--json", "as_json", is_flag=True, help="Print the answer packet as JSON.")
 @click.option("--task-file", type=click.Path(path_type=Path, exists=True, dir_okay=False))
 @click.option("--path", "context_path", type=click.Path(path_type=Path, exists=True))
+@click.option("--skill-version", "skill_version_id", help="Exact reviewed, installed version chosen after inspecting applicability.")
 @click.option(
     "--refresh/--no-refresh",
     default=None,
@@ -1187,6 +1188,7 @@ def ask(
     as_json: bool,
     task_file: Path | None,
     context_path: Path | None,
+    skill_version_id: str | None,
     refresh: bool | None,
     wait: bool,
     db_path: Path,
@@ -1195,13 +1197,15 @@ def ask(
     if refresh:
         backend_submit(db_path, '/api/refresh', wait=wait, as_json=as_json)
         return
-    payload = backend_request(db_path, 'POST', '/api/answers', body={'question': question, 'path': str((context_path or Path.cwd()).resolve()), 'task_file': str(task_file.resolve()) if task_file else None})
+    payload = backend_request(db_path, 'POST', '/api/answers', body={'question': question, 'path': str((context_path or Path.cwd()).resolve()), 'task_file': str(task_file.resolve()) if task_file else None, 'skill_version_id': skill_version_id})
     if as_json:
         echo_json(payload)
     else:
         click.echo(payload['answer'])
-        for step in payload.get('guidance', []):
-            click.echo(f'  - {step}')
+        for skill in payload.get('selected_skills', []):
+            click.echo(skill['instructions'])
+            if skill.get('instructions_truncated'):
+                click.echo(f"Instructions truncated. Retrieve the exact version: reflect skills show {skill['version_id']} --view instructions")
         for limitation in payload.get('limitations', []):
             click.echo(f'Note: {limitation}')
 

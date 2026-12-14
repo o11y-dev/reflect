@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import closing
 from pathlib import Path
 
@@ -247,6 +248,71 @@ def test_task_events_remain_durable_until_published(product_backend, tmp_path):
     assert runner.jobs.get(job.job_id).state == 'succeeded', runner.jobs.get(job.job_id).error
     assert not inbox._path(task_id).exists()
     assert asyncio.run(reflect_task_status(task_id))['status'] == 'completed'
+
+
+def test_exact_skill_choice_is_shared_by_cli_api_and_mcp_without_implicit_use(product_backend, tmp_path):
+    from reflect.application import ReflectApplication
+    from reflect.backend_runtime import _execute_job
+    from reflect.mcp import reflect_complete, reflect_context, reflect_explain, reflect_skills
+
+    db, runner, client = product_backend
+    app = ReflectApplication(db)
+    candidate = app.create_workflow(content={
+        'slug': 'chosen-boundary-check', 'description': 'Check input boundaries',
+        'steps': ['Preserve the contract'],
+        'verification': ['Run the contract check'], 'abstain_when': ['The input is already correct'],
+    })['id']
+    with app.workflow_action(candidate, action_kind='apply') as service:
+        service.workflows.apply(candidate, project_root=tmp_path)
+        service.skills.sync_workflow_candidates([candidate])
+    registry = asyncio.run(reflect_skills(query='chosen-boundary-check'))
+    version = registry['skills'][0]['current_version_id']
+    preview = asyncio.run(reflect_explain(version, view='applicability'))['entity']
+    assert preview['applicability_state'] == 'unassessed'
+    assert preview['preconditions'] == []
+    assert preview['abstain_when'] == ['The input is already correct']
+    expected = asyncio.run(reflect_explain(version, view='instructions'))['entity']['version']
+    with app.read() as read:
+        assert read.conn.execute('SELECT COUNT(*) FROM mcp_task_runs').fetchone()[0] == 0
+        session = read.conn.execute('SELECT id FROM sessions ORDER BY id LIMIT 1').fetchone()[0]
+    unselected = asyncio.run(reflect_context('Check input boundaries', path=str(tmp_path), runtime_session_id=session))
+    assert unselected['selected_skills'] == unselected['guidance'] == []
+    asyncio.run(reflect_complete(unselected['task_run_id'], outcome='success', verification_passed=True))
+    job = runner.jobs.queued()
+    assert runner.jobs.claim(job.job_id, owner='selection-test')
+    _execute_job(db, runner.jobs.path, job.job_id, 'selection-test')
+    assert runner.jobs.get(job.job_id).state == 'succeeded'
+    with app.read() as read:
+        assert read.conn.execute('SELECT COUNT(*) FROM skill_usage').fetchone()[0] == 0
+        assert read.conn.execute('SELECT COUNT(*) FROM mcp_task_runs').fetchone()[0] == 1
+    body = {'question': 'ZXQ', 'path': str(tmp_path), 'skill_version_id': version, 'memory_limit': 0}
+    api = asyncio.run(client.request('POST', '/api/answers', body=body))
+    cli = CliRunner().invoke(main, ['ask', 'ZXQ', '--path', str(tmp_path), '--skill-version', version,
+                                  '--db-path', str(db), '--json'])
+    assert cli.exit_code == 0, cli.output
+    mcp = asyncio.run(reflect_context('ZXQ', path=str(tmp_path), skill_version_id=version,
+                                    memory_limit=0, runtime_session_id=session))
+    for answer in (api, json.loads(cli.output), mcp):
+        assert answer['workflow_id'] == candidate
+        assert answer['guidance'] == []
+        assert len(answer['selected_skills']) == 1
+        selected = answer['selected_skills'][0]
+        assert selected['version_id'] == version
+        assert selected['content_hash'] == expected['content_hash']
+        assert selected['instructions'] == expected['content_markdown']
+        assert selected['applicability_basis'] == 'caller_selected'
+    asyncio.run(reflect_complete(mcp['task_run_id'], outcome='success', verification_passed=True,
+                                runtime_session_id=session))
+    job = runner.jobs.queued()
+    assert runner.jobs.claim(job.job_id, owner='selection-test')
+    _execute_job(db, runner.jobs.path, job.job_id, 'selection-test')
+    assert runner.jobs.get(job.job_id).state == 'succeeded'
+    with app.read() as read:
+        row = read.conn.execute('SELECT selected_skills_json FROM mcp_task_runs WHERE id=?', (mcp['task_run_id'],)).fetchone()
+        assert json.loads(row[0])[0]['applicability_basis'] == 'caller_selected'
+        usage = read.conn.execute('SELECT state, evidence_json FROM skill_usage').fetchall()
+        assert len(usage) == 1 and usage[0][0] == 'reported'
+        assert json.loads(usage[0][1])['applicability_basis'] == 'caller_selected'
 
 
 def test_mcp_reviewed_rollback_of_active_workflow(product_backend, tmp_path):
@@ -609,7 +675,7 @@ def test_cold_discovery_accepts_scoped_dependency_before_evidence_exists(tmp_pat
     runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, runner, token='test', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'5'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'6'})
     assert client.get('/api/findings').status_code == 503
     monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name == 'codex' else None)
     harnesses = '/api/discovery/harnesses'
