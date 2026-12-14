@@ -813,3 +813,39 @@ def test_explicit_discovery_preserves_source_truncation(evidence_service):
     assert session['prompt_context'] == [{'text': 'partial prompt', 'truncated': True}]
     assert session['invocations'][-1]['input_truncated'] is True
     assert session['invocations'][-1]['result_truncated'] is True
+
+
+def test_explicit_discovery_shares_context_budget_before_dropping_sessions(evidence_service):
+    from importlib import resources
+
+    from reflect.skill_extraction import _render_explicit_skill_discovery
+
+    _, conn, _ = evidence_service
+    sessions = []
+    for sid in ('s0', 's1', 's2'):
+        invocations = [{
+            'id': f'{sid}-{index}', 'step_id': f'{sid}-step-{index}', 'tool': 'inspect',
+            'status': 'error' if index == 0 else 'ok',
+            'input': 'i' * 512, 'result': 'o' * 512,
+            'input_truncated': False, 'result_truncated': False,
+            'command': '', 'command_truncated': False, 'result_observed': True,
+            'exit_code': 1 if index == 0 else 0,
+        } for index in range(8)]
+        sessions.append({'id': sid, 'agent': 'test-agent', 'invocations': invocations,
+                         'invocations_truncated': False,
+                         'prompt_context': [{'text': 'Captured task context.', 'truncated': False}]})
+    packet = {'selection_policy': {'evidence_source': 'sql'}, 'sessions': sessions}
+    original = copy.deepcopy(packet)
+    template = (resources.files('reflect') / 'data/skills-extraction-prompt.md').read_text()
+    prompt, shown = _render_explicit_skill_discovery(conn, template, packet)
+    assert {item['id'] for item in shown['sessions']} == {'s0', 's1', 's2'}
+    assert shown['selection_policy']['session_selection_truncated'] is False
+    for session in shown['sessions']:
+        assert session['invocations'][0]['id'] == f"{session['id']}-0"
+        assert session['invocations'][0]['exit_code'] == 1
+        assert [item['id'] for item in session['invocations'][-2:]] == [f"{session['id']}-6", f"{session['id']}-7"]
+        assert session['invocations'][-1]['exit_code'] == 0
+        if len(session['invocations']) < 8:
+            assert session['invocations_truncated'] is True
+    assert packet == original
+    assert len(prompt.encode()) <= 16_000

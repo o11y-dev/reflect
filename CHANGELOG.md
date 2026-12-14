@@ -80,6 +80,8 @@
 
 ### Fixed
 
+- Share the explicit discovery prompt budget across sessions before dropping source sessions; preserve opening and latest observations and mark omitted context.
+
 - Preserve bounded prompt context, tool inputs/results and observed exit codes in explicit skill discovery. Retain truncation and omission markers, and keep unobserved results unknown.
 
 - Reuse complete, current file contents in evaluation guidance instead of requesting duplicate reads; retain retrieval for missing, truncated or externally changed content.
