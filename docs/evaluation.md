@@ -130,6 +130,8 @@ The optional manifest `acceptance_protocol` defaults to `exit_code`, preserving 
 
 Custom acceptance code is trusted local Python, executed after the agent with a restricted environment, not a sandbox for hostile code. It must exit zero only for acceptance and import submitted modules explicitly from `argv[1]` (Python runs with `-I -B`). Keep every reference change within `editable_paths`; all other public files must remain identical. Files must be UTF-8, regular, relative, without links or `.git` paths; bounded pack sizes prevent accidental giant imports. The six built-in starter/reference tests show the expected pack contract.
 
+Guidance should reuse complete, current file contents already in the agent context, including complete successful edits. Ask for a file read only when content is missing, truncated or invalidated by an external change. Retrieval should fill an evidence gap, not repeat context the harness already supplied. Keep public and independent checks intact.
+
 Change one guidance procedure at a time. Compare the per-case evidence, improve the procedure and run a new experiment directory. No resuming or pooling incompatible experiments is supported. Preserve negative/control cases as well as successful examples; team adoption should remain a reviewable decision, not an automatically generated ranking of engineers.
 
 ## Evidence and recovery

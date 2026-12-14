@@ -80,6 +80,8 @@
 
 ### Fixed
 
+- Reuse complete, current file contents in evaluation guidance instead of requesting duplicate reads; retain retrieval for missing, truncated or externally changed content.
+
 - Show durable controlled-evaluation preflight failures and allow explicit correction/retry before any attempt starts. Export observed delivery/completion coverage and recognize matching full-skill retrieval without treating it as adherence.
 
 - Keep missing conversation times unavailable and use event sequence for partially timed transcripts. Preserve captured zero durations, distinguish file reads and failed attempts from confirmed changes, and use the same versioned Cursor token estimate in every view.
