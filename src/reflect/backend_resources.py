@@ -45,6 +45,7 @@ class ContextRequest(RequestModel):
     memory_limit: int = Field(default=5, ge=0, le=100)
     runtime_session_id: str | None = None
     runtime_agent: str | None = None
+    skill_version_id: str | None = None
     evaluation_root: str | None = None
     evaluation_assignment: str | None = None
 
@@ -147,7 +148,9 @@ def install_product_resources(app, runner):
     def answer(request: ContextRequest):
         with resources.context() as service:
             return service.ask(request.question, path=Path(request.path),
-                               task_file=Path(request.task_file) if request.task_file else None).model_dump(mode='json')
+                               task_file=Path(request.task_file) if request.task_file else None,
+                               memory_provider=request.memory_provider, memory_limit=request.memory_limit,
+                               skill_version_id=request.skill_version_id).model_dump(mode='json')
 
     @app.post('/api/task-runs/{task_id}/completion')
     def complete(task_id: str, request: CompletionRequest):

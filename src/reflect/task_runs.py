@@ -7,6 +7,7 @@ import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 
@@ -134,6 +135,7 @@ class MCPSelectedSkillRef(ReflectModel):
     skill_id: str
     version_id: str
     slug: str
+    applicability_basis: Literal["caller_selected"] | None = None
 
 
 class MCPSelectedMemoryRef(ReflectModel):
@@ -339,7 +341,7 @@ class MCPTaskRunService:
                 start.question_hash,
                 start.workflow_id,
                 json.dumps(
-                    [skill.model_dump(mode="json") for skill in start.selected_skills],
+                    [skill.model_dump(mode="json", exclude_none=True) for skill in start.selected_skills],
                     sort_keys=True,
                 ),
                 json.dumps(
@@ -873,6 +875,7 @@ class TaskRunReconciler:
                             "source": "reflect_complete",
                             "task_run_id": task_run_id,
                             "relationship": "reported_use",
+                            "applicability_basis": skill.applicability_basis,
                             "verification_passed": verification_passed,
                         },
                         sort_keys=True,

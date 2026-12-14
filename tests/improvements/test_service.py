@@ -2530,14 +2530,15 @@ def test_measurement_keeps_completed_fixed_size_cohort_stable(tmp_path, mutation
         conn.close()
 
 
-def test_ask_labels_pending_guidance_as_unapproved(tmp_path):
+def test_ask_withholds_pending_instructions_and_labels_review_state(tmp_path):
     service, conn = _service(tmp_path)
     try:
         service.refresh()
         answer = service.ask("How should I stop retrying failed exec calls?", path=tmp_path)
 
         assert answer.evidence
-        assert answer.guidance
+        assert answer.guidance == []
+        assert answer.workflow_id is None
         assert any("pending review" in limitation for limitation in answer.limitations)
     finally:
         conn.close()
@@ -2559,6 +2560,7 @@ def test_ask_returns_one_active_workflow_with_constraints_and_fallback(tmp_path)
         answer = service.ask(
             "How should I stop retrying an unchanged failed exec call?",
             path=tmp_path,
+            candidate_id=candidate.id,
         )
 
         assert answer.workflow_id == candidate.id

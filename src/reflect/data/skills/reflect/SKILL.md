@@ -48,6 +48,8 @@ Always follow this order:
    - Only run setup after the operator explicitly authorizes it. Keep setup global/user-scoped unless project-local instrumentation was requested.
 
 1. **Start non-trivial repository work with Reflect**
+   - Before the task-start call, use the read-only `reflect_skills` search when workflow guidance may help. Inspect a candidate's exact `current_version_id` with `reflect_explain` and `view="applicability"`. Match its mechanism, target, preconditions and abstention conditions against context already available. A word match retrieves a candidate; it does not establish applicability.
+   - Pass the exact chosen version as `skill_version_id` to `reflect_context`, or omit it to work without additional workflow instructions. This is the calling agent's reported decision, not independently verified applicability or success. If `conditions_available=false` or `preview_truncated=true`, inspect the full exact version or abstain. Do not start another task just to select a skill.
    - After identifying the task and repository path, call the MCP `reflect_context` tool exactly once before implementation or file changes.
    - Pass a concrete task question, set `path` to the repository root or relevant target, and set `task_file` when a written task or specification exists.
    - Read the actual runtime session ID from the active caller's environment before calling context. For Codex, use `CODEX_THREAD_ID`; other supported runtimes expose their corresponding session variable. Pass that value and `runtime_agent` to both `reflect_context` and `reflect_complete`. Do not rely on the long-lived MCP server inheriting the caller's environment. If no exact ID is available, leave it absent and report the missing identity; never guess or use the newest captured session.
@@ -56,11 +58,11 @@ Always follow this order:
    - If `execution_state` is `retrieve_full_instructions`, call the supplied `full_instructions_action` before following the skill. Do not treat truncated inline instructions as complete.
    - Treat `registry_lifecycle_state` and installation fields as descriptive state, not execution permission. Installing or applying a skill still requires explicit operator approval.
    - Call `reflect_context` again only when the goal, repository, or subsystem changes materially. Skip it for trivial factual lookups and tasks that do not involve a repository.
-   - When MCP is unavailable, run `reflect ask "<task question>" --json` before acting. This uses the same context service but does not create a completable task run.
+   - When MCP is unavailable, inspect `reflect skills --json` and `reflect skills show VERSION --view applicability --json`. Use `reflect ask "<task question>" --skill-version VERSION --json` only after choosing a version, or `reflect ask "<task question>" --json` for context without executable workflow instructions. This uses the same context service but does not create a completable task run.
    - Follow an approved or active workflow only when its constraints and preconditions match.
    - Treat returned local or provider memory as supporting context, not approved guidance. Reflect evidence, provider memory, and inference must remain visibly distinct.
    - Use a configured memory provider's own MCP for generic remember/search/delete operations; Reflect's MCP is for telemetry evidence, workflows, explanations, and usage.
-   - Treat pending workflow guidance as unapproved evidence: do not install or apply it automatically.
+   - Treat pending workflow proposals as unapproved evidence: their steps are withheld from task context. Do not install or apply them automatically.
    - Stop and ask the operator when the answer's fallback applies.
 
 2. **Record contracted milestones, then close the MCP task after validation**

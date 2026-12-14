@@ -294,6 +294,7 @@ def test_context_service_returns_and_measures_the_selected_versioned_skill(
         answer = context.begin_task(
             "Publish the release with validation",
             path=project_root,
+            skill_version_id=service.skills.skill_for_candidate(candidate_id).current_version_id,
         )
 
         assert answer.workflow_id == candidate_id
@@ -388,11 +389,13 @@ def test_context_service_requires_full_skill_retrieval_when_inline_content_is_tr
         )[0]
         (tmp_path / ".git").mkdir()
         service.workflows.apply(candidate_id, project_root=tmp_path)
+        service.skills.sync_workflow_candidates([candidate_id])
 
         context = ReflectContextService(conn)
         answer = context.begin_task(
             "Publish the large release with validation",
             path=tmp_path,
+            skill_version_id=service.skills.skill_for_candidate(candidate_id).current_version_id,
         )
 
         selected = answer.selected_skills[0]

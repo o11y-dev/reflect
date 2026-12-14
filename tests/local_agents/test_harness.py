@@ -90,7 +90,7 @@ def test_claude_adapter_uses_strict_one_run_mcp_config(
     assert "--bare" in command.argv
     assert "--strict-mcp-config" in command.argv
     assert "--no-session-persistence" in command.argv
-    assert "mcp__reflect__reflect_context,mcp__reflect__reflect_complete" in command.argv
+    assert "mcp__reflect__reflect_context,mcp__reflect__reflect_complete,mcp__reflect__reflect_skills,mcp__reflect__reflect_explain" in command.argv
     assert "--tools" not in command.argv
     assert "sonnet" in command.argv
     assert dict(command.env_overrides)["ENABLE_TOOL_SEARCH"] == "false"
@@ -201,6 +201,8 @@ def test_copilot_adapter_uses_session_scoped_mcp_and_final_message(
     assert config["mcpServers"]["reflect"]["tools"] == [
         "reflect_context",
         "reflect_complete",
+        "reflect_skills",
+        "reflect_explain",
     ]
     assert config["mcpServers"]["reflect"]["env"]["REFLECT_DB_PATH"] == str(
         context.db_path.resolve()
@@ -253,6 +255,7 @@ def test_effectiveness_fixture_selects_the_approved_skill(tmp_path: Path) -> Non
         answer = ReflectContextService(conn).ask(
             EFFECTIVENESS_QUESTION,
             path=workspace,
+            skill_version_id=ReflectContextService(conn).skills_search(query="capsule-violet-routing").skills[0].current_version_id,
         )
 
     assert answer.workflow_id == candidate_id
