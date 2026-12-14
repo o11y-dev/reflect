@@ -26,6 +26,9 @@ _DISCOVERY_SESSION_SCAN_LIMIT = 500
 _DISCOVERY_LEAD_LIMIT = 8
 _DISCOVERY_PROMPT_BYTE_LIMIT = 16_000
 _DISCOVERY_INSPECTION_WINDOW = 8
+_DISCOVERY_INVOCATION_LIMIT = 8
+_DISCOVERY_INVOCATION_TEXT_LIMIT = 512
+_DISCOVERY_PROMPT_CONTEXT_LIMIT = 2048
 _DISCOVERY_CONTROL_TOOLS = frozenset({
     'exec', 'wait', 'write_stdin', 'yield_control', 'sleep', 'get_state',
     'request_user_input', 'send_message', 'spawn_agent', 'interrupt_agent', 'list_agents',
@@ -1242,8 +1245,12 @@ def _compact_discovery_prompt(template: str, packet: dict) -> str:
 
 def _render_explicit_skill_discovery(conn: sqlite3.Connection, template: str, packet: dict) -> tuple[str, dict]:
     policy = {**packet['selection_policy'], 'scope_mode': 'explicit', 'prompt_byte_limit': _DISCOVERY_PROMPT_BYTE_LIMIT}
-    keys = ('id', 'agent', 'tool_flow', 'shell_cmds', 'prompts', 'error_recovery')
+    keys = ('id', 'agent', 'tool_flow', 'shell_cmds', 'prompts', 'error_recovery',
+            'prompt_context', 'prompt_context_truncated', 'invocations', 'invocations_truncated')
     sessions = [{key: item[key] for key in keys if key in item} for item in packet['sessions']]
+    for session in sessions:
+        if session.get('prompt_context'):
+            session.pop('prompts', None)
     procedures = packet.get('procedure_evidence') or {}
     compact = [group for item in procedures.get('procedures', []) if item['candidate_ready']
                and (group := _compact_discovery_procedure(conn, item))][:_DISCOVERY_LEAD_LIMIT]
@@ -1251,7 +1258,8 @@ def _render_explicit_skill_discovery(conn: sqlite3.Connection, template: str, pa
     while sessions or compact:
         scoped = {item['id'] for item in sessions}
         supporting_sessions = {sid for item in compact for sid in item['session_ids']}
-        shown = {'schema_version': 1, 'selection_policy': policy, 'sessions': sessions + [
+        shown = {'schema_version': 1, 'selection_policy': {**policy,
+                 'session_selection_truncated': len(sessions) < len(packet['sessions'])}, 'sessions': sessions + [
             {'id': sid} for sid in sorted(supporting_sessions - scoped)]}
         if procedures:
             shown['procedure_evidence'] = {**procedures, 'procedures': compact}
@@ -1384,6 +1392,60 @@ def _sql_signal_score(
         + completion_pressure
         + event_weight
     )
+
+
+def _discovery_excerpt(value: object, limit: int, source_truncated: bool = False) -> dict:
+    text = str(value) if value is not None else ''
+    return {'text': text[:limit], 'truncated': source_truncated or len(text) > limit}
+
+
+def _sql_session_discovery_context(conn: sqlite3.Connection, session_id: str) -> dict:
+    """Retain bounded literal evidence without promoting a tool status to a result."""
+    from reflect.execution_assessment import attrs_dict, command_from_tool, explicit_exit
+    from reflect.tool_outcomes import observed_tool_result
+
+    rows = conn.execute(
+        """SELECT ti.id,ti.step_id,ti.tool_name,ti.status,ti.input_preview_redacted,
+                  ti.output_preview_redacted,ti.raw_attrs_json
+           FROM tool_invocations ti JOIN steps st ON st.id=ti.step_id
+           WHERE ti.session_id=? ORDER BY st.seq DESC,ti.source_call_id DESC,ti.wrapper_index DESC
+           LIMIT ?""", (session_id, _DISCOVERY_INVOCATION_LIMIT + 1),
+    ).fetchall()
+    fields = ('id', 'step_id', 'tool_name', 'status', 'input_preview_redacted',
+              'output_preview_redacted', 'raw_attrs_json')
+    invocations = []
+    for row in reversed(rows[:_DISCOVERY_INVOCATION_LIMIT]):
+        tool = dict(zip(fields, row, strict=True))
+        attrs = attrs_dict(tool['raw_attrs_json'])
+        partial = attrs.get('reflect.payload.truncated') is True
+        input_partial = partial or any(attrs.get(key) is True for key in ('gen_ai.client.tool.input.truncated', 'tool.input.truncated'))
+        result_partial = partial or any(attrs.get(key) is True for key in ('gen_ai.client.tool.output.truncated', 'tool.output.truncated'))
+        captured_input = _discovery_excerpt(tool['input_preview_redacted'], _DISCOVERY_INVOCATION_TEXT_LIMIT, input_partial)
+        captured_result = _discovery_excerpt(tool['output_preview_redacted'], _DISCOVERY_INVOCATION_TEXT_LIMIT, result_partial)
+        command = _discovery_excerpt(command_from_tool(tool), _DISCOVERY_INVOCATION_TEXT_LIMIT, input_partial)
+        observed = observed_tool_result(attrs)
+        invocations.append({
+            'id': tool['id'], 'step_id': tool['step_id'], 'tool': tool['tool_name'], 'status': tool['status'],
+            'input': captured_input['text'], 'input_truncated': captured_input['truncated'],
+            'result': captured_result['text'], 'result_truncated': captured_result['truncated'],
+            'command': command['text'], 'command_truncated': command['truncated'],
+            'result_observed': observed, 'exit_code': explicit_exit(tool) if observed else None,
+        })
+    prompts = conn.execute(
+        """SELECT lc.prompt_preview_redacted,lc.raw_attrs_json FROM llm_calls lc JOIN steps st ON st.id=lc.step_id
+           WHERE lc.session_id=? AND lc.prompt_preview_redacted IS NOT NULL AND lc.prompt_preview_redacted<>''
+           ORDER BY st.seq,lc.created_at,lc.id LIMIT ?""", (session_id, _SKILL_PROMPT_SNIPPET_LIMIT + 1),
+    ).fetchall()
+    prompt_context = []
+    for text, raw_attrs in prompts[:_SKILL_PROMPT_SNIPPET_LIMIT]:
+        attrs = attrs_dict(raw_attrs)
+        partial = any(attrs.get(key) is True for key in ('reflect.payload.truncated', 'gen_ai.client.prompt.truncated'))
+        prompt_context.append(_discovery_excerpt(text, _DISCOVERY_PROMPT_CONTEXT_LIMIT, partial))
+    return {
+        'invocations': invocations, 'invocations_truncated': len(rows) > _DISCOVERY_INVOCATION_LIMIT,
+        'prompt_context': prompt_context,
+        'prompt_context_truncated': len(prompts) > _SKILL_PROMPT_SNIPPET_LIMIT,
+    }
 
 
 def _build_skill_evidence_bundle_from_sql(
@@ -1587,6 +1649,7 @@ def _build_skill_evidence_bundle_from_sql(
                 "prompts": session["prompts"],
                 "error_recovery": session["error_recovery"],
                 "improvement_targets": session["improvement_targets"],
+                **_sql_session_discovery_context(conn, sid),
             }
         )
 
@@ -1607,6 +1670,9 @@ def _build_skill_evidence_bundle_from_sql(
             "shell_command_limit": _SKILL_SHELL_COMMAND_LIMIT,
             "recovery_limit": _SKILL_RECOVERY_LIMIT,
             "evidence_source": "sql",
+            "invocation_context_limit": _DISCOVERY_INVOCATION_LIMIT,
+            "invocation_text_limit": _DISCOVERY_INVOCATION_TEXT_LIMIT,
+            "prompt_context_text_limit": _DISCOVERY_PROMPT_CONTEXT_LIMIT,
         },
         "summary": {
             "total_sessions_seen": len(session_rows),

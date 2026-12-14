@@ -80,6 +80,8 @@
 
 ### Fixed
 
+- Preserve bounded prompt context, tool inputs/results and observed exit codes in explicit skill discovery. Retain truncation and omission markers, and keep unobserved results unknown.
+
 - Reuse complete, current file contents in evaluation guidance instead of requesting duplicate reads; retain retrieval for missing, truncated or externally changed content.
 
 - Show durable controlled-evaluation preflight failures and allow explicit correction/retry before any attempt starts. Export observed delivery/completion coverage and recognize matching full-skill retrieval without treating it as adherence.

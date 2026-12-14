@@ -713,3 +713,103 @@ def test_discovery_packet_works_through_runtime_read_only_connection(evidence_se
         assert reader.in_transaction  # Discovery preserves the caller's snapshot.
         assert reader.total_changes == 0
         assert reader.execute('SELECT name FROM sqlite_temp_master').fetchall() == []
+
+
+def test_explicit_discovery_retains_captured_context(evidence_service):
+    from reflect.skill_extraction import (
+        _build_skill_evidence_bundle_from_sql,
+        _render_explicit_skill_discovery,
+    )
+
+    service, conn, _ = evidence_service
+    text = 'Preserve literal input.\n\n' + 'Repository context. ' * 8 + '\n  last line  \r\n'
+    conn.execute("""INSERT INTO llm_calls(id,step_id,session_id,prompt_preview_redacted,created_at,updated_at)
+        VALUES ('request-context','u0-prompt','s0',?,?,?)""", (text, NOW, NOW))
+    conn.execute("""UPDATE tool_calls SET output_preview_redacted=?
+        WHERE id='tool-u0-2'""", ('{"exit_code":0,"stdout":"three checks passed"}',))
+    packet = _build_skill_evidence_bundle_from_sql(conn, session_ids={'s0'})
+    prompt, shown = _render_explicit_skill_discovery(conn, 'Draft from captured evidence.', packet)
+    session, = shown['sessions']
+    assert session['prompt_context'] == [{'text': text, 'truncated': False}]
+    read, edit, check = session['invocations']
+    assert [item['tool'] for item in (read, edit, check)] == ['Read', 'Edit', 'Bash']
+    assert read['input'] == '{"file_path": "/repo/src/worker.py"}'
+    assert edit['step_id'] == 'u0-1'
+    assert check['command'] == 'pytest tests'
+    assert check['result'] == '{"exit_code":0,"stdout":"three checks passed"}'
+    assert check['result_observed'] is True and check['exit_code'] == 0
+    assert check['input_truncated'] is False and check['result_truncated'] is False
+    assert json.loads(prompt.split('Evidence JSON (authoritative):\n', 1)[1]) == shown
+    draft = _draft(session_ids=['s0'], execution_ids=[], procedure_signature='')
+    candidate, = service.stage_extracted_skills([draft], session_ids=['s0'], evidence_bundle=shown)
+    assert service.workflows.show(candidate).content['evidence']['checked_execution_count'] == 0
+
+
+@pytest.mark.parametrize(('attrs', 'observed', 'exit_code'), [
+    ({'reflect.tool.terminal': False, 'process.exit.code': 0}, False, None),
+    ({'gen_ai.client.hook.event': 'PreToolUse'}, False, None),
+    ({'gen_ai.client.hook.event': 'PostToolUse', 'process.exit.code': 0}, True, 0),
+    ({'gen_ai.client.hook.event': 'PostToolUseFailure', 'process.exit.code': 2}, True, 2),
+    ({'gen_ai.client.hook.event': 'PostToolUse'}, True, None),
+])
+def test_explicit_discovery_does_not_infer_results_from_status(evidence_service, attrs, observed, exit_code):
+    from reflect.skill_extraction import (
+        _build_skill_evidence_bundle_from_sql,
+        _render_explicit_skill_discovery,
+    )
+
+    _, conn, _ = evidence_service
+    conn.execute("""UPDATE tool_calls SET raw_attrs_json=?,status='ok',output_preview_redacted='tests passed'
+        WHERE id='tool-u0-2'""", (json.dumps(attrs),))
+    packet = _build_skill_evidence_bundle_from_sql(conn, session_ids={'s0'})
+    _, shown = _render_explicit_skill_discovery(conn, 'Draft from captured evidence.', packet)
+    check = shown['sessions'][0]['invocations'][-1]
+    assert check['result_observed'] is observed
+    assert check['exit_code'] == exit_code
+
+
+def test_explicit_discovery_bounds_recent_context(evidence_service):
+    from reflect.skill_extraction import (
+        _build_skill_evidence_bundle_from_sql,
+        _render_explicit_skill_discovery,
+    )
+
+    _, conn, _ = evidence_service
+    for seq in range(3, 13):
+        step = f'late-{seq}'
+        conn.execute("""INSERT INTO steps(id,session_id,seq,type,status,started_at,raw_attrs_json,created_at,updated_at)
+            VALUES (?,'s0',?,'tool_call','ok',?,'{}',?,?)""", (step, seq, NOW, NOW, NOW))
+        conn.execute("""INSERT INTO tool_calls(id,step_id,session_id,tool_name,status,input_preview_redacted,
+            output_preview_redacted,raw_attrs_json,created_at,updated_at)
+            VALUES (?,?,'s0','Read','ok',?,?,'{}',?,?)""", (step, step, 'input ' * 1000, 'result ' * 1000, NOW, NOW))
+    text = 'Long prompt context.\n' * 1000
+    conn.execute("""INSERT INTO llm_calls(id,step_id,session_id,prompt_preview_redacted,created_at,updated_at)
+        VALUES ('long-context','u0-prompt','s0',?,?,?)""", (text, NOW, NOW))
+    packet = _build_skill_evidence_bundle_from_sql(conn, session_ids={'s0'})
+    prompt, shown = _render_explicit_skill_discovery(conn, 'Draft from captured evidence.', packet)
+    session, = shown['sessions']
+    assert session['invocations_truncated'] is True
+    assert [item['step_id'] for item in session['invocations']] == [f'late-{seq}' for seq in range(5, 13)]
+    assert all(item['input_truncated'] and item['result_truncated'] for item in session['invocations'])
+    context, = session['prompt_context']
+    assert context['truncated'] is True and text.startswith(context['text']) and len(context['text']) < len(text)
+    assert len(prompt.encode()) <= 16_000
+
+
+def test_explicit_discovery_preserves_source_truncation(evidence_service):
+    from reflect.skill_extraction import (
+        _build_skill_evidence_bundle_from_sql,
+        _render_explicit_skill_discovery,
+    )
+
+    _, conn, _ = evidence_service
+    partial = json.dumps({'reflect.payload.truncated': True, 'process.exit.code': 0})
+    conn.execute("UPDATE tool_calls SET raw_attrs_json=?,output_preview_redacted='partial result' WHERE id='tool-u0-2'", (partial,))
+    conn.execute("""INSERT INTO llm_calls(id,step_id,session_id,prompt_preview_redacted,raw_attrs_json,created_at,updated_at)
+        VALUES ('partial-context','u0-prompt','s0','partial prompt',?,?,?)""", (partial, NOW, NOW))
+    packet = _build_skill_evidence_bundle_from_sql(conn, session_ids={'s0'})
+    _, shown = _render_explicit_skill_discovery(conn, 'Draft from captured evidence.', packet)
+    session, = shown['sessions']
+    assert session['prompt_context'] == [{'text': 'partial prompt', 'truncated': True}]
+    assert session['invocations'][-1]['input_truncated'] is True
+    assert session['invocations'][-1]['result_truncated'] is True

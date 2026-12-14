@@ -520,7 +520,10 @@ class TestBuildSkillEvidenceBundleFromSql:
               step_id TEXT,
               session_id TEXT,
               tool_name TEXT,
-              status TEXT
+              status TEXT,
+              input_preview_redacted TEXT,
+              output_preview_redacted TEXT,
+              raw_attrs_json TEXT DEFAULT '{}'
             )
             """
         )
@@ -529,11 +532,13 @@ class TestBuildSkillEvidenceBundleFromSql:
             """
             CREATE TABLE llm_calls (
               id TEXT PRIMARY KEY,
+              step_id TEXT,
               session_id TEXT,
               prompt_preview_redacted TEXT,
               response_model TEXT,
               request_model TEXT,
-              created_at TEXT
+              created_at TEXT,
+              raw_attrs_json TEXT DEFAULT '{}'
             )
             """
         )
@@ -600,10 +605,10 @@ class TestBuildSkillEvidenceBundleFromSql:
         )
         conn.execute(
             """
-            INSERT INTO llm_calls(id, session_id, prompt_preview_redacted, response_model, request_model, created_at)
+            INSERT INTO llm_calls(id, step_id, session_id, prompt_preview_redacted, response_model, request_model, created_at)
             VALUES
-              ('llm-a', 'sess-a', 'Fix failing test', 'claude-sonnet', 'claude-sonnet', '2026-05-28T00:00:00+00:00'),
-              ('llm-b', 'sess-b', 'Investigate flaky spec', 'claude-sonnet', 'claude-sonnet', '2026-05-28T01:00:00+00:00')
+              ('llm-a', 'step-a1', 'sess-a', 'Fix failing test', 'claude-sonnet', 'claude-sonnet', '2026-05-28T00:00:00+00:00'),
+              ('llm-b', 'step-b1', 'sess-b', 'Investigate flaky spec', 'claude-sonnet', 'claude-sonnet', '2026-05-28T01:00:00+00:00')
             """
         )
         conn.execute(
