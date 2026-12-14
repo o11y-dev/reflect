@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ConfigDict, Field
 
@@ -49,6 +49,9 @@ from reflect.task_runs import (
     TaskStart,
 )
 from reflect.usage import UsageService
+from reflect.utils import _json_loads
+
+SkillExplanationView = Literal["full", "applicability", "instructions"]
 
 
 class ContextMemory(ReflectModel):
@@ -615,7 +618,11 @@ class ReflectContextService:
 
         return self.change_reviews.apply(approval_token)
 
-    def explain(self, entity_id: str) -> dict[str, Any]:
+    def explain(self, entity_id: str, *, view: SkillExplanationView = "full") -> dict[str, Any]:
+        if view not in {"full", "applicability", "instructions"}:
+            raise ValueError(f"Unknown skill explanation view: {view}")
+        if view != "full":
+            return self._skill_version_view(entity_id, view=view)
         observation = self.improvements.repository.get_observation(entity_id)
         if observation is not None:
             ledger = self.improvements.finding_evidence_ledger(entity_id, limit=50)
@@ -715,6 +722,48 @@ class ReflectContextService:
             agent=agent,
         ).model_dump(mode="json")
 
+    def _skill_version_view(self, version_id: str, *, view: SkillExplanationView) -> dict[str, Any]:
+        row = self.conn.execute(
+            """SELECT v.id, v.skill_id, v.content_hash, v.content_markdown, v.workflow_json,
+                      s.slug, s.lifecycle_state, wc.status
+               FROM skill_versions v JOIN skills s ON s.id=v.skill_id
+               LEFT JOIN workflow_candidates wc ON wc.id=v.workflow_candidate_id
+               WHERE v.id=?""",
+            (version_id,),
+        ).fetchone()
+        if row is None:
+            return {"found": False, "reason": "skill_version_not_found", "entity_id": version_id}
+        entity = {"workflow_status": row[7], "registry_lifecycle_state": row[6]}
+        if view == "instructions":
+            entity.update({
+                "version": {"id": row[0], "content_hash": row[2], "content_markdown": row[3]},
+                "instructions_truncated": False,
+            })
+        else:
+            workflow = _json_loads(row[4])
+            truncated = False
+
+            def bounded(text: str, limit: int = 300) -> str:
+                nonlocal truncated
+                encoded = text.encode("utf-8")
+                truncated |= len(encoded) > limit
+                return encoded[:limit].decode("utf-8", errors="ignore")
+
+            conditions = {}
+            for key in ("preconditions", "abstain_when"):
+                values = workflow.get(key) or []
+                truncated |= len(values) > 8
+                conditions[key] = [bounded(str(value)) for value in values[:8]]
+            entity.update({
+                "skill_id": row[1], "version_id": row[0], "content_hash": row[2],
+                "slug": bounded(str(workflow.get("slug") or row[5]), 128),
+                "description": bounded(str(workflow.get("description") or ""), 500),
+                "conditions_available": all(key in workflow for key in ("preconditions", "abstain_when")),
+                "applicability_state": "unassessed", **conditions,
+                "preview_truncated": truncated,
+            })
+        return {"found": True, "kind": "skill_version", "provenance": "reflect_skill_registry", "entity": entity}
+
     def _selected_skills(self, workflow_id: str | None, *, version_id: str | None = None) -> list[ContextSkill]:
         if not workflow_id:
             return []
@@ -779,7 +828,7 @@ class ReflectContextService:
                 full_instructions_action=(
                     ContextNextAction(
                         tool="reflect_explain",
-                        arguments={"entity_id": current.id},
+                        arguments={"entity_id": current.id, "view": "instructions"},
                         when="Before following this skill because its inline instructions are truncated.",
                     )
                     if instructions_truncated

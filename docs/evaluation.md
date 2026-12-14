@@ -8,6 +8,10 @@ Explicit session-source discovery retains bounded prompt context and recent tool
 
 When the authoring packet exceeds its byte limit, discovery first reduces intermediate invocation context across sessions while retaining opening and latest observations. Omission flags remain visible; whole source sessions are excluded only when the reduced context still cannot fit.
 
+For an exact skill version, use `reflect skills show VERSION --view applicability --json`, `GET /api/entities/VERSION?view=applicability`, or `reflect_explain(entity_id=VERSION, view="applicability")` to inspect bounded preconditions and abstention conditions without loading the instruction body. The result is explicitly `unassessed`; a text match does not establish applicability. An incomplete preview requires inspection of the full version before deciding. The `instructions` view retrieves the exact stored Markdown and content hash without loading the evidence graph, usage or measurement payload. The default `full` view retains the complete review evidence.
+
+Discovery authoring requests a specific mechanism and target, a runtime body within 120 words without duplicated instruction arrays, and historical outcomes in the evidence object. This is an authoring instruction, not a measured improvement or a semantic classifier. These compact read views support explicit applicability checks; automatic context ranking still uses its existing lexical heuristic. Previously stored guidance and unfavorable evaluations are preserved.
+
 ## Start without model calls
 
 ```bash

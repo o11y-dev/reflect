@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from reflect.changes import ChangeAction
+from reflect.context import SkillExplanationView
 from reflect.improvements.contracts import WorkflowMilestoneEvidence
 from reflect.improvements.milestones import WorkflowMilestoneState
 from reflect.improvements.models import (
@@ -26,6 +27,10 @@ At the start of every non-trivial repository task, call reflect_context once aft
 task and repository path, and before implementation or file changes. Follow a selected skill only
 when execution_state is follow_allowed and its preconditions match. When
 execution_state is retrieve_full_instructions, call the provided full_instructions_action first.
+For inspecting an exact skill version, reflect_explain view=applicability returns compact
+preconditions and abstention conditions without claiming a match. If conditions_available is
+false or preview_truncated is true, inspect the full version before deciding. The instructions
+view retrieves the unchanged version without its evidence graph. Retrieval is not adherence.
 Registry lifecycle and installation fields do not override execution_state. Call reflect_context
 again only when the goal, repository, or subsystem changes materially.
 Read the actual session ID from the active caller's runtime environment (for Codex,
@@ -259,9 +264,15 @@ async def reflect_apply_change(approval_token: str) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=READ_ONLY_TOOL)
-async def reflect_explain(entity_id: str) -> dict[str, Any]:
-    'Explain evidence, workflows, skills, task runs, change reviews, or memory.'
-    arguments = {}
+async def reflect_explain(entity_id: str, view: SkillExplanationView = "full") -> dict[str, Any]:
+    """Explain an entity, or request a compact skill-version view.
+
+    applicability returns bounded preconditions and abstention conditions without
+    instructions or a match claim. If conditions are unavailable or the preview
+    is incomplete, inspect the full version before deciding. instructions returns the exact version without its
+    evidence graph; retrieval does not establish task applicability.
+    """
+    arguments = {'view': view} if view != "full" else {}
     arguments = {key: value for key, value in arguments.items() if value not in ('', None)}
     return await _request('GET', f"/api/entities/{quote(entity_id, safe='')}", arguments)
 
