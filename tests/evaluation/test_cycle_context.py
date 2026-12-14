@@ -22,6 +22,7 @@ def test_exact_version_context_keeps_real_scope_and_literal_instructions(approve
             runtime_session_id="actual-thread",
             runtime_agent="codex",
             evaluation_treatment=treatment,
+            skill_version_id=version,
         )
     assert start.runtime_session_id == "actual-thread"
     assert len(answer.selected_skills) == 1

@@ -437,7 +437,7 @@ Deltas compare per-session medians, with sample sizes and totals reported separa
 Missing token buckets, incomplete prices and incompatible quality evidence suppress
 unsupported deltas. Zero reference values never produce percentage changes.
 
-Local API resources require `X-Reflect-API-Version: 4`; `/api/backend` remains an
+Local API resources require `X-Reflect-API-Version: 6`; `/api/backend` remains an
 unversioned discovery handshake. Upgrade refreshes schema-71 analysis while preserving
 saved reviews, captured evidence and frozen comparison members. Impact reports actual
 sample counts and coverage; its 10% change threshold is a decision policy and does
@@ -561,9 +561,17 @@ With the packaged Reflect skill and MCP configured, an example request is:
 > and propose a reusable skill for review. After I enable it, show where it was
 > used and whether comparable task outcomes changed. Explain any missing baseline.
 
-The skill uses `reflect_context` to retrieve eligible guidance at task start,
-`reflect_record_milestone` for contracted checkpoints, and `reflect_complete`
-after validation. `reflect_skills` and `reflect_impact` inspect the registry and
+The skill uses registry search and compact exact-version applicability previews
+to assess relevant workflows against its existing task context. It passes a
+chosen `skill_version_id` to the single `reflect_context` task start; omitting
+the version returns no executable workflow instructions. Word matches retrieve
+candidates and do not establish applicability. CLI callers can inspect
+`reflect skills show VERSION --view applicability --json`, then use
+`reflect ask "<task>" --skill-version VERSION --json` for the same exact version
+and review/deployment guards. Selection is caller-reported, not verified success.
+
+The skill records contracted checkpoints through `reflect_record_milestone`
+and calls `reflect_complete` after validation. `reflect_skills` and `reflect_impact` inspect the registry and
 comparison evidence. These tool calls do not automatically authorize installation.
 
 **Installation, observed usage and measured improvement are different states.**

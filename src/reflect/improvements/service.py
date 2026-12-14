@@ -676,15 +676,19 @@ class ImprovementService:
         ).path(path)
         observations = self.repository.list_observations(limit=200, scope=scope)
         allowed_observation_ids = {item.id for item in observations}
+        if candidate_id:
+            candidate = self.repository.get_candidate(candidate_id)
+            pool = [candidate] if candidate else []
+        else:
+            pool = self.repository.list_candidates(limit=500)
         candidates = [
             item
-            for item in self.repository.list_candidates(limit=500)
+            for item in pool
             if item.observation_id in allowed_observation_ids
             or self._candidate_is_unscoped_guidance(item.observation_id)
-            or self._candidate_is_installed_for_path(item.id, path)
+            or self.candidate_is_installed_for_path(item.id, path)
         ][:200]
         if candidate_id is not None:
-            candidates = [item for item in candidates if item.id == candidate_id]
             allowed = {item.observation_id for item in candidates}
             observations = [item for item in observations if item.id in allowed]
         if not scope.matched:
@@ -701,12 +705,13 @@ class ImprovementService:
             key=lambda item: self._match_score(context, terms, item.title, item.summary, item.category),
             reverse=True,
         )
-        selected_candidates = [
+        matching_candidates = [
             item for item in ranked_candidates
             if item.status.value == "approved"
             and item.lifecycle.deployment.value == "active"
-            and self._match_score(context, terms, item.title, item.hypothesis, str(item.content)) > 0
-        ][:1]
+            and (candidate_id or self._match_score(context, terms, item.title, item.hypothesis, str(item.content)) > 0)
+        ][:3]
+        selected_candidates = matching_candidates[:1] if candidate_id else []
         approved_not_deployed = [
             item
             for item in ranked_candidates
@@ -734,6 +739,7 @@ class ImprovementService:
             guidance.extend(str(step) for step in candidate.content.get("steps", [])[:5])
             constraints.extend(str(item) for item in candidate.content.get("abstain_when", [])[:5])
             verification.extend(str(item) for item in candidate.content.get("verification", [])[:5])
+        for candidate in matching_candidates:
             evidence.append(
                 AskEvidence(
                     kind="workflow",
@@ -751,19 +757,19 @@ class ImprovementService:
                     rule_score=observation.rule_score,
                 )
             )
-        if not guidance and selected_observations:
-            for observation in selected_observations:
-                candidate = self.repository.get_candidate(observation.candidate_id or "")
-                if candidate:
-                    guidance.extend(str(step) for step in candidate.content.get("steps", [])[:4])
+        if not matching_candidates and selected_observations:
             limitations.append(
                 "A matching reviewed workflow is not installed; Reflect did not provide it as executable guidance."
                 if approved_not_deployed
-                else "Matching workflow candidates are pending review; guidance is not yet approved."
+                else "Matching observations are evidence only; pending review does not authorize executable guidance."
             )
         elif not selected_candidates and approved_not_deployed:
             limitations.append(
                 "A matching reviewed workflow is not installed; Reflect did not provide it as executable guidance."
+            )
+        if matching_candidates and not selected_candidates:
+            limitations.append(
+                "Word matches retrieve candidates only. Inspect their preconditions and explicitly select an exact skill version to receive instructions."
             )
         if not evidence:
             limitations.append("No sufficiently matching local observation or workflow was found.")
@@ -772,7 +778,8 @@ class ImprovementService:
         else:
             answer = (
                 f"Reflect found {len(evidence)} local evidence item(s). "
-                "Use the bounded workflow below and verify it against the current repository state."
+                + ("Verify the selected workflow against the current repository state."
+                   if selected_candidates else "Workflow matches are unassessed retrieval candidates, not executable guidance.")
             )
             rule_score = min(0.95, sum(item.rule_score for item in evidence) / len(evidence))
         selected_workflow = selected_candidates[0] if selected_candidates else None
@@ -787,9 +794,9 @@ class ImprovementService:
             constraints=list(dict.fromkeys(constraints)),
             verification=list(dict.fromkeys(verification)),
             fallback=(
-                "Stop and ask the operator when the workflow preconditions or repository evidence do not match."
+                "Skip this workflow when its preconditions or repository evidence do not match."
                 if selected_workflow
-                else "Inspect the linked evidence and ask the operator before applying unapproved guidance."
+                else "Inspect candidate preconditions or continue without additional workflow guidance."
             ),
             limitations=limitations,
         )
@@ -814,10 +821,12 @@ class ImprovementService:
             return False
         return str(row[0]) == "user" and str(row[1]) == "local" and not bool(row[2])
 
-    def _candidate_is_installed_for_path(
+    def candidate_is_installed_for_path(
         self,
         candidate_id: str,
         path: Path | None,
+        *,
+        content_hash: str | None = None,
     ) -> bool:
         if path is None:
             return False
@@ -829,13 +838,22 @@ class ImprovementService:
             JOIN workflow_versions wv ON wv.id = i.workflow_version_id
             WHERE wv.candidate_id = ?
               AND i.status = 'active'
+              AND (? IS NULL OR i.applied_hash = ?)
             """,
-            (candidate_id,),
+            (candidate_id, content_hash, content_hash),
         ).fetchall()
         for row in rows:
             target = Path(str(row[0])).expanduser().resolve()
             target_root = target if target.is_dir() else target.parent
             if requested == target_root or target_root in requested.parents or requested in target_root.parents:
+                if content_hash is not None:
+                    try:
+                        # Match workflow apply/drift checks, including universal newlines.
+                        current_hash = hashlib.sha256(target.read_text(encoding="utf-8").encode()).hexdigest()
+                        if current_hash != content_hash:
+                            continue
+                    except (OSError, UnicodeError):
+                        continue
                 return True
         return False
 

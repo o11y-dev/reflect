@@ -298,11 +298,16 @@ def test_completed_task_is_reconciled_when_runtime_session_is_ingested(
             name="safe-release",
             description="Publish a release with validation.",
         )
-        ImprovementService(conn).workflows.apply(candidate_id, project_root=tmp_path)
+        improvements = ImprovementService(conn)
+        improvements.workflows.apply(candidate_id, project_root=tmp_path)
+        improvements.skills.sync_workflow_candidates([candidate_id])
         monkeypatch.setenv("REFLECT_SESSION_ID", "late-session")
 
         service = ReflectContextService(conn)
-        started = service.begin_task("Publish the safe release with validation", path=tmp_path)
+        started = service.begin_task(
+            "Publish the safe release with validation", path=tmp_path,
+            skill_version_id=improvements.skills.skill_for_candidate(candidate_id).current_version_id,
+        )
         assert len(started.selected_skills) == 1
         completed = service.complete_task(
             started.task_run_id,

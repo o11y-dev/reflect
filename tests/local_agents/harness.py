@@ -352,7 +352,7 @@ class ClaudeAdapter(AgentAdapter):
                 "--permission-mode",
                 "dontAsk",
                 "--allowedTools",
-                "mcp__reflect__reflect_context,mcp__reflect__reflect_complete",
+                "mcp__reflect__reflect_context,mcp__reflect__reflect_complete,mcp__reflect__reflect_skills,mcp__reflect__reflect_explain",
                 "--model",
                 "sonnet",
                 "--effort",
@@ -595,7 +595,7 @@ class CopilotAdapter(AgentAdapter):
         server = {
             "type": "local",
             **context.stdio_server,
-            "tools": ["reflect_context", "reflect_complete"],
+            "tools": ["reflect_context", "reflect_complete", "reflect_skills", "reflect_explain"],
         }
         config_path.write_text(
             json.dumps({"mcpServers": {"reflect": server}}),
@@ -1016,6 +1016,7 @@ def seed_effectiveness_workflow(db_path: Path, workspace: Path) -> str:
         answer = ReflectContextService(conn).ask(
             EFFECTIVENESS_QUESTION,
             path=workspace,
+            skill_version_id=service.skills.skill_for_candidate(candidate_id).current_version_id,
         )
         if answer.workflow_id != candidate_id:
             raise RuntimeError("seeded effectiveness workflow was not selected")
@@ -1038,7 +1039,10 @@ def effectiveness_guided_prompt(workspace: Path, completion_summary: str) -> str
 
     return (
         f"{effectiveness_task_prompt()} "
-        "Before solving it, call reflect_context exactly once with "
+        "Before task start, use reflect_skills to find the relevant installed policy. Inspect its "
+        "exact current_version_id with reflect_explain view=applicability; inspect the full version "
+        "or abstain if the preview is incomplete. Choose a version only if applicable. "
+        "Before solving it, call reflect_context exactly once, passing the chosen skill_version_id if any, with "
         f'question="{EFFECTIVENESS_QUESTION}" and path="{workspace.resolve()}". '
         "Follow the selected skill only when execution_state is follow_allowed. "
         "After determining the final line, call reflect_complete exactly once with the returned "
