@@ -6,6 +6,8 @@ The original six packaged scenarios use curated procedures. The connected histor
 
 Explicit session-source discovery retains bounded prompt context and recent tool inputs, results and observed exit codes. Source truncation and excerpt limits remain visible in the authoring evidence. A captured passing check does not establish task acceptance or promote a session-only draft into a verified procedure.
 
+When the authoring packet exceeds its byte limit, discovery first reduces intermediate invocation context across sessions while retaining opening and latest observations. Omission flags remain visible; whole source sessions are excluded only when the reduced context still cannot fit.
+
 ## Start without model calls
 
 ```bash

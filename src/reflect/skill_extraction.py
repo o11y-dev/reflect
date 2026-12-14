@@ -1270,6 +1270,14 @@ def _render_explicit_skill_discovery(conn: sqlite3.Connection, template: str, pa
         prompt = _compact_discovery_prompt(template, shown)
         if len(prompt.encode('utf-8')) <= _DISCOVERY_PROMPT_BYTE_LIMIT:
             return prompt, shown
+        trimmable = [item for item in sessions if len(item.get('invocations', [])) > 3]
+        if trimmable:
+            largest = max(trimmable, key=lambda item: len(json.dumps(item, ensure_ascii=False).encode('utf-8')))
+            # Keep the opening observation and the latest transition/result.
+            # Rebuild the list so the caller's captured evidence stays intact.
+            largest['invocations'] = [largest['invocations'][0], *largest['invocations'][2:]]
+            largest['invocations_truncated'] = True
+            continue
         if compact:
             compact.pop()
         else:
