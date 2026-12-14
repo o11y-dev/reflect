@@ -849,3 +849,90 @@ def test_explicit_discovery_shares_context_budget_before_dropping_sessions(evide
             assert session['invocations_truncated'] is True
     assert packet == original
     assert len(prompt.encode()) <= 16_000
+
+
+def test_explicit_compaction_keeps_small_observations_before_larger_middle_excerpts(evidence_service):
+    from reflect.skill_extraction import _render_explicit_skill_discovery
+
+    _, conn, _ = evidence_service
+    sessions = []
+    for sid in ("s0", "s1", "s2"):
+        invocations = []
+        for index in range(8):
+            bulk = index in (1, 2, 3)
+            invocations.append({
+                "id": f"{sid}-{index}".ljust(45, "x"), "step_id": f"{sid}-step-{index}".ljust(45, "x"),
+                "tool": "opaque", "status": "error" if index == 0 else "ok",
+                "input": "i" * (512 if bulk else 100), "result": "r" * (512 if bulk else 80),
+                "input_truncated": False, "result_truncated": False,
+                "command": "", "command_truncated": False, "result_observed": True,
+                "exit_code": 1 if index == 0 else 0,
+            })
+        sessions.append({
+            "id": sid, "agent": "test-agent", "invocations": invocations, "invocations_truncated": False,
+            "tool_flow": ["opaque×8"], "shell_cmds": [], "error_recovery": ["opaque✗→opaque"],
+            "prompt_context": [{"text": "context " * (250 if sid == "s0" else 10), "truncated": False}],
+        })
+    packet = {"selection_policy": {"evidence_source": "sql"}, "sessions": sessions}
+    original = copy.deepcopy(packet)
+    prompt, shown = _render_explicit_skill_discovery(conn, "policy " * 600, packet)
+    assert {session["id"] for session in shown["sessions"]} == {"s0", "s1", "s2"}
+    for session in shown["sessions"]:
+        retained = {item["id"] for item in session["invocations"]}
+        # These smaller observations fit beside the protected boundary context.
+        # Their opaque tool name cannot supply an operation-specific preference.
+        assert {f"{session['id']}-{index}".ljust(45, "x") for index in (0, 4, 5, 6, 7)} <= retained
+    assert packet == original
+    assert len(prompt.encode()) <= 16_000
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_explicit_discovery_preserves_unique_commands_and_partial_history_summaries(evidence_service, partial):
+    from reflect.skill_extraction import (
+        _build_skill_evidence_bundle_from_sql,
+        _render_explicit_skill_discovery,
+    )
+
+    _, conn, _ = evidence_service
+    packet = _build_skill_evidence_bundle_from_sql(conn, session_ids={"s0"})
+    session = packet["sessions"][0]
+    session["shell_cmds"] = ["legacy-only-check --flag"]
+    session["invocations_truncated"] = partial
+    original = copy.deepcopy(packet)
+    _, shown = _render_explicit_skill_discovery(conn, "Draft from evidence.", packet)
+    retained = shown["sessions"][0]
+    assert retained["shell_cmds"] == ["legacy-only-check --flag"]
+    if partial:
+        assert retained["tool_flow"] == session["tool_flow"]
+        assert retained["error_recovery"] == session["error_recovery"]
+        assert not retained.get("derived_summaries_omitted", False)
+    else:
+        assert "tool_flow" not in retained and "error_recovery" not in retained
+        assert retained["derived_summaries_omitted"] is True
+    assert packet == original
+
+
+def test_explicit_compaction_restores_command_summary_when_matching_invocation_is_removed(evidence_service, monkeypatch):
+    from reflect import skill_extraction as extraction
+
+    _, conn, _ = evidence_service
+    command = "opaque-check --once"
+    invocations = [{
+        "id": f"call-{index}", "step_id": f"step-{index}", "tool": "opaque", "status": "ok",
+        "input": "i" * (512 if index == 1 else 100),
+        "result": "r" * (512 if index == 1 else 100),
+        "input_truncated": False, "result_truncated": False,
+        "command": command if index == 1 else "", "command_truncated": False,
+        "result_observed": True, "exit_code": None,
+    } for index in range(5)]
+    packet = {"selection_policy": {"evidence_source": "sql"}, "sessions": [{
+        "id": "s0", "invocations": invocations, "invocations_truncated": False, "shell_cmds": [command],
+    }]}
+    original = copy.deepcopy(packet)
+    monkeypatch.setattr(extraction, "_DISCOVERY_PROMPT_BYTE_LIMIT", 2_200)
+    prompt, shown = extraction._render_explicit_skill_discovery(conn, "Draft from evidence.", packet)
+    session, = shown["sessions"]
+    assert "call-1" not in {item["id"] for item in session["invocations"]}
+    assert session["shell_cmds"] == [command]
+    assert len(prompt.encode()) <= 2_200
+    assert packet == original
