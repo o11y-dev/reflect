@@ -4,6 +4,8 @@ Reflect's local evaluation kit compares the same engineering task with and witho
 
 The original six packaged scenarios use curated procedures. The connected historical pilot below discovers a skill from actual native sessions. The kit measures the value of the supplied guidance; it does not measure the whole Reflect product, developer productivity or real-world savings automatically. A tie, regression or incomplete result is useful evidence too.
 
+Explicit session-source discovery retains bounded prompt context and recent tool inputs, results and observed exit codes. Source truncation and excerpt limits remain visible in the authoring evidence. A captured passing check does not establish task acceptance or promote a session-only draft into a verified procedure.
+
 ## Start without model calls
 
 ```bash
