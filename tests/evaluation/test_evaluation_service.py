@@ -16,6 +16,10 @@ from tests.test_dashboard_sql_api import _seed_sql_report_db
 def approved(tmp_path):
     db = tmp_path / "reflect.db"
     _seed_sql_report_db(db)
+    from reflect.store.evidence_revision import install_evidence_revision_tracking
+
+    with sqlite3.connect(db) as conn:
+        install_evidence_revision_tracking(conn)
     publish_actions(db)
     app = ReflectApplication(db)
     candidate = app.create_workflow(

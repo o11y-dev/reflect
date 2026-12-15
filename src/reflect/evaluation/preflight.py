@@ -7,7 +7,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Literal
 
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, model_validator
 
 from reflect.context import ReflectContextService
 from reflect.evaluation.models import content_hash
@@ -150,3 +150,100 @@ class ContextPreflight:
         if not report.can_compare:
             raise PreflightBlocked(report)
         return report
+
+
+class ComparisonCoverage(ReflectModel):
+    scenario_id: str
+    intervention_kind: Literal['curated_guidance', 'skill_mcp']
+    guidance_hash: str | None = None
+    availability: ContextPreflightReport
+
+
+class ComparisonPreflightRecord(ReflectModel):
+    schema_version: Literal[1] = 1
+    sequence: int = Field(default=1, ge=1, le=4096)
+    plan_hash: str
+    purpose: PreflightPurpose
+    phase: Literal['initial', 'guided_start']
+    assignment_id: str | None = None
+    checks: list[ComparisonCoverage] = Field(min_length=1, max_length=64)
+    elapsed_seconds: float = Field(ge=0, allow_inf_nan=False)
+    instruction_authority: Literal['none'] = 'none'
+    applicability: Literal['unassessed'] = 'unassessed'
+
+    @model_validator(mode='after')
+    def bound_phase(self):
+        if (self.phase == 'initial') != (self.assignment_id is None):
+            raise ValueError('Delivery preflight requires its exact assignment')
+        return self
+
+    @computed_field
+    @property
+    def status(self) -> Literal['ready', 'blocked']:
+        return 'ready' if all(item.availability.can_compare for item in self.checks) else 'blocked'
+
+
+class ComparisonPreflight:
+    """Gate actual paired runs before paid starts; never infer harness selection."""
+
+    def __init__(self, plan, store):
+        self.plan = plan
+        self.store = store
+
+    def _check(self, case) -> ComparisonCoverage:
+        started = monotonic()
+        treatment = self.plan.treatment
+        root = Path(treatment.project_root) if treatment else self.store.root
+        values = {'question_hash': content_hash(case.task), 'scope_hash': content_hash(str(root)),
+                  'purpose': self.plan.comparison_purpose}
+        if not treatment:
+            available = bool(case.guidance.strip())
+            report = ContextPreflightReport(**values, status='available' if available else 'empty',
+                reason='frozen_scenario_guidance_available' if available else 'no_additional_intervention',
+                elapsed_seconds=monotonic() - started)
+        else:
+            from reflect.evaluation.service import EvaluationService
+
+            values['selection_basis'] = 'caller_selected'
+            try:
+                service = EvaluationService(Path(self.plan.agent.configuration['db_path']))
+                service.validate_execution_treatment(treatment)
+                with service.application.read() as read:
+                    report = ContextPreflight(read.conn).inspect(case.task, path=root,
+                        skill_version_id=treatment.version_id, purpose=self.plan.comparison_purpose)
+                    _, current = service.application.publication_revision(read.conn)
+                if not current:
+                    report = ContextPreflightReport(**values, status='unavailable',
+                        reason='source_publication_not_current', elapsed_seconds=monotonic() - started)
+                elif report.status == 'available' and [(item.version_id, item.content_hash) for item in report.skills] != [
+                    (treatment.version_id, treatment.content_hash)
+                ]:
+                    report = ContextPreflightReport(**values, status='unavailable',
+                        reason='frozen_selection_unavailable', elapsed_seconds=monotonic() - started)
+            except (sqlite3.Error, ValueError, OSError, SnapshotNotReadyError):
+                report = ContextPreflightReport(**values, status='unavailable',
+                    reason='reviewed_context_unavailable', elapsed_seconds=monotonic() - started)
+            report.elapsed_seconds = monotonic() - started
+        return ComparisonCoverage(scenario_id=case.id, intervention_kind=self.plan.method,
+            guidance_hash=case.guidance_hash if not treatment else None, availability=report)
+
+    def _require(self, cases, *, assignment=None):
+        started = monotonic()
+        checks = [self._check(case) for case in cases]
+        record = ComparisonPreflightRecord(plan_hash=self.plan.plan_hash,
+            purpose=self.plan.comparison_purpose, phase='guided_start' if assignment else 'initial',
+            assignment_id=assignment.id if assignment else None, checks=checks,
+            elapsed_seconds=monotonic() - started)
+        self.store.record_preflight(record)
+        for item in checks:
+            if not item.availability.can_compare:
+                raise PreflightBlocked(item.availability)
+
+    def require_initial(self, cases):
+        if self.plan.design != 'paired':
+            return
+        self._require(cases)
+
+    def require_guided(self, assignment, case):
+        if self.plan.treatment and assignment.variant == 'guided':
+            self._require([case], assignment=assignment)

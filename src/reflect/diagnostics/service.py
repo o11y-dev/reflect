@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -19,7 +18,7 @@ from reflect.diagnostics.models import DiagnosticConfig, DiagnosticModelAnswer, 
 from reflect.evaluation.models import AcquisitionReceipt, content_hash
 from reflect.evaluation.pilot import CycleBudget
 from reflect.store.evaluations import EvaluationIndex
-from reflect.store.sqlite import SnapshotNotReadyError, connect_sqlite_read_only
+from reflect.store.sqlite import SnapshotNotReadyError
 
 
 def write_once(path: Path, value) -> None:
@@ -38,11 +37,9 @@ class DiagnosticService:
     def _capture(self, root: Path, question: str) -> dict:
         with self.application.read() as service:
             packet = DiagnosticEvidence(service.conn).capture(root, question)
-            published = service.conn.execute("SELECT value FROM store_metadata WHERE key='canonical_mutation_revision'").fetchone()
-        with closing(connect_sqlite_read_only(self.application.db_path, profile=None)) as conn:
-            canonical = conn.execute("SELECT value FROM store_metadata WHERE key='canonical_mutation_revision'").fetchone()
-        packet['canonical_revision'] = canonical[0] if canonical else None
-        packet['publication_current'] = bool(published and canonical and published[0] == canonical[0])
+            revision, current = self.application.publication_revision(service.conn)
+        packet['canonical_revision'] = revision
+        packet['publication_current'] = current
         return packet
 
     def prepare(self, *, project_root: Path, question: str, config: DiagnosticConfig) -> dict:
