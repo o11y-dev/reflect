@@ -14,6 +14,8 @@
 
 ### Added
 
+- Automatically retain source-checked Python symbol locations from structured file observations during refresh. CLI, API and MCP context reuse compact matching locations without authoring rules; stale, unrelated and already-supplied locations are suppressed.
+
 - Add explicit `any_terms` skill-metadata retrieval across CLI, API and MCP for task-language queries. Return matched words and unassessed applicability, preserve strict search and registry filters, and require caller inspection before selecting instructions. Backend API 7 prevents silently ignored search modes on older servers.
 
 - Inspect compact skill-version applicability and exact-instruction views through CLI, API and MCP. Applicability remains explicitly unassessed, and incomplete previews carry truncation flags.
