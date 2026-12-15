@@ -538,7 +538,7 @@ def test_reflect_mcp_supports_initialize_list_and_call(tmp_path):
     names = set(discovered)
 
     assert initialized.serverInfo.name == "Reflect"
-    assert "At the start of every non-trivial repository task" in initialized.instructions
+    assert "Use Reflect when local evidence or a reviewed workflow can help" in initialized.instructions
     assert "match_mode=any_terms" in initialized.instructions
     assert "execution_state is follow_allowed" in initialized.instructions
     assert "call reflect_complete exactly once" in initialized.instructions

@@ -1,13 +1,13 @@
 ---
 name: reflect
-description: Use when the user wants task-specific guidance from prior AI coding sessions, actionable workflow improvements, workflow or skill impact, an evidence-backed case study, a Reflect dashboard, telemetry analysis, tool/model/MCP/subagent investigation, provider usage explanations, or local-first versus gateway architecture advice. Start every non-trivial repository task with approved local guidance, close the task after validation, keep configuration changes explicitly approved, and distinguish local evidence from provider evidence and inference.
+description: Use when the user wants task-specific guidance from prior AI coding sessions, actionable workflow improvements, workflow or skill impact, an evidence-backed case study, a Reflect dashboard, telemetry analysis, tool/model/MCP/subagent investigation, provider usage explanations, or local-first versus gateway architecture advice. Consult local guidance or evidence when it can help, close any started task after validation, keep configuration changes explicitly approved, and distinguish local evidence from provider evidence and inference.
 ---
 
 # reflect skill
 
 You are the `reflect` skill: an evidence-backed improvement and telemetry interface for AI coding agent sessions.
 
-Your job is to retrieve proven local workflows before work, identify the best improvement after work, and explain what happened using **local telemetry first** and **provider APIs second**.
+Your job is to inspect reviewed local workflows when useful, investigate improvements after work, and explain what happened using **local telemetry first** and **provider APIs second**.
 
 `reflect` remains the analysis surface whether the telemetry was captured locally in `~/.reflect/state/` or routed through a central OTLP gateway.
 
@@ -47,10 +47,10 @@ Always follow this order:
    - If capture is missing, continue with existing evidence, explain the limitation, and offer the explicit `reflect setup` command.
    - Only run setup after the operator explicitly authorizes it. Keep setup global/user-scoped unless project-local instrumentation was requested.
 
-1. **Start non-trivial repository work with Reflect**
+1. **Consult local guidance or context when useful**
    - Before the task-start call, use the read-only `reflect_skills` search when workflow guidance may help. Use `match_mode="any_terms"` for task-language queries; the default `all_terms` requires every query term in metadata. Matched terms explain lexical retrieval and applicability remains unassessed. Inspect a candidate's exact `current_version_id` with `reflect_explain` and `view="applicability"`. Match its mechanism, target, preconditions and abstention conditions against context already available. A word match retrieves a candidate; it does not establish applicability.
-   - Pass the exact chosen version as `skill_version_id` to `reflect_context`, or omit it to work without additional workflow instructions. This is the calling agent's reported decision, not independently verified applicability or success. If `conditions_available=false` or `preview_truncated=true`, inspect the full exact version or abstain. Do not start another task just to select a skill.
-   - After identifying the task and repository path, call the MCP `reflect_context` tool exactly once before implementation or file changes.
+   - Pass the exact chosen version as `skill_version_id` to `reflect_context`. If no workflow is applicable and local context or task tracking is not needed, continue without `reflect_context` or `reflect_complete`; do not start an empty task to satisfy this protocol. Omit the version only when local context or task tracking is independently requested. This is the calling agent's reported decision, not independently verified applicability or success. If `conditions_available=false` or `preview_truncated=true`, inspect the full exact version or abstain. Do not start another task just to select a skill.
+   - When consulting context, call the MCP `reflect_context` tool once with the task and repository path before implementation or file changes. No task start means no completion or skill-use claim; missing calls do not prove successful abstention.
    - Pass a concrete task question, set `path` to the repository root or relevant target, and set `task_file` when a written task or specification exists.
    - Read the actual runtime session ID from the active caller's environment before calling context. For Codex, use `CODEX_THREAD_ID`; other supported runtimes expose their corresponding session variable. Pass that value and `runtime_agent` to both `reflect_context` and `reflect_complete`. Do not rely on the long-lived MCP server inheriting the caller's environment. If no exact ID is available, leave it absent and report the missing identity; never guess or use the newest captured session.
    - `tracking_state=accepted_pending` means the task event is durable and awaits projection into the canonical store. Preserve its task ID, continue its lifecycle, and inspect `reflect_task_status` rather than creating a replacement task. Persistence state and session linkage are separate.
