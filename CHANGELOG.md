@@ -14,6 +14,8 @@
 
 ### Added
 
+- Inspect additional repository-context availability through `reflect evaluate preflight` and the shared read-only API. Empty and unavailable checks fail closed for comparison setup; explicit empty-context-overhead controls remain visible. Eligibility is separate from semantic applicability, actual delivery and execution authorization.
+
 - Automatically retain source-checked Python symbol locations from structured file observations during refresh. CLI, API and MCP context reuse compact matching locations without authoring rules; stale, unrelated and already-supplied locations are suppressed.
 
 - Add explicit `any_terms` skill-metadata retrieval across CLI, API and MCP for task-language queries. Return matched words and unassessed applicability, preserve strict search and registry filters, and require caller inspection before selecting instructions. Backend API 7 prevents silently ignored search modes on older servers.

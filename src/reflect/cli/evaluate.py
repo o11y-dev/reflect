@@ -1,4 +1,4 @@
-"""Thin, local paired-evaluation commands; no telemetry backend is required."""
+"""Thin paired-evaluation commands and read-only intervention availability checks."""
 
 from __future__ import annotations
 
@@ -283,6 +283,23 @@ def inspect_evaluation(identity, db_path):
     """Read a registered result without starting an agent."""
     from urllib.parse import quote
     echo_json(backend.request(db_path, 'GET', '/api/evaluations/' + quote(identity, safe='')))
+
+
+@evaluate.command('preflight')
+@click.argument('question')
+@click.option('--path', 'project', required=True, type=click.Path(exists=True,file_okay=False,path_type=Path))
+@click.option('--skill-version', 'skill_version_id')
+@click.option('--purpose', type=click.Choice(['intervention','empty_context_overhead']), default='intervention',show_default=True)
+@click.option('--db-path', type=click.Path(path_type=Path),default=REFLECT_HOME / 'state/reflect.db')
+@_errors
+def preflight_context(question, project, skill_version_id, purpose, db_path):
+    """Inspect available extra context without a model; exit 2 when blocked."""
+    report = backend.request(db_path,'POST','/api/evaluations/preflight',body={
+        'question':question,'path':str(project.resolve()),'skill_version_id':skill_version_id,'purpose':purpose,
+    })
+    echo_json(report)
+    if not report['can_compare']:
+        raise click.exceptions.Exit(2)
 
 
 @evaluate.command('migrate')
