@@ -5,6 +5,10 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from reflect.evaluation.preflight import ComparisonPreflightRecord
 
 from reflect.evaluation.models import (
     EvaluationAssignment,
@@ -142,6 +146,59 @@ class EvaluationStore:
     def invocation_count(self) -> int:
         with self._connection(readonly=True) as conn:
             return conn.execute("SELECT COUNT(*) FROM invocation_reservations").fetchone()[0]
+
+    @staticmethod
+    def _validate_preflight(plan: EvaluationPlan, record: ComparisonPreflightRecord) -> None:
+        assignments = {item.id: item for item in plan.assignment_order}
+        if record.plan_hash != plan.plan_hash or record.purpose != plan.comparison_purpose:
+            raise ValueError("Preflight does not belong to the frozen plan")
+        if record.assignment_id is not None and (
+            record.assignment_id not in assignments or assignments[record.assignment_id].variant != 'guided'
+        ):
+            raise ValueError("Preflight must reference a guided assignment")
+        expected = [assignments[record.assignment_id].scenario_id] if record.assignment_id else [case.id for case in plan.scenarios]
+        if [item.scenario_id for item in record.checks] != expected:
+            raise ValueError('Preflight coverage differs from the frozen cases')
+
+    def record_preflight(self, record: ComparisonPreflightRecord) -> None:
+        """Append an immutable availability receipt without reserving an invocation."""
+        self._validate_preflight(self.read_plan(), record)
+        import json
+
+        with self._connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if record.phase == 'initial' and conn.execute('SELECT 1 FROM attempts LIMIT 1').fetchone():
+                raise ValueError('Initial availability must precede every attempt')
+            count = conn.execute("SELECT COUNT(*) FROM metadata WHERE key LIKE 'comparison_preflight:%'").fetchone()[0]
+            if record.phase == 'initial' and count >= 64:
+                raise ValueError('This plan reached its preflight limit; prepare a new evaluation')
+            if record.assignment_id and not conn.execute('SELECT 1 FROM attempts WHERE id=?', (record.assignment_id,)).fetchone():
+                raise ValueError('Delivery preflight requires a started assignment')
+            record.sequence = count + 1
+            payload = record.model_dump(mode='json', round_trip=True)
+            key = f'comparison_preflight:{record.sequence:06d}'
+            conn.execute('INSERT INTO metadata VALUES (?,?)',
+                         (key, json.dumps({'record': payload, 'hash': content_hash(payload)})))
+            conn.commit()
+
+    def read_preflights(self) -> list[ComparisonPreflightRecord]:
+        import json
+
+        from reflect.evaluation.preflight import ComparisonPreflightRecord
+
+        plan = self.read_plan()
+        records = []
+        with self._connection(readonly=True) as conn:
+            for key, raw in conn.execute("SELECT key,value FROM metadata WHERE key LIKE 'comparison_preflight:%' ORDER BY key"):
+                envelope = json.loads(raw)
+                record = ComparisonPreflightRecord.model_validate(envelope['record'])
+                self._validate_preflight(plan, record)
+                if (content_hash(envelope['record']) != envelope['hash']
+                        or key != f'comparison_preflight:{record.sequence:06d}'
+                        or record.sequence != len(records) + 1):
+                    raise ValueError('The retained comparison preflight changed')
+                records.append(record)
+        return records
 
     def migrate(self) -> None:
         """One-way schema 1 upgrade, preserving the entire original SQLite evidence."""

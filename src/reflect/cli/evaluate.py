@@ -110,6 +110,8 @@ def _settings(fn):
         ),
         click.option("--repeats", type=click.IntRange(1, 20), default=1, show_default=True),
         click.option("--seed", type=int, default=20261212, show_default=True),
+        click.option('--comparison-purpose', type=click.Choice(['intervention', 'empty_context_overhead']),
+                     help='Freeze an explicit comparison purpose; defaults to intervention.'),
         click.option(
             "--timeout",
             type=click.FloatRange(min=0, max=3600, min_open=True),
@@ -122,7 +124,7 @@ def _settings(fn):
     return fn
 
 
-def _plan(catalog, *, agent, model, runner_config, rate_card, scenarios, repeats, seed, timeout):
+def _plan(catalog, *, agent, model, runner_config, rate_card, scenarios, repeats, seed, timeout, comparison_purpose=None):
     if agent == "codex":
         if runner_config:
             raise ValueError("--runner-config requires --agent external")
@@ -147,6 +149,7 @@ def _plan(catalog, *, agent, model, runner_config, rate_card, scenarios, repeats
         seed=seed,
         timeout_seconds=timeout,
         rate_card=rates,
+        comparison_purpose=comparison_purpose,
     )
     return runner, adapter, plan
 
@@ -167,7 +170,8 @@ def plan_evaluation(catalog, save, demo, db_path, **settings):
         echo_json(backend.request(db_path, 'POST', '/api/evaluations', body={
             'demo': demo, 'scenarios': list(settings['scenarios']), 'model': settings['model'],
             'repeats': settings['repeats'], 'seed': settings['seed'],
-            'timeout_seconds': settings['timeout'], 'rate_card': rates}))
+            'timeout_seconds': settings['timeout'], 'rate_card': rates,
+            'comparison_purpose': settings['comparison_purpose']}))
         return
     if demo:
         raise ValueError('--demo requires --save; use evaluate demo for a local simulation')
@@ -194,10 +198,13 @@ def _run(runner, agent, plan, output):
     click.echo(
         f"Retaining evidence in {output}. Ctrl-C stops execution; use evaluate report to inspect partial evidence."
     )
-    store = runner.run(plan, output, agent)
-    result = build_report(store)
-    for fmt, suffix in (("html", "html"), ("markdown", "md"), ("json", "json")):
-        (store.root / f"report.{suffix}").write_text(render_report(result, fmt), encoding="utf-8")
+    store = EvaluationStore.create(output, plan)
+    try:
+        runner.run_saved(store, agent)
+    finally:
+        result = build_report(store)
+        for fmt, suffix in (("html", "html"), ("markdown", "md"), ("json", "json")):
+            (store.root / f"report.{suffix}").write_text(render_report(result, fmt), encoding="utf-8")
     click.echo(
         f"Complete pairs {result.pairs.complete}/{result.pairs.planned}; both accepted {result.pairs.both_accepted}; baseline only {result.pairs.baseline_only}; guided only {result.pairs.guided_only}; neither {result.pairs.neither_accepted}."
     )

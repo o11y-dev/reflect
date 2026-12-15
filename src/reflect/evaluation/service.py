@@ -113,6 +113,7 @@ class EvaluationService:
         seed=20261212,
         timeout_seconds=180,
         rate_card=None,
+        comparison_purpose=None,
     ) -> dict:
         from uuid import uuid4
 
@@ -131,6 +132,7 @@ class EvaluationService:
             seed=seed,
             timeout_seconds=timeout_seconds,
             rate_card=rate_card,
+            comparison_purpose=comparison_purpose,
         )
         EvaluationStore.create(root, plan)
         self.index.register(evaluation_id=identity, root=root, plan_hash=plan.plan_hash)
@@ -228,8 +230,6 @@ class EvaluationService:
                 output_format=plan.agent.output_format,
             )
         adapter.spec = plan.agent.model_copy(deep=True)
-        if plan.treatment:
-            self.validate_execution_treatment(plan.treatment)
         cycle_root = plan.agent.configuration.get("cycle_root")
 
         def before(assignment, prompt, directory, workspace):
@@ -249,18 +249,20 @@ class EvaluationService:
         finally:
             # Baseline resets temporarily hide the applied package. Restore its reviewed
             # deployment in the owned throwaway project, without changing trial evidence.
-            if plan.repository and plan.treatment:
-                from reflect.evaluation.workspace import RepositoryWorkspace
+            try:
+                if plan.repository and plan.treatment and store.read_attempts():
+                    from reflect.evaluation.workspace import RepositoryWorkspace
 
-                target = self.validate_execution_treatment(plan.treatment)
-                RepositoryWorkspace(plan.repository).prepare(catalog.get(plan.scenarios[-1].id))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(plan.treatment.instructions, encoding="utf-8")
-        report = build_report(store)
-        for fmt, suffix in [("json", "json"), ("markdown", "md"), ("html", "html")]:
-            (store.root / f"report.{suffix}").write_text(
-                render_report(report, fmt), encoding="utf-8"
-            )
+                    target = self.validate_execution_treatment(plan.treatment)
+                    RepositoryWorkspace(plan.repository).prepare(catalog.get(plan.scenarios[-1].id))
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(plan.treatment.instructions, encoding="utf-8")
+            finally:
+                report = build_report(store)
+                for fmt, suffix in [("json", "json"), ("markdown", "md"), ("html", "html")]:
+                    (store.root / f"report.{suffix}").write_text(
+                        render_report(report, fmt), encoding="utf-8"
+                    )
         if cycle_root:
             from reflect.evaluation.pilot import PilotCycle
 

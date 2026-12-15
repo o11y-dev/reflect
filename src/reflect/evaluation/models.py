@@ -245,6 +245,8 @@ class EvaluationPlan(ReflectModel):
             raise ValueError("The rate card must name the requested model exactly")
         if (self.method == "skill_mcp") != (self.treatment is not None):
             raise ValueError("A skill MCP evaluation must bind one reviewed treatment")
+        if self.comparison_purpose not in ("intervention", "empty_context_overhead"):
+            raise ValueError("Declare intervention or empty_context_overhead before freezing the plan")
         if self.treatment:
             object.__setattr__(self, "delivery_scope", "additional_reflect_guidance")
         if len({receipt.id for receipt in self.acquisition}) != len(self.acquisition):
@@ -252,6 +254,10 @@ class EvaluationPlan(ReflectModel):
         if self.max_invocations is not None and self.planned_invocations > self.max_invocations:
             raise ValueError("The evaluation exceeds its invocation budget")
         return self
+
+    @property
+    def comparison_purpose(self) -> Literal["intervention", "empty_context_overhead"]:
+        return self.agent.configuration.get("comparison_purpose", "intervention")
 
     @property
     def planned_invocations(self) -> int:
@@ -448,6 +454,8 @@ class EvaluationLifecycleCoverage(ReflectModel):
 
 
 class EvaluationReport(ReflectModel):
+    preflight: list[dict] = Field(default_factory=list)
+    preflight_setup_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     lifecycle: dict[str, EvaluationLifecycleCoverage] = Field(default_factory=dict)
     method: Literal["curated_guidance", "skill_mcp"] = "curated_guidance"
     setup: EvaluationSetup = Field(default_factory=EvaluationSetup)
