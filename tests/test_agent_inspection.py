@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from reflect.context import ReflectContextService
 from reflect.improvements.models import SkillLifecycleState
 from reflect.improvements.service import ImprovementService
@@ -30,6 +32,74 @@ def _stage_skill(
         session_ids=session_ids or [],
         source_agent="codex",
     )[0]
+
+
+@pytest.mark.parametrize(("query", "expected_terms"), [
+    ("pydantic preserve whitespace literal instructions envelope validation JSON roundtrip", {"preserve", "literal", "whitespace"}),
+    ("pydantic instruction envelope preserve whitespace JSON roundtrip content hash", {"preserve", "whitespace"}),
+])
+def test_partial_term_skill_search_retrieves_unassessed_metadata_without_changing_strict_filters(tmp_path, query, expected_terms):
+    from reflect.inspection import SkillMatchMode
+
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        _stage_skill(conn, name="literal-fields", description="Preserve literal field whitespace")
+        _stage_skill(conn, name="other-review", description="Review deployment permissions")
+        context = ReflectContextService(conn)
+        before = conn.total_changes
+        strict = context.skills_search(query=query)
+        partial = context.skills_search(query=query, match_mode=SkillMatchMode.ANY_TERMS)
+        assert conn.total_changes == before
+        assert strict.count == 0
+        assert [skill.slug for skill in partial.skills] == ["literal-fields"]
+        assert partial.match_mode == "any_terms"
+        assert partial.applicability_state == "unassessed"
+        assert set(partial.matched_query_terms[partial.skills[0].id]) == expected_terms
+        assert "content_markdown" not in partial.model_dump_json()
+    finally:
+        conn.close()
+
+
+def test_partial_term_search_keeps_lifecycle_installation_and_agent_filters(tmp_path):
+    from reflect.inspection import SkillMatchMode
+
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    root = tmp_path / "project"
+    (root / ".git").mkdir(parents=True)
+    try:
+        candidate = _stage_skill(conn, name="review-whitespace", description="Preserve literal whitespace")
+        _stage_skill(conn, name="pending-whitespace", description="Preserve literal whitespace")
+        improvements = ImprovementService(conn)
+        improvements.workflows.apply(candidate, project_root=root)
+        improvements.skills.sync_workflow_candidates()
+        context = ReflectContextService(conn)
+        answer = context.skills_search(query="literal whitespace for a new target", match_mode=SkillMatchMode.ANY_TERMS,
+                                       lifecycle=SkillLifecycleState.ACTIVE, availability=SkillAvailability.INSTALLED,
+                                       source_agent="codex")
+        assert [skill.slug for skill in answer.skills] == ["review-whitespace"]
+        assert context.skills_search(query="whitespace", match_mode=SkillMatchMode.ANY_TERMS,
+                                     source_agent="another-client").count == 0
+        assert context.skills_search(query="???", match_mode=SkillMatchMode.ANY_TERMS).count == 0
+    finally:
+        conn.close()
+
+
+def test_partial_search_ranks_distinct_word_matches_and_bounds_explanations(tmp_path):
+    from reflect.inspection import SkillMatchMode
+
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        _stage_skill(conn, name="a-one-term", description="Preserve literal fields")
+        _stage_skill(conn, name="z-two-terms", description="Preserve literal whitespace")
+        answer = ReflectContextService(conn).skills_search(
+            query="whitespace literal literal unrelated", match_mode=SkillMatchMode.ANY_TERMS, limit=1,
+        )
+        assert [skill.slug for skill in answer.skills] == ["z-two-terms"]
+        assert answer.count == 2
+        assert answer.truncated is True
+        assert answer.matched_query_terms == {answer.skills[0].id: ["whitespace", "literal"]}
+    finally:
+        conn.close()
 
 
 def test_agent_skill_search_filters_existing_registry_without_refreshing(tmp_path):

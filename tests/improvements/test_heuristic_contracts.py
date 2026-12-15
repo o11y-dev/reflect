@@ -68,9 +68,9 @@ def test_old_api_clients_get_a_version_mismatch(tmp_path):
     try:
         response = client.get('/api/backend', headers={'X-Reflect-API-Version': '2'})
         assert response.status_code == 409
-        current = client.get('/api/backend', headers={'X-Reflect-API-Version': '6'})
+        current = client.get('/api/backend', headers={'X-Reflect-API-Version': '7'})
         assert current.status_code == 200
-        assert current.json()['api_version'] == 6
+        assert current.json()['api_version'] == 7
         client.headers.pop('x-reflect-api-version', None)
         assert client.get('/api/jobs').status_code == 409
     finally:

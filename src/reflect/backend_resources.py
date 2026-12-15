@@ -14,7 +14,7 @@ from reflect.context import ReflectContextService, SkillExplanationView
 from reflect.improvements.contracts import WorkflowMilestoneEvidence
 from reflect.improvements.milestones import WorkflowMilestoneState
 from reflect.improvements.models import LoopKind, LoopStatus, SkillLifecycleState, WorkflowStatus
-from reflect.inspection import PatternType, SkillAvailability
+from reflect.inspection import PatternType, SkillAvailability, SkillMatchMode
 from reflect.session_comparisons import (
     ComparisonFilters,
     ComparisonRequest,
@@ -206,10 +206,11 @@ def install_product_resources(app, runner):
 
     @app.get('/api/skill-search')
     def skill_search(query: str = '', lifecycle: SkillLifecycleState | None = None,
+                     match_mode: SkillMatchMode = SkillMatchMode.ALL_TERMS,
                      availability: SkillAvailability = SkillAvailability.ANY,
                      source_agent: str | None = None, minimum_evidence: int = 0, limit: int = 20):
         with resources.context() as service:
-            return service.skills_search(query=query, lifecycle=lifecycle, availability=availability,
+            return service.skills_search(query=query, match_mode=match_mode, lifecycle=lifecycle, availability=availability,
                 source_agent=source_agent, minimum_evidence=minimum_evidence, limit=limit).model_dump(mode='json')
 
     @app.get('/api/patterns')

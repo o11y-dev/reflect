@@ -18,14 +18,16 @@ from reflect.improvements.models import (
     SkillLifecycleState,
     WorkflowStatus,
 )
-from reflect.inspection import PatternType, SkillAvailability
+from reflect.inspection import PatternType, SkillAvailability, SkillMatchMode
 from reflect.task_runs import MCPTaskOutcome
 
 SERVER_INSTRUCTIONS = """
 Reflect provides local telemetry evidence, reviewed workflows, scoped context, and exact usage.
 At the start of every non-trivial repository task, call reflect_context once after identifying the
 task and repository path, and before implementation or file changes. Before that call, use the
-read-only reflect_skills search when additional workflow guidance may help. Inspect the candidate's
+read-only reflect_skills search when additional workflow guidance may help. Use match_mode=any_terms
+for task-language queries; all_terms requires every query term in metadata. Matched terms explain
+lexical retrieval, and applicability remains unassessed. Inspect the candidate's
 exact current_version_id with reflect_explain view=applicability. Match its mechanism, target,
 preconditions and abstention conditions against task context already available to you. Pass that
 exact version as skill_version_id only if you choose it; otherwise omit it and continue without
@@ -190,14 +192,15 @@ async def reflect_improvements(
 @mcp.tool(annotations=READ_ONLY_TOOL)
 async def reflect_skills(
     query: str = "",
+    match_mode: SkillMatchMode = SkillMatchMode.ALL_TERMS,
     lifecycle: SkillLifecycleState | None = None,
     availability: SkillAvailability = SkillAvailability.ANY,
     source_agent: str = "",
     minimum_evidence: int = 0,
     limit: int = 20,
 ) -> dict[str, Any]:
-    'List or search indexed skills by lifecycle, installation, source agent, and evidence.'
-    arguments = {'query': query, 'lifecycle': lifecycle, 'availability': availability, 'source_agent': source_agent, 'minimum_evidence': minimum_evidence, 'limit': limit}
+    'Search skill metadata: any_terms for task questions, all_terms for strict queries; applicability is unassessed.'
+    arguments = {'query': query, 'match_mode': match_mode, 'lifecycle': lifecycle, 'availability': availability, 'source_agent': source_agent, 'minimum_evidence': minimum_evidence, 'limit': limit}
     arguments = {key: value for key, value in arguments.items() if value not in ('', None)}
     return await _request('GET', "/api/skill-search", arguments)
 

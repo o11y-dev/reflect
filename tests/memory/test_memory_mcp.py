@@ -539,6 +539,7 @@ def test_reflect_mcp_supports_initialize_list_and_call(tmp_path):
 
     assert initialized.serverInfo.name == "Reflect"
     assert "At the start of every non-trivial repository task" in initialized.instructions
+    assert "match_mode=any_terms" in initialized.instructions
     assert "execution_state is follow_allowed" in initialized.instructions
     assert "call reflect_complete exactly once" in initialized.instructions
     assert "Use reflect_impact before concluding" in initialized.instructions
@@ -588,6 +589,9 @@ def test_reflect_mcp_supports_initialize_list_and_call(tmp_path):
     assert applied.structuredContent["state"] == "applied"
     assert not {"memory_search", "memory_remember", "memory_validate"} & names
     assert discovered["reflect_evaluations"].annotations.readOnlyHint is True
+    search_schema = discovered["reflect_skills"].inputSchema
+    assert search_schema["properties"]["match_mode"]["default"] == "all_terms"
+    assert search_schema["$defs"]["SkillMatchMode"]["enum"] == ["all_terms", "any_terms"]
     assert discovered["reflect_context"].annotations.readOnlyHint is False
     assert discovered["reflect_complete"].annotations.readOnlyHint is False
     assert discovered["reflect_record_milestone"].annotations.readOnlyHint is False
