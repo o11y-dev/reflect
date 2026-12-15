@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from test_dashboard_sql_api import _seed_sql_report_db
 
 from reflect.backend_api import install_backend
+from reflect.backend_client import API_VERSION
 from reflect.backend_runtime import BackendJobRunner, action_store_path
 from reflect.dashboard_read_executor import DashboardReadBusyError, DashboardReadExecutor
 from reflect.dashboard_server import build_dashboard_app
@@ -233,7 +234,7 @@ def test_default_cache_reload_does_not_block_status_on_the_same_event_loop(monke
     app = server.build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, BackendJobRunner(db), token="test", port=8765)
     # Context-managed TestClient uses one portal/event loop for both requests.
-    with TestClient(app, base_url="http://127.0.0.1:8765", headers={"Authorization":"Bearer test","X-Reflect-API-Version":"8"}) as client, ThreadPoolExecutor(max_workers=2) as requests:
+    with TestClient(app, base_url="http://127.0.0.1:8765", headers={"Authorization":"Bearer test","X-Reflect-API-Version":str(API_VERSION)}) as client, ThreadPoolExecutor(max_workers=2) as requests:
         data = requests.submit(client.get, "/api/data")
         assert entered.wait(2)
         try:

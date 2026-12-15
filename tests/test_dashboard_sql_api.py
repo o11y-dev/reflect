@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from reflect.backend_client import API_VERSION
 from reflect.dashboard_query_common import session_card_from_row
 from reflect.dashboard_server import build_dashboard_app
 from reflect.improvements.models import (
@@ -27,7 +28,7 @@ def _job_client(db_path, *, refresh=True):
     runner.jobs.initialize()
     app = build_dashboard_app(docs_dir=db_path.parent, db_path=db_path)
     install_backend(app, runner, token='fixture', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer fixture', 'X-Reflect-API-Version':'8'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer fixture', 'X-Reflect-API-Version':str(API_VERSION)})
     return client, runner
 
 

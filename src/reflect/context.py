@@ -653,6 +653,11 @@ class ReflectContextService:
             raise ValueError(f"Unknown skill explanation view: {view}")
         if view != "full":
             return self._skill_version_view(entity_id, view=view)
+        if entity_id.startswith('skill_learning_'):
+            from reflect.improvements.skill_learning import SkillLearningService
+            learning = SkillLearningService(self.conn).inspect(entity_id)
+            return {'found': learning is not None, 'kind': 'skill_completion_assessment',
+                    'provenance': 'reflect_canonical_completion', 'entity': learning}
         observation = self.improvements.repository.get_observation(entity_id)
         if observation is not None:
             ledger = self.improvements.finding_evidence_ledger(entity_id, limit=50)
@@ -696,11 +701,13 @@ class ReflectContextService:
             except KeyError:
                 pass
             else:
+                from reflect.improvements.skill_learning import SkillLearningService
                 return {
                     "found": True,
                     "kind": "task_run",
                     "provenance": "reflect_mcp_task_ledger",
-                    "entity": task_run.model_dump(mode="json"),
+                    "entity": {**task_run.model_dump(mode="json"),
+                               'learning': SkillLearningService(self.conn).inspect(entity_id)},
                 }
         if entity_id.startswith("change_review_"):
             review = self.change_reviews.inspect(entity_id)

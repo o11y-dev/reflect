@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from reflect.backend_client import API_VERSION
 from reflect.context import ReflectContextService
 from reflect.memory import MemoryItem, MemoryService, MemorySourceMetadata
 from reflect.store.migrate import load_migrations, migrate
@@ -160,16 +161,16 @@ def test_old_clients_cannot_read_new_confidence_contracts(tmp_path):
 
     client, _ = _job_client(tmp_path / "api.db", refresh=False)
     try:
-        for version in range(1, 8):
+        for version in range(1, API_VERSION):
             assert (
                 client.get(
                     "/api/backend", headers={"X-Reflect-API-Version": str(version)}
                 ).status_code
                 == 409
             )
-        current = client.get("/api/backend", headers={"X-Reflect-API-Version": "8"})
+        current = client.get("/api/backend", headers={"X-Reflect-API-Version": str(API_VERSION)})
         assert current.status_code == 200
-        assert current.json()["api_version"] == 8
+        assert current.json()["api_version"] == API_VERSION
     finally:
         client.close()
 

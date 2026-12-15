@@ -894,6 +894,14 @@ def prepare_sql_report_db(
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
             (fingerprint, datetime.now(UTC).isoformat()),
         )
+        from reflect.improvements.skill_learning import SkillLearningService
+        learning_started = perf_counter()
+        skill_learning_result = SkillLearningService(conn).refresh(
+            evidence_session_ids | set(report_inputs.session_ids) | set(initial_report_inputs.session_ids),
+        )
+        improvement_result['skill_completion_assessments'] = skill_learning_result['assessed']
+        improvement_result['skill_completion_assessments_truncated'] = skill_learning_result['truncated']
+        timings['skill_completion_assessment_seconds'] = perf_counter() - learning_started
         conn.commit()
         workflow_progress("Measuring active workflows...")
         measurement_result = service.measurements.measure_active()

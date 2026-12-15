@@ -189,6 +189,7 @@ class MCPTaskRunStatus(ReflectModel):
     updated_at: str
     tracking_state: str = "applied"
     projection_error: str | None = None
+    learning_assessment_id: str | None = None
 
 
 class TaskRunReconciliationResult(ReflectModel):
@@ -417,9 +418,11 @@ class MCPTaskRunService:
             self.status(task_run_id), outcome=outcome, verification_passed=verification_passed,
             summary_redacted=summary_redacted, runtime_session_id=runtime_session_id, runtime_agent=runtime_agent,
         )
+        from reflect.improvements.skill_learning import SkillLearningService
         if idempotent:
             self._complete_identity(task_run_id, explicit_id, runtime_agent)
             self.reconciler.reconcile(task_run_ids={task_run_id}, commit=False)
+            SkillLearningService(self.conn).record(task_run_id)
             if commit:
                 self.conn.commit()
             return self._result(task_run_id, idempotent=True)
@@ -446,6 +449,7 @@ class MCPTaskRunService:
             task_run_ids={task_run_id},
             commit=False,
         )
+        SkillLearningService(self.conn).record(task_run_id)
         if commit:
             self.conn.commit()
         return self._result(
@@ -512,7 +516,10 @@ class MCPTaskRunService:
             link_state = MCPTaskRunLinkState.PENDING_INGESTION
         else:
             link_state = MCPTaskRunLinkState.NO_RUNTIME_SESSION
+        learning = self.conn.execute('SELECT value FROM store_metadata WHERE key=?',
+                                     (f'skill_learning_current:{task_run_id}',)).fetchone()
         return MCPTaskRunStatus(
+            learning_assessment_id=str(learning[0]) if learning else None,
             task_run_id=str(row[0]),
             runtime_session_id=runtime_session_id,
             runtime_agent=str(row[2]) if row[2] else None,
