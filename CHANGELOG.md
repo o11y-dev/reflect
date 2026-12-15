@@ -14,6 +14,8 @@
 
 ### Added
 
+- Add explicit `any_terms` skill-metadata retrieval across CLI, API and MCP for task-language queries. Return matched words and unassessed applicability, preserve strict search and registry filters, and require caller inspection before selecting instructions. Backend API 7 prevents silently ignored search modes on older servers.
+
 - Inspect compact skill-version applicability and exact-instruction views through CLI, API and MCP. Applicability remains explicitly unassessed, and incomplete previews carry truncation flags.
 
 - Connect bounded Codex source sessions, scoped discovery, exact reviewed skill versions and independently checked held-out trials. Share frozen plans and controlled reports across Skills/Impact, CLI, API and read-only MCP inspection. Keep setup costs, delivery, completion claims and correctness distinct; preserve unknowns and blocked discovery.
@@ -83,6 +85,8 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Initialize discovery receipt storage before reserving an invocation, so a fresh evaluation index cannot consume a start before failing on missing tables.
 
 - Preserve more literal discovery evidence within the prompt budget by removing duplicated complete-window summaries and the largest middle excerpts before smaller observations. Keep boundary context, unique commands, partial-history summaries and omission flags.
 

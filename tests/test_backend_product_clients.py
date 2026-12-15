@@ -115,6 +115,45 @@ def test_compact_skill_views_share_one_read_model_across_api_mcp_and_cli(product
     assert json.loads(cli.output) == expected
 
 
+def test_partial_skill_search_is_shared_by_api_cli_and_mcp_without_selecting(product_backend):
+    from reflect.application import ReflectApplication
+    from reflect.inspection import SkillMatchMode
+    from reflect.mcp import reflect_skills
+
+    db, _, client = product_backend
+    application = ReflectApplication(db)
+    application.create_workflow(content={
+        'slug': 'preserve-literal-fields', 'description': 'Preserve literal field whitespace',
+        'steps': ['Do not trim the input'], 'verification': ['Check the round trip'], 'abstain_when': [],
+    })
+    query = 'pydantic preserve whitespace literal instructions envelope validation JSON roundtrip'
+    strict = asyncio.run(client.request('GET', '/api/skill-search', params={'query': query}))
+    assert strict['count'] == 0
+    expected = asyncio.run(client.request('GET', '/api/skill-search', params={
+        'query': query, 'match_mode': 'any_terms', 'lifecycle': 'pending',
+    }))
+    from reflect.backend_client import BackendError
+    with pytest.raises(BackendError) as rejected:
+        asyncio.run(client.request('GET', '/api/skill-search', params={'query': query, 'match_mode': 'semantic'}))
+    assert rejected.value.status_code == 422
+    assert expected['count'] == 1
+    assert expected['applicability_state'] == 'unassessed'
+    assert expected['matched_query_terms'] == {expected['skills'][0]['id']: ['preserve', 'whitespace', 'literal']}
+    assert 'content_markdown' not in json.dumps(expected)
+    assert asyncio.run(reflect_skills(query=query, match_mode=SkillMatchMode.ANY_TERMS, lifecycle='pending')) == expected
+    arguments = ['skills', '--query', query, '--match-mode', 'any_terms', '--status', 'pending', '--db-path', str(db)]
+    cli = CliRunner().invoke(main, [*arguments, '--json'])
+    assert cli.exit_code == 0, cli.output
+    assert json.loads(cli.output) == expected
+    human = CliRunner().invoke(main, arguments)
+    assert human.exit_code == 0, human.output
+    assert 'applicability unassessed' in human.output
+    assert 'matched terms: preserve, whitespace, literal' in human.output
+    with application.read() as service:
+        assert service.conn.execute('SELECT COUNT(*) FROM mcp_task_runs').fetchone()[0] == 0
+        assert service.conn.execute('SELECT COUNT(*) FROM skill_usage').fetchone()[0] == 0
+
+
 def test_usage_cli_mcp_and_api_share_evidence_during_writer(product_backend):
     from reflect.mcp import reflect_usage
     db, _, client = product_backend
@@ -675,7 +714,7 @@ def test_cold_discovery_accepts_scoped_dependency_before_evidence_exists(tmp_pat
     runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, runner, token='test', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'6'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'7'})
     assert client.get('/api/findings').status_code == 503
     monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name == 'codex' else None)
     harnesses = '/api/discovery/harnesses'

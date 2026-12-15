@@ -37,6 +37,7 @@ from reflect.inspection import (
     PatternType,
     SkillAvailability,
     SkillInspectionAnswer,
+    SkillMatchMode,
 )
 from reflect.memory import MemoryService
 from reflect.memory.models import confidence_metadata
@@ -496,6 +497,7 @@ class ReflectContextService:
         self,
         *,
         query: str = "",
+        match_mode: SkillMatchMode = SkillMatchMode.ALL_TERMS,
         lifecycle: SkillLifecycleState | None = None,
         availability: SkillAvailability = SkillAvailability.ANY,
         source_agent: str | None = None,
@@ -506,6 +508,7 @@ class ReflectContextService:
 
         return self.agent_inspection.search_skills(
             query=query,
+            match_mode=match_mode,
             lifecycle=lifecycle,
             availability=availability,
             source_agent=source_agent,

@@ -181,6 +181,13 @@ source evidence, observed exposure, and measured outcomes without implying that
 a registered skill is installed or effective. Use `reflect skills` or
 `reflect_skills` for the same local registry through the CLI or MCP.
 
+For a task-language query, use `reflect skills --query "preserve literal whitespace" --match-mode any_terms --json`
+or `reflect_skills(query="preserve literal whitespace", match_mode="any_terms")`.
+This searches metadata words and ranks candidates by distinct matched words;
+the default `all_terms` mode requires every term. Results report matched words
+and unassessed applicability. Inspect an exact version's applicability conditions
+before choosing it; a search never selects or delivers its instructions.
+
 ## What Reflect Can Prove
 
 Skills includes a **Where used** view: follow a captured skill read or agent
