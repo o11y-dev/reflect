@@ -459,6 +459,29 @@ def test_product_usage_never_infers_backend_session(product_backend, monkeypatch
     assert exc.value.status_code == 422
 
 
+@pytest.mark.parametrize('maintenance', [False, True])
+def test_skill_discovery_maintenance_option_queues_exact_mode(product_backend, tmp_path, maintenance):
+    _, runner, client = product_backend
+    response = asyncio.run(client.request('POST', '/api/skills/discover', body={
+        'agent': 'claude', 'project_root': str(tmp_path), 'maintenance': maintenance,
+    }))
+    job = runner.jobs.get(response['job_id'])
+    assert ('maintenance' in job.arguments) is maintenance
+    assert job.arguments.get('maintenance', False) is maintenance
+    assert job.state.value == 'queued'
+
+
+def test_skill_maintenance_import_rejected_before_a_job_is_queued(product_backend, tmp_path):
+    from reflect.backend_client import BackendError
+    _, runner, client = product_backend
+    with pytest.raises(BackendError) as exc:
+        asyncio.run(client.request('POST', '/api/skills/discover', body={
+            'agent': 'claude', 'project_root': str(tmp_path), 'maintenance': True, 'demo': True,
+        }))
+    assert exc.value.status_code == 422
+    assert runner.jobs.queued(agent=True) is None
+
+
 def test_saved_draft_is_available_to_shell_completion(product_backend):
     _, _, client = product_backend
     created = asyncio.run(client.request('POST', '/api/workflows', body={'content': {

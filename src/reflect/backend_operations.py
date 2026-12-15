@@ -8,7 +8,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class JobArguments(BaseModel):
@@ -38,6 +38,13 @@ class DiscoveryArguments(JobArguments):
     sessions_dir: str | None = None
     spans_dir: str | None = None
     demo: bool = False
+    maintenance: bool = False
+
+    @model_validator(mode='after')
+    def maintenance_scope(self):
+        if self.maintenance and any((self.demo, self.otlp_traces, self.sessions_dir, self.spans_dir)):
+            raise ValueError('Skill maintenance requires canonical project-scoped discovery evidence')
+        return self
 
 
 class BuildArguments(JobArguments):
@@ -66,6 +73,7 @@ def execute_agent_job(
     from reflect.agent_capabilities import skill_agent_capabilities
     from reflect.application import ReflectApplication
     from reflect.improvements.procedures import procedure_contract
+    from reflect.improvements.skill_maintenance import MaintenanceDecision, SkillMaintenancePlanner
     from reflect.skill_extraction import (
         _build_skill_evidence_bundle_from_sql,
         _decode_skill_authoring_output,
@@ -74,6 +82,10 @@ def execute_agent_job(
         _render_project_skill_discovery,
     )
 
+    maintenance = arguments.get('maintenance', False)
+    if maintenance and (kind != 'skill_discovery' or any(arguments.get(key) for key in
+                                                       ('demo', 'sessions_dir', 'spans_dir', 'otlp_traces'))):
+        raise ValueError('Skill maintenance requires canonical project-scoped discovery evidence')
     agent = arguments['agent']
     capability = next((item for item in skill_agent_capabilities() if item.skill_cli == agent), None)
     if capability is None:
@@ -88,6 +100,8 @@ def execute_agent_job(
                'installed': False, 'evidence_session_count': 0, 'scoped_session_count': 0,
                'verified_procedure_count': 0, 'actionable_lead_count': 0, 'agent': agent, 'prompt_bytes': 0,
                'authoring_usage': {'status': 'not_invoked'}}
+    if maintenance:
+        outcome['maintenance_decisions'] = []
     if progress:
         progress('selecting_evidence')
     source_bundle = None
@@ -128,12 +142,23 @@ def execute_agent_job(
                 scoped = packet['selection_policy']['scoped_session_count']
                 outcome.update(scoped_session_count=scoped, verified_procedure_count=len(procedures),
                                actionable_lead_count=len(leads))
-                known = service.known_discovery_evidence(packet)
-                outcome['already_known'] = list(known.values())
-                packet['procedure_evidence']['procedures'] = [item for item in procedures
-                    if procedure_contract(item).signature_hash not in known]
-                packet['actionable_leads'] = [item for item in leads if item['id'] not in known]
+                if maintenance:
+                    packet, decisions = SkillMaintenancePlanner(service.conn).prepare(packet)
+                    outcome['maintenance_decisions'] = [item.model_dump(mode='json') for item in decisions]
+                    template += '\n\n' + (resources.files('reflect') / 'data/skills-maintenance-prompt.md').read_text()
+                    known = {}
+                else:
+                    known = service.known_discovery_evidence(packet)
+                    outcome['already_known'] = list(known.values())
+                    packet['procedure_evidence']['procedures'] = [item for item in procedures
+                        if procedure_contract(item).signature_hash not in known]
+                    packet['actionable_leads'] = [item for item in leads if item['id'] not in known]
                 if not packet['procedure_evidence']['procedures'] and not packet['actionable_leads']:
+                    if maintenance:
+                        if not outcome['maintenance_decisions']:
+                            outcome['maintenance_decisions'].append(MaintenanceDecision(
+                                action='abstain', reason='insufficient_observed_checks').model_dump(mode='json'))
+                        return {**outcome, 'reason': 'No new independent checked procedure evidence requires authoring'}
                     if known:
                         return {**outcome, 'reason': 'Eligible evidence is already covered by existing workflows'}
                     reason = ('No captured workspace matches the selected project'
@@ -142,6 +167,14 @@ def execute_agent_job(
                               '0 verified procedures, 0 actionable leads)')
                     return {**outcome, 'reason': reason}
                 prompt, discovery_packet = _render_project_skill_discovery(service.conn, template, packet)
+                if maintenance:
+                    rendered = {procedure_contract(item).signature_hash
+                                for item in discovery_packet.get('procedure_evidence', {}).get('procedures', [])}
+                    outcome['maintenance_decisions'].extend(MaintenanceDecision(
+                        action='abstain', reason='prompt_limit', contract_signature=procedure_contract(item).signature_hash,
+                        source_execution_ids=item['execution_ids'], source_session_ids=item['session_ids'],
+                    ).model_dump(mode='json') for item in packet['procedure_evidence']['procedures']
+                        if procedure_contract(item).signature_hash not in rendered)
             else:
                 outcome['scoped_session_count'] = len(source_ids)
                 bundle = _build_skill_evidence_bundle_from_sql(service.conn, session_ids=set(source_ids))
@@ -199,6 +232,11 @@ def execute_agent_job(
     if kind == 'loop_build' and len(drafts) > 1:
         raise ValueError('Loop build must produce exactly one skill draft')
     if not drafts:
+        if maintenance:
+            outcome['maintenance_decisions'].extend(MaintenanceDecision(
+                action='abstain', reason='author_abstained', contract_signature=procedure_contract(item).signature_hash,
+                source_execution_ids=item['execution_ids'], source_session_ids=item['session_ids'],
+            ).model_dump(mode='json') for item in discovery_packet['procedure_evidence']['procedures'])
         if project_discovery:
             return {**outcome, 'reason': f'{agent} reviewed evidence from {len(session_ids)} '
                     f'of {outcome["scoped_session_count"]} scoped sessions and returned no skill drafts.'}
@@ -206,9 +244,26 @@ def execute_agent_job(
     if kind == 'loop_build':
         drafts = [{**draft, 'behavior_type': 'loop', 'source_loop_id': arguments['loop_id']} for draft in drafts]
     with application.state_action() as service:
-        known = service.known_discovery_evidence(discovery_packet) if project_discovery else {}
+        accepted_decisions = None
+        if maintenance:
+            decisions = SkillMaintenancePlanner(service.conn).plan(
+                drafts, session_ids=session_ids, evidence_bundle=discovery_packet,
+            )
+            outcome['maintenance_decisions'].extend(item.model_dump(mode='json') for item in decisions)
+            decided = {item.contract_signature for item in decisions}
+            outcome['maintenance_decisions'].extend(MaintenanceDecision(
+                action='abstain', reason='author_abstained', contract_signature=procedure_contract(item).signature_hash,
+                source_execution_ids=item['execution_ids'], source_session_ids=item['session_ids'],
+            ).model_dump(mode='json') for item in discovery_packet['procedure_evidence']['procedures']
+                if procedure_contract(item).signature_hash not in decided)
+            accepted = [(draft, decision) for draft, decision in zip(drafts, decisions, strict=True)
+                        if decision.action in {'create', 'update'}]
+            drafts = [draft for draft, _ in accepted]
+            accepted_decisions = [decision.model_dump(mode='json') for _, decision in accepted]
+        known = service.known_discovery_evidence(discovery_packet) if project_discovery and not maintenance else {}
         ids = service.stage_extracted_skills(drafts, session_ids=session_ids, source_agent=agent,
-            evidence_bundle=discovery_packet, known_discovery_evidence=known if project_discovery else None)
+            evidence_bundle=discovery_packet, known_discovery_evidence=known if project_discovery and not maintenance else None,
+            maintenance_decisions=accepted_decisions)
         known_by_id = {item['candidate_id'] or item['skill_id']: item for item in known.values()}
         ids = list(dict.fromkeys(ids))
         outcome['already_known'].extend(known_by_id[candidate_id] for candidate_id in ids if candidate_id in known_by_id)
@@ -220,9 +275,16 @@ def execute_agent_job(
         outcome['drafts'] = [{'candidate_id': candidate_id, 'skill_id': skill.id, 'title': candidate.title,
                               'status': candidate.status.value}
             for candidate_id, skill in zip(ids, skills, strict=True) if (candidate := service.workflows.show(candidate_id))]
+        if maintenance:
+            proposals = iter(outcome['drafts'])
+            for decision in outcome['maintenance_decisions']:
+                if decision['action'] in {'create', 'update'}:
+                    proposal = next(proposals)
+                    decision.update(proposed_candidate_id=proposal['candidate_id'], proposed_skill_id=proposal['skill_id'])
     index.link_discovery(ids, invocation.receipt.id)
     return {**outcome, 'candidate_ids': ids, 'skill_ids': [skill.id for skill in skills],
-            'reason': None if ids else 'Eligible evidence is already covered by existing workflows'}
+            'reason': None if ids else ('No new or changed skill proposals; inspect maintenance_decisions'
+                                       if maintenance else 'Eligible evidence is already covered by existing workflows')}
 
 
 def execute_maintenance(db_path: Path, kind: str, arguments: dict) -> dict:

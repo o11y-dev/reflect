@@ -1229,6 +1229,13 @@ def _render_project_skill_discovery(conn: sqlite3.Connection, template: str, pac
             'graph_evidence': {'source': 'sql-graph', 'links': list(links.values()), 'recurring_patterns': [
                 item for item in patterns if item['id'] in graph_ids]},
         }
+        if 'maintenance' in packet:
+            from reflect.improvements.procedures import procedure_contract
+            contracts = {procedure_contract(item).signature_hash for item in procedures}
+            shown['maintenance'] = {**packet['maintenance'],
+                'existing_skills': [item for item in packet['maintenance']['existing_skills']
+                                    if item['contract_signature'] in contracts],
+                'errors': {key: value for key, value in packet['maintenance']['errors'].items() if key in contracts}}
         prompt = _compact_discovery_prompt(template, shown)
         if len(prompt.encode('utf-8')) <= _DISCOVERY_PROMPT_BYTE_LIMIT:
             return prompt, shown
