@@ -57,6 +57,16 @@ The kit currently reports wall time and correctness. It does not count wasted re
 
 ## Plan a bounded live trial
 
+For a repository-memory or selected-skill experiment, inspect available extra context before spending on a pair:
+
+```bash
+reflect evaluate preflight "Find PreparedRequest.prepare_body" --path /path/to/repository
+```
+
+This read-only check calls no model and starts no task or job. It returns JSON and exits 2 when no additional intervention is available or context cannot be checked. `--skill-version VERSION` checks an exact version explicitly chosen by the caller against existing review, installation, file and scope guards; it does not choose a skill automatically or verify semantic applicability. Ordinary project instruction files and retrieved workflow candidates do not count as extra repository memory. A positive result shows availability at inspection time, not future selection, delivery, adherence, correctness or permission.
+
+An experiment specifically measuring empty-context overhead can declare `--purpose empty_context_overhead`; its report still says `status=empty`. This flag does not bypass unavailable or invalid selection states. The shared API is `POST /api/evaluations/preflight` with `question`, `path`, optional `skill_version_id` and `purpose`. Programmatic harnesses can call `ContextPreflight.require` immediately before reserving a model invocation; an empty or unavailable result raises `PreflightBlocked` with the typed report. The report includes inspection time, input hashes and compact memory/version references, withholding source text and instructions. Existing evaluation runners do not yet enforce this new guard automatically; integrating it must preserve the distinction between a frozen candidate pin and the harness's actual selection. No budget is created or expanded by preflight.
+
 With an authenticated Codex CLI that supports `--ephemeral`, `--ignore-user-config` and `--ignore-rules`, replace `YOUR_MODEL` with your selected model:
 
 ```bash
