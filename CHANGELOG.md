@@ -66,6 +66,8 @@
 
 ### Changed
 
+- Use captured task intent to disambiguate subordinate validation in keyword execution groups. Rule version 3 preserves score and evidence gates, retains mixed requests, and rechecks acknowledged stores without replaying raw telemetry. Frozen cohort membership is retained while affected measurements revalidate.
+
 - Advance the backend API to 9 for typed task-status learning-receipt references; browser and CLI clients share the updated contract. Receipt freshness checks never promote completion claims to independent acceptance or authorize instruction use.
 
 - Treat retrieved memory as untrusted data with no instruction authority across context and inspection. Emit bounded JSON symbol locations, verify current definitions and captured lineage, reject unsafe paths and symlink races, and prevent attributes from overriding provenance. Source validation is freshness only; backend API 8 requires the hardened context contract.

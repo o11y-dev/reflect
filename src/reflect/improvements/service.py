@@ -300,9 +300,13 @@ class ImprovementService:
         self.timings["execution_derivation"] = perf_counter() - phase_started
         phase_started = perf_counter()
         self._progress("Classifying execution evidence by task...")
+        outdated_groups = self.archetypes.outdated_execution_unit_ids(session_ids=scoped_ids)
+        # A grouping-rule upgrade changes downstream contract/cohort inputs even
+        # when execution boundaries and captured steps are byte-identical.
+        self.execution_units.changed_unit_ids.update(outdated_groups)
         archetypes = self.archetypes.refresh(
-            session_ids=self.execution_units.rederived_session_ids,
-            execution_unit_ids=self.execution_units.changed_unit_ids - self.execution_units.reassessed_unit_ids,
+            session_ids=scoped_ids,
+            execution_unit_ids=(self.execution_units.changed_unit_ids - self.execution_units.reassessed_unit_ids) | outdated_groups,
         )
         self.timings["archetypes"] = perf_counter() - phase_started
         if assess_contracts:

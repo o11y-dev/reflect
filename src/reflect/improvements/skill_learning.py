@@ -25,7 +25,7 @@ from reflect.improvements.skill_maintenance import (
 )
 from reflect.schema.base import ReflectModel
 
-_POLICY_VERSION = 1
+_POLICY_VERSION = 2
 _EVENT = "skill_completion_assessed"
 _TASK_LIMIT = 100
 _REFERENCE_LIMIT = 60
@@ -120,10 +120,17 @@ class SkillLearningService:
         if unit:
             inputs["execution"] = list(unit)
             grouping = self.conn.execute(
-                "SELECT task_archetype_id,rule_score,mixed FROM execution_unit_archetypes WHERE execution_unit_id=?",
+                "SELECT task_archetype_id,rule_score,mixed,features_json FROM execution_unit_archetypes WHERE execution_unit_id=?",
                 (row[5],),
             ).fetchone()
             inputs["execution_grouping"] = list(grouping) if grouping else None
+            try:
+                features = json.loads(grouping[3] or '{}') if grouping else {}
+                intent = features.get('task_intent') or {}
+                intent_summary = {key: intent.get(key) for key in ('state', 'family', 'basis', 'rule_version')}
+                rule_version = features.get('rule_version')
+            except (ValueError, AttributeError):
+                intent_summary, rule_version = {}, None
             refs.append(
                 LearningReference(
                     kind="Execution",
@@ -137,6 +144,8 @@ class SkillLearningService:
                                 "task_archetype_id": grouping[0],
                                 "rule_score": grouping[1],
                                 "mixed": bool(grouping[2]),
+                                "rule_version": rule_version,
+                                "task_intent": intent_summary,
                                 "applicability": "unassessed",
                             }
                             if grouping
