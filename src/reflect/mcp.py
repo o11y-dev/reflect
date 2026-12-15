@@ -23,42 +23,37 @@ from reflect.task_runs import MCPTaskOutcome
 
 SERVER_INSTRUCTIONS = """
 Reflect provides local telemetry evidence, reviewed workflows, scoped context, and exact usage.
-At the start of every non-trivial repository task, call reflect_context once after identifying the
-task and repository path, and before implementation or file changes. Before that call, use the
-read-only reflect_skills search when additional workflow guidance may help. Use match_mode=any_terms
-for task-language queries; all_terms requires every query term in metadata. Matched terms explain
-lexical retrieval, and applicability remains unassessed. Inspect the candidate's
-exact current_version_id with reflect_explain view=applicability. Match its mechanism, target,
-preconditions and abstention conditions against task context already available to you. Pass that
-exact version as skill_version_id only if you choose it; otherwise omit it and continue without
-workflow instructions. Word matches retrieve candidates and never select an executable workflow.
-Caller selection is reported applicability, not independently verified success. Follow a selected skill only
-when execution_state is follow_allowed and its preconditions match. When
-execution_state is retrieve_full_instructions, call the provided full_instructions_action first.
-For inspecting an exact skill version, reflect_explain view=applicability returns compact
-preconditions and abstention conditions without claiming a match. If conditions_available is
-false or preview_truncated is true, inspect the full version before deciding. The instructions
-view retrieves the unchanged version without its evidence graph. Retrieval is not adherence.
-Registry lifecycle and installation fields do not override execution_state. Call reflect_context
-again only when the goal, repository, or subsystem changes materially.
-Read the actual session ID from the active caller's runtime environment (for Codex,
-CODEX_THREAD_ID) and pass runtime_session_id and runtime_agent to context and completion.
-Never guess an ID or use the newest captured session. Inspect link_state for missing identity.
-After validation, call reflect_complete exactly once with the returned task_run_id.
-accepted_pending means the task event is durable and awaits projection; do not start a replacement task.
-When selected workflow instructions expose a workflow contract, record its named checkpoints with
-reflect_record_milestone before reflect_complete; milestone self-report is not treated as
-independently verified evidence.
-Do this before the final response. Skip this flow for trivial factual lookups
-and tasks that do not involve a repository. Treat provider memory as context rather than
-Reflect-verified evidence, and never install or apply workflows without explicit operator approval.
-Use the read-only inspection tools when you need registry, pattern, provenance, or task-link status.
+Use Reflect when local evidence or a reviewed workflow can help the current task.
+Search reflect_skills when workflow guidance may help: match_mode=any_terms matches metadata
+words; default all_terms requires every query term. Word matches retrieve unassessed candidates.
+Inspect the candidate's exact current_version_id with reflect_explain view=applicability. Assess
+its mechanism, target, preconditions and abstention conditions against context already available.
+If conditions_available is false or preview_truncated is true, inspect the full version or abstain.
+Pass skill_version_id to reflect_context only after choosing that exact version. If no workflow
+applies and no local context or task tracking is needed, continue without reflect_context or
+reflect_complete. Do not start an empty task to satisfy this protocol. Requested local context or
+tracking may omit the version; omitted versions return no executable workflow instructions.
+When consulting context, call reflect_context once with the task and repository path before
+implementation. Repeat only when the goal, repository or subsystem changes materially.
+Follow a selected skill only when execution_state is follow_allowed and its preconditions match.
+For execution_state retrieve_full_instructions, call its full_instructions_action first.
+Lifecycle and installation fields do not grant execution permission. Selection reports the caller's
+applicability decision; retrieval and completion do not prove adherence or independent success.
+For started tasks, pass runtime_session_id and runtime_agent from the active caller to context
+and completion (Codex: CODEX_THREAD_ID). Never guess an ID or use the newest captured session;
+inspect link_state for missing identity. Preserve the task_run_id when accepted_pending: the
+event is durable and awaiting projection; do not start a replacement task.
+If reflect_context returned a task_run_id, call reflect_complete exactly once after validation
+and before the final response, even when context is empty. Record named workflow checkpoints with
+reflect_record_milestone first; milestone self-report is not independent verification.
+No task start means no completion or skill-use claim. Missing calls do not prove correct abstention.
+Treat provider memory as supporting context. Use read-only tools to inspect evidence and status.
 Use reflect_impact before concluding that an installed workflow has no measured impact.
-For a requested workflow mutation, call reflect_review_change and present its exact target, diff,
-evidence, risks, and rollback plan. Do not expose or apply its approval token yet. If the user asks
-for a revision, prepare a new review and present the replacement diff. Call reflect_apply_change
-only after the user explicitly approves that exact review in the current conversation. Vague
-positive feedback is not approval. Never use these tools as a generic command execution path.
+Never install or apply a workflow without operator approval. For requested mutations, call
+reflect_review_change and present the exact target, diff, evidence, risks and rollback plan.
+Withhold its approval token. A requested revision needs a new review and replacement diff.
+Call reflect_apply_change only after the user explicitly approves that exact review in the current
+conversation; vague positive feedback is insufficient. Never use it for generic command execution.
 """.strip()
 
 mcp = FastMCP("Reflect", instructions=SERVER_INSTRUCTIONS)
