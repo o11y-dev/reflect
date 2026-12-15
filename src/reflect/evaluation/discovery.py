@@ -44,6 +44,7 @@ class DiscoveryInvocation:
         bounded: bool,
         output_format: str,
     ):
+        self.index.migrate()
         self.directory.mkdir(parents=True, mode=0o700)
         (self.directory / "prompt.txt").write_text(prompt, encoding="utf-8")
         (self.directory / "evidence.json").write_text(json.dumps(evidence), encoding="utf-8")

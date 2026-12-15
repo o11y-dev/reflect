@@ -106,7 +106,7 @@ def test_local_browser_requests_declare_the_api_contract_without_changing_other_
 context.window = {location:{origin:'http://localhost'}};
 context.fetch = (url,options)=>({url,options});
 const local = context.reportReadResponse('http://localhost/api/data',{headers:{Accept:'application/json'},method:'GET'});
-assert.equal(local.options.headers['X-Reflect-API-Version'],'6');
+assert.equal(local.options.headers['X-Reflect-API-Version'],'7');
 assert.equal(local.options.headers.Accept,'application/json');
 assert.equal(local.options.method,'GET');
 const external = context.reportReadResponse('https://example.com/report.json',{headers:{Accept:'application/json'}});

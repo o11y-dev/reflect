@@ -1846,6 +1846,9 @@ def _validate_skill_name(name: object) -> str:
     help="SQLite store used to derive SQL graph evidence for skill extraction.",
 )
 @click.option("--json", "as_json", is_flag=True, help="Return the Skills v2 registry as JSON.")
+@click.option("--query", help="Search indexed skill metadata without selecting instructions.")
+@click.option("--match-mode", type=click.Choice(["all_terms", "any_terms"]), default="all_terms",
+              show_default=True, help="Use any_terms for task-language queries; applicability stays unassessed.")
 @click.option(
     "--status",
     "lifecycle",
@@ -1858,16 +1861,29 @@ def skills(
     db_path: Path,
     as_json: bool,
     lifecycle: str | None,
+    query: str | None,
+    match_mode: str,
 ) -> None:
     'Inspect the durable Skills v2 registry without reconciling sources.'
     if ctx.invoked_subcommand:
         return
-    payload = backend_request(db_path, 'GET', '/api/skills', params={k:v for k,v in {'status': lifecycle, 'limit': 500}.items() if v is not None})
+    if query is None:
+        payload = backend_request(db_path, 'GET', '/api/skills', params={k:v for k,v in {'status': lifecycle, 'limit': 500}.items() if v is not None})
+    else:
+        payload = backend_request(db_path, 'GET', '/api/skill-search', params={k:v for k,v in {
+            'query': query, 'match_mode': match_mode, 'lifecycle': lifecycle}.items() if v is not None})
     if as_json:
         echo_json(payload)
     else:
         from reflect.improvements.models import SkillRecord
         _print_skill_registry([SkillRecord.model_validate(item) for item in payload['skills']])
+        if query is not None:
+            click.echo("Lexical retrieval; applicability unassessed. Inspect an exact version before selecting it.")
+            for skill in payload['skills']:
+                terms = payload['matched_query_terms'].get(skill['id'], [])
+                click.echo(f"{skill['slug']}: matched terms: {', '.join(terms) or '(browse)'}")
+            if payload['truncated']:
+                click.echo("Results are bounded; refine the query or filters to inspect other candidates.")
 
 
 @skills.command("sync")
