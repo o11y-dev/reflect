@@ -332,7 +332,9 @@ def install_product_resources(app, runner):
 
     @app.post('/api/skills/discover')
     def discover(request: Request, body: DiscoveryArguments):
-        arguments = body.model_dump()
+        # Preserve existing default-discovery idempotency hashes across the
+        # additive maintenance option.
+        arguments = body.model_dump(exclude={'maintenance'} if not body.maintenance else set())
         dependency = None
         explicit_source = any((body.demo, body.otlp_traces, body.sessions_dir, body.spans_dir))
         source_refresh = RefreshArguments(

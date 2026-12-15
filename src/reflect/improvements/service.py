@@ -1003,60 +1003,32 @@ class ImprovementService:
         source_agent: str | None = None,
         evidence_bundle: dict | None = None,
         known_discovery_evidence: dict[str, dict] | None = None,
+        maintenance_decisions: list[dict] | None = None,
     ) -> list[str]:
-        from reflect.improvements.procedures import procedure_contract
-        from reflect.improvements.workflow_identity import WorkflowIdentity
-        from reflect.skill_extraction import _validate_skill_draft_evidence
-
-        instruction_fields = (
-            "schema_version", "slug", "behavior_type", "suggested_artifact", "description",
-            "source_markdown", "steps", "preconditions", "checkpoints", "verification",
-            "abstain_when", "workflow_contract",
-        )
-
-        def artifact_identity(title: str, content: dict) -> WorkflowIdentity:
-            # Review identities describe authored instructions, independently of
-            # fresh evidence counts or duplicate-suggestion metadata.
-            return WorkflowIdentity.from_content(title, {
-                key: content[key] for key in instruction_fields if key in content
-            })
+        from reflect.improvements.skill_drafting import prepare_skill_draft, skill_artifact_identity
 
         if not skill_defs:
             return []
+        if maintenance_decisions is not None and len(maintenance_decisions) != len(skill_defs):
+            raise ValueError("Every maintenance proposal needs its own evidence decision")
         # Validate the entire response before persisting any draft or rule row.
         prepared = []
         already_known = []
         seen_evidence_keys = set()
-        for skill in skill_defs:
-            evidence, procedure = _validate_skill_draft_evidence(
+        for index, skill in enumerate(skill_defs):
+            content, procedure = prepare_skill_draft(
                 self.conn, skill, session_ids=session_ids, evidence_bundle=evidence_bundle,
             )
-            behavior_type = str(skill.get("behavior_type") or "proven_pattern")
-            if behavior_type not in {"loop", "recovery", "verification", "exploration", "proven_pattern"}:
-                raise ValueError(f"Unsupported workflow behavior type: {behavior_type}")
-            content = {
-                "schema_version": 1,
-                "slug": str(skill.get("name") or "").strip(),
-                "behavior_type": behavior_type,
-                "suggested_artifact": "skill",
-                "description": str(skill.get("description") or "").strip(),
-                "source_markdown": str(skill.get("content") or "").strip(),
-                "evidence": evidence,
-            }
-            for key in ("steps", "preconditions", "checkpoints", "verification", "abstain_when"):
-                values = skill.get(key) or []
-                if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
-                    raise ValueError(f"Skill {key} must be a list of instructions")
-                content[key] = list(values)
-            if procedure:
-                content["procedure"] = procedure
-                content["workflow_contract"] = procedure_contract(procedure).model_dump(mode="json")
-                # Keep the exact applicability guard in reviewed instructions.
-                content["abstain_when"].append(
-                    "The task differs from the observed procedure scope: "
-                    + ", ".join(f"{key}={procedure.get(key)}" for key in
-                                ("repo_id", "workspace_id", "task_archetype_id")) + "."
-                )
+            evidence = content['evidence']
+            if maintenance_decisions is not None:
+                # Only the caller's canonical planner can supply this metadata;
+                # a model-authored `maintenance` field is never copied.
+                decision = maintenance_decisions[index]
+                if (decision.get('action') not in {'create', 'update'} or
+                        decision.get('proposed_revision_hash') != skill_artifact_identity(
+                            f"Workflow: {content['slug']}", content).revision_hash):
+                    raise ValueError('Maintenance decision does not match the proposed instructions')
+                content['maintenance'] = decision
             evidence_key = (content["workflow_contract"]["signature_hash"] if procedure
                             else evidence.get("discovery_lead_id"))
             if evidence_key and known_discovery_evidence is not None:
@@ -1068,7 +1040,7 @@ class ImprovementService:
                 already_known.append(known["candidate_id"] or known["skill_id"])
                 continue
             title = f"Workflow: {content['slug']}"
-            identity = artifact_identity(title, content)
+            identity = skill_artifact_identity(title, content)
             matches = []
             exact = None
             for candidate in self.repository.list_candidates_by_contract(identity.contract_signature):
@@ -1076,7 +1048,7 @@ class ImprovementService:
                     "discovery_lead_id"
                 ) != evidence["discovery_lead_id"]:
                     continue
-                same_artifact = artifact_identity(candidate.title, candidate.content).revision_hash == identity.revision_hash
+                same_artifact = skill_artifact_identity(candidate.title, candidate.content).revision_hash == identity.revision_hash
                 if same_artifact and (exact is None or candidate.status.value == "approved"):
                     exact = candidate
                 elif not same_artifact and procedure:
