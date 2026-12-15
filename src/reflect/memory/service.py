@@ -129,6 +129,12 @@ class MemoryService:
         )
         if provider != "local_sqlite":
             return matches
+        from reflect.memory.repository_symbols import SOURCE_KIND, RepositorySymbolMemoryAdapter
+
+        matches = [row for row in matches if row.get("source") != SOURCE_KIND]
+        matches = RepositorySymbolMemoryAdapter(self.conn).recall(
+            query, path=path, limit=bounded_limit,
+        ) + matches
         applicable = [
             {"score": 0.0, "provider": "local_sqlite", **row}
             for row in self.local.list(
