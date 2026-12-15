@@ -14,6 +14,8 @@
 
 ### Added
 
+- Automatically record model-free skill-maintenance assessments when tasks complete and reassess them after captured evidence refreshes. Inspect immutable receipts and bounded provenance graphs through CLI, API and MCP; distinguish reported completion, explicit selection, historical offers, observed references and check results. Authoring and deployment remain separate reviewed steps.
+
 - Propose skill reuse, exact-version updates, new scoped skills or abstention with `reflect skills discover --maintenance`. Recheck canonical evidence, require new independent checked support for a rewrite, retain decision provenance and preserve deployed versions. Weak, changed, incompatible or unavailable bases abstain; every new or changed instruction remains pending operator review.
 
 - Inspect additional repository-context availability through `reflect evaluate preflight` and the shared read-only API. Empty and unavailable checks fail closed for comparison setup; explicit empty-context-overhead controls remain visible. Eligibility is separate from semantic applicability, actual delivery and execution authorization.
@@ -63,6 +65,8 @@
 - Guidance comparisons expose cache token mix, observed cache-read share, verified success rate, and cost per verified success to show cost drivers alongside outcome.
 
 ### Changed
+
+- Advance the backend API to 9 for typed task-status learning-receipt references; browser and CLI clients share the updated contract. Receipt freshness checks never promote completion claims to independent acceptance or authorize instruction use.
 
 - Treat retrieved memory as untrusted data with no instruction authority across context and inspection. Emit bounded JSON symbol locations, verify current definitions and captured lineage, reject unsafe paths and symlink races, and prevent attributes from overriding provenance. Source validation is freshness only; backend API 8 requires the hardened context contract.
 

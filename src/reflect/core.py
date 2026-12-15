@@ -2047,6 +2047,30 @@ def skills_discover(
     }, wait=wait, as_json=as_json)
 
 
+@skills.command("learning")
+@click.argument("entity_id")
+@click.option("--json", "as_json", is_flag=True)
+@click.option("--db-path", type=click.Path(path_type=Path), default=REFLECT_HOME / "state" / "reflect.db")
+def skills_learning(entity_id: str, as_json: bool, db_path: Path) -> None:
+    "Inspect a task's automatic maintenance assessment and evidence graph."
+    payload = backend_request(db_path, 'GET', '/api/entities/' + quote(entity_id, safe=''))
+    kind = payload.get('kind')
+    entity = payload.get('entity') or {}
+    assessment = entity.get('learning') if kind == 'task_run' else entity if kind == 'skill_completion_assessment' else None
+    if not payload.get('found') or assessment is None:
+        raise click.ClickException('No recorded skill-completion assessment was found.')
+    if as_json:
+        echo_json(assessment)
+        return
+    click.echo(f"{assessment['task_run_id']} · {assessment['evidence_state']}")
+    for decision in assessment['decisions']:
+        base = decision.get('base')
+        suffix = f" · {base['version_id']}" if base else ''
+        click.echo(f"{decision['action']}: {decision['reason']}{suffix}")
+    if assessment['authoring_required']:
+        click.echo('A reviewed instruction proposal is still required; no authoring was started.')
+
+
 @skills.command("show")
 @click.argument("skill_id", shell_complete=complete_skill_id)
 @click.option("--json", "as_json", is_flag=True)
