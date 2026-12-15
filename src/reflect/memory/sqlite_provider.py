@@ -39,6 +39,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     payload.update(confidence_metadata(payload.get('reported_confidence')))
     payload["raw_attrs"] = _json_dict(payload.pop("raw_attrs_json", "{}"))
     payload["source_metadata"] = _json_dict(payload.pop("source_metadata_json", "{}"))
+    payload["trust_level"] = "untrusted_data"
+    payload["instruction_authority"] = "none"
     return payload
 
 
@@ -343,7 +345,21 @@ class LocalSQLiteMemoryProvider:
         raw = memory.get("raw_attrs") or {}
         reason = ""
         path = str(source.get("path") or raw.get("path") or "")
-        if path and not source.get("manual_note") and source.get("source_kind") != "manual":
+        if memory.get('source') == 'repository_symbol_index':
+            from reflect.memory.repository_symbols import _read_source
+
+            try:
+                _, text = _read_source(Path(str(source.get('workspace_root') or '')), Path(path))
+                actual = hashlib.sha256(text.encode('utf-8')).hexdigest()
+            except (OSError, UnicodeError, ValueError, TypeError, NotImplementedError):
+                reason = 'source_path_unreadable'
+            else:
+                expected = memory.get('content_hash') or source.get('content_hash')
+                if not expected:
+                    reason = 'source_hash_missing'
+                elif actual != expected:
+                    reason = 'source_hash_changed'
+        elif path and not source.get("manual_note") and source.get("source_kind") != "manual":
             source_path = Path(path).expanduser().resolve()
             workspace = str(source.get("workspace_root") or "")
             if workspace and memory.get("scope") != "user" and not source_path.is_relative_to(Path(workspace).expanduser().resolve()):

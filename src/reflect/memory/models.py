@@ -79,7 +79,7 @@ class MemorySourceMetadata:
             "content_hash": self.content_hash,
             "manual_note": self.manual_note,
         }
-        payload.update(self.attrs)
+        payload.update({key: value for key, value in self.attrs.items() if key not in payload})
         return {key: value for key, value in payload.items() if value not in ("", None, False)}
 
     @classmethod

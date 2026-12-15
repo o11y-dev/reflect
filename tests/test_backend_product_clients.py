@@ -714,7 +714,7 @@ def test_cold_discovery_accepts_scoped_dependency_before_evidence_exists(tmp_pat
     runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, runner, token='test', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'7'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'8'})
     assert client.get('/api/findings').status_code == 503
     monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name == 'codex' else None)
     harnesses = '/api/discovery/harnesses'

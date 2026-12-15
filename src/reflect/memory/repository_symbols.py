@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
+import os
 import sqlite3
+import stat
 from collections.abc import Collection
 from pathlib import Path
 from typing import Any
@@ -15,18 +18,84 @@ from reflect.utils import _json_loads
 
 SOURCE_KIND = "repository_symbol_index"
 MEMORY_TYPE = "repository_symbols"
+INDEX_FORMAT = 1
+
+
+def _read_source(root: Path, path: Path) -> tuple[Path, str]:
+    """Read a bounded regular file without following links, including races."""
+    relative = path.relative_to(root)
+    if (
+        not root.is_absolute()
+        or root == Path(root.anchor)
+        or not relative.parts
+        or len(relative.as_posix()) > 512
+        or any(part in {"..", ".git"} for part in (*root.parts[1:], *relative.parts))
+        or any(
+            not all(char.isalnum() or char in " ._-" for char in part)
+            for part in (*root.parts[1:], *relative.parts)
+        )
+        or path.suffix != ".py"
+    ):
+        raise ValueError("Unsupported repository source path")
+    if not getattr(os, "O_NOFOLLOW", 0) or not getattr(os, "O_DIRECTORY", 0):
+        raise ValueError("Secure repository source reads are unavailable")
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
+    directory = os.open(root.anchor, flags)
+    try:
+        for part in (*root.parts[1:], *relative.parts[:-1]):
+            child = os.open(part, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        descriptor = os.open(
+            relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+        )
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+                raise ValueError("Repository source must be a bounded regular file")
+            data = stream.read(1024 * 1024 + 1)
+    finally:
+        os.close(directory)
+    if len(data) > 1024 * 1024:
+        raise ValueError("Repository source grew beyond its read limit")
+    return relative, data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _memory_id(workspace_id: str, relative: str) -> str:
+    return (
+        "memory_"
+        + hashlib.sha256(f"{SOURCE_KIND}:{workspace_id}:{relative}".encode()).hexdigest()[:40]
+    )
+
+
+def _location_content(relative: Path, symbols: list[str], *, max_chars: int = 3000) -> str:
+    payload = {
+        "kind": "symbol_location",
+        "relative_path": relative.as_posix(),
+        "symbols": symbols[:8],
+    }
+    while payload["symbols"]:
+        content = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+        if len(content) <= max_chars:
+            return content
+        payload["symbols"].pop()
+    return ""
 
 
 def _symbols(text: str) -> list[str]:
     names: set[str] = set()
-    for node in ast.parse(text).body:
+    try:
+        tree = ast.parse(text)
+    except (RecursionError, MemoryError) as exc:
+        raise ValueError("Repository source exceeds parser limits") from exc
+    for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(node.name)
         if isinstance(node, ast.ClassDef):
             for method in node.body:
                 if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     names.update((method.name, f"{node.name}.{method.name}"))
-    return sorted(names)[:256]
+    return sorted(name for name in names if len(name) <= 128)[:256]
 
 
 def _identifiers(text: str) -> set[str]:
@@ -108,19 +177,6 @@ class RepositorySymbolMemoryAdapter:
                     if not path.is_absolute():
                         path = root / path
                     relative = path.relative_to(root)
-                    if ".." in relative.parts or ".git" in relative.parts or path.suffix != ".py":
-                        continue
-                    if any(
-                        (root / Path(*relative.parts[:i])).is_symlink()
-                        for i in range(1, len(relative.parts) + 1)
-                    ):
-                        continue
-                    if (
-                        not path.resolve().is_relative_to(root)
-                        or not path.is_file()
-                        or path.stat().st_size > 1024 * 1024
-                    ):
-                        continue
                     key = (str(workspace_id), relative.as_posix())
                     if key in seen:
                         continue
@@ -128,24 +184,21 @@ class RepositorySymbolMemoryAdapter:
                         result["truncated"] = 1
                         return result
                     seen.add(key)
-                    text = path.read_text(encoding="utf-8")
+                    relative, text = _read_source(root, path)
                     content_hash = hashlib.sha256(text.encode()).hexdigest()
-                    memory_id = (
-                        "memory_"
-                        + hashlib.sha256(f"{SOURCE_KIND}:{key[0]}:{key[1]}".encode()).hexdigest()[
-                            :40
-                        ]
-                    )
+                    memory_id = _memory_id(*key)
                     existing = self.local.inspect(memory_id)
                     if (
                         existing
+                        and existing["source_metadata"].get("index_format") == INDEX_FORMAT
                         and existing["content_hash"] == content_hash
                         and self.local.check_source(existing).status == "validated"
                     ):
                         result["unchanged"] += 1
                         continue
                     symbols = _symbols(text)
-                    if not symbols:
+                    content = _location_content(relative, symbols, max_chars=900)
+                    if not content:
                         continue
                     metadata = MemorySourceMetadata(
                         source_kind=SOURCE_KIND,
@@ -161,6 +214,7 @@ class RepositorySymbolMemoryAdapter:
                             "symbols": symbols,
                             "fact_kind": "symbol_location",
                             "causal_claim": False,
+                            "index_format": INDEX_FORMAT,
                         },
                     )
                     self.local.remember(
@@ -168,13 +222,22 @@ class RepositorySymbolMemoryAdapter:
                             id=memory_id,
                             type=MEMORY_TYPE,
                             scope="project",
-                            content=f"Symbol locations in {key[1]}: " + ", ".join(symbols),
+                            content=content,
                             source_metadata=metadata,
                         )
                     )
                     self.local.validate(memory_id)
                     result["indexed"] += 1
-                except (OSError, UnicodeError, ValueError, SyntaxError, TypeError):
+                except (
+                    OSError,
+                    UnicodeError,
+                    ValueError,
+                    SyntaxError,
+                    TypeError,
+                    RecursionError,
+                    NotImplementedError,
+                    RuntimeError,
+                ):
                     result["skipped"] += 1
                 if len(seen) >= self.max_files:
                     result["truncated"] = 1
@@ -194,11 +257,18 @@ class RepositorySymbolMemoryAdapter:
             limit=self.max_files,
         )
         matches = []
+        requested = path.expanduser().resolve()
         for row in rows:
             metadata = row["source_metadata"]
+            if any(
+                not isinstance(metadata.get(field), str) or len(metadata[field]) > 4096
+                for field in ("relative_path", "path", "workspace_root", "step_id", "session_id")
+            ):
+                continue
             relative = str(metadata.get("relative_path") or "")
             if (
                 not relative
+                or row.get("scope") != "project"
                 or not metadata.get("path")
                 or not metadata.get("workspace_root")
                 or relative.casefold() in query.casefold()
@@ -216,7 +286,11 @@ class RepositorySymbolMemoryAdapter:
             if module and "." in module and module.casefold() in query.casefold():
                 continue
             symbols = metadata.get("symbols") or []
-            if not isinstance(symbols, list) or not all(isinstance(name, str) for name in symbols):
+            if (
+                not isinstance(symbols, list)
+                or len(symbols) > 256
+                or not all(isinstance(name, str) and len(name) <= 128 for name in symbols)
+            ):
                 continue
             selected = [
                 name
@@ -224,9 +298,87 @@ class RepositorySymbolMemoryAdapter:
                 if name.casefold() in words
                 or ("." in name and all(part.casefold() in words for part in name.split(".")))
             ]
-            if not selected or self.local.check_source(row).status != "validated":
+            if not selected:
                 continue
-            content = ", ".join(selected[:8]) + " → " + relative + ". Symbol locations only."
+            try:
+                lineage = self.conn.execute(
+                    """SELECT s.workspace_id,w.root_path,w.repo_id,st.raw_attrs_json
+                       FROM steps st JOIN sessions s ON s.id=st.session_id
+                       JOIN workspaces w ON w.id=s.workspace_id
+                       WHERE st.id=? AND st.session_id=?""",
+                    (metadata.get("step_id"), metadata.get("session_id")),
+                ).fetchone()
+                if (
+                    not lineage
+                    or root != Path(lineage[1]).expanduser().resolve()
+                    or not requested.is_relative_to(root)
+                ):
+                    continue
+                if len(lineage[3] or "") > 128 * 1024:
+                    continue
+                observed_attrs = _json_loads(lineage[3] or "{}")
+                if not isinstance(observed_attrs, dict):
+                    continue
+                observed = _file_path(observed_attrs)
+                observed_path = Path(observed).expanduser()
+                if not observed_path.is_absolute():
+                    observed_path = root / observed_path
+                if (
+                    not observed
+                    or observed_path != source
+                    or row["id"] != _memory_id(str(lineage[0]), relative)
+                ):
+                    continue
+                verified_relative, text = _read_source(root, source)
+                if (
+                    verified_relative.as_posix() != relative
+                    or hashlib.sha256(text.encode()).hexdigest() != row["content_hash"]
+                ):
+                    continue
+                actual = set(_symbols(text))
+                selected = sorted(set(selected) & actual)
+                content = _location_content(verified_relative, selected)
+                if not content:
+                    continue
+                clean_source = MemorySourceMetadata(
+                    source_kind=SOURCE_KIND,
+                    source_ref=f"file:{relative}",
+                    path=str(source),
+                    workspace_root=str(root),
+                    session_id=metadata["session_id"],
+                    step_id=metadata["step_id"],
+                    repo_id=lineage[2] or "",
+                    content_hash=row["content_hash"],
+                    attrs={
+                        "relative_path": relative,
+                        "symbols": selected,
+                        "fact_kind": "symbol_location",
+                        "causal_claim": False,
+                    },
+                ).to_json_dict()
+                row = {
+                    **row,
+                    "source_metadata": clean_source,
+                    "raw_attrs": {},
+                    "type": MEMORY_TYPE,
+                    "scope": "project",
+                    "provider": "local_sqlite",
+                    "source": SOURCE_KIND,
+                    "reported_confidence": None,
+                }
+                if self.local.check_source(row).status != "validated":
+                    continue
+            except (
+                OSError,
+                UnicodeError,
+                ValueError,
+                SyntaxError,
+                TypeError,
+                RecursionError,
+                NotImplementedError,
+                RuntimeError,
+            ):
+                continue
             matches.append(
                 {**row, "content_preview_redacted": content, "score": float(len(selected))}
             )

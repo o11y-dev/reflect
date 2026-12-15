@@ -60,6 +60,8 @@
 
 ### Changed
 
+- Treat retrieved memory as untrusted data with no instruction authority across context and inspection. Emit bounded JSON symbol locations, verify current definitions and captured lineage, reject unsafe paths and symlink races, and prevent attributes from overriding provenance. Source validation is freshness only; backend API 8 requires the hardened context contract.
+
 - Consult Reflect context when local evidence, a selected workflow or explicit task tracking is needed. Callers may continue without context/completion calls when no workflow applies; every started task still requires completion. Native evaluation prompts follow the same policy while retaining missing delivery/completion evidence and all observed overhead.
 
 - Require caller selection of an exact reviewed, deployed skill version before returning task instructions. Word matches retrieve unassessed candidates; draft steps are withheld. CLI `ask --skill-version`, API and MCP share selection and scope guards, and task starts no longer refresh or load the full skill evidence graph. Advance the backend API to 6 so clients cannot reuse automatic-selection backends.
