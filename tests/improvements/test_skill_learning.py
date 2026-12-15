@@ -328,7 +328,7 @@ def test_graph_preserves_exact_observed_version_without_claiming_adherence(evide
 @pytest.mark.parametrize(
     "question", ["Test worker behavior.", "Implement worker change and run pytest tests."]
 )
-def test_scripted_otlp_records_checks_without_promoting_weak_groups(
+def test_scripted_otlp_distinguishes_weak_and_disambiguated_checked_groups(
     tmp_path, monkeypatch, question
 ):
     from contextlib import closing
@@ -430,8 +430,56 @@ def test_scripted_otlp_records_checks_without_promoting_weak_groups(
                 assert latest["independent_acceptance"] == "unknown"
                 assert latest["authoring_started"] is False
                 receipts.append(latest)
-    # Existing grouping gives the first request a score below the procedure
-    # threshold and disagrees with intent on the second. Neither is promoted.
-    assert not receipts[-1]["authoring_required"], receipts[-1]
-    assert receipts[-1]["decisions"][0]["reason"] == "task_not_in_bounded_checked_procedure"
+    # One keyword still falls below the unchanged score gate. The implementation
+    # request disambiguates subordinate validation, but the existing pending
+    # rule proposal still lacks a validated maintenance base. Keep abstention.
+    disambiguated = question.startswith('Implement')
+    assert not receipts[-1]['authoring_required']
+    reason = ('base_evidence_unavailable' if disambiguated
+              else 'task_not_in_bounded_checked_procedure')
+    assert receipts[-1]['decisions'][0]['reason'] == reason
+    assert receipts[-1]['decisions'][0]['action'] == 'abstain'
+    if disambiguated:
+        assert receipts[-1]['decisions'][0]['checked_execution_count'] == 3
+        assert not receipts[0]['authoring_required'] and not receipts[1]['authoring_required']
+        from reflect.improvements.procedures import ProcedureEvidenceRepository
+        with closing(connect_sqlite(db)) as conn:
+            group = ProcedureEvidenceRepository(conn).bundle()['procedures'][0]
+            assert group['task_archetype_id'] == 'implementation' and group['intent_complete']
+            assert group['candidate_ready'] and len(group['checked_independent_sessions']) == 3
+        # An acknowledged v2 store upgrades without new telemetry. The same
+        # captured steps/checks are regrouped; earlier receipts remain intact.
+        with closing(connect_sqlite(db)) as conn:
+            old_steps = [tuple(row) for row in conn.execute('SELECT * FROM steps ORDER BY id')]
+            old_receipt = receipts[-1]['assessment_id']
+            conn.execute("""UPDATE execution_unit_archetypes SET task_archetype_id='testing',
+                features_json=json_set(features_json,'$.rule_version',2,'$.task_intent.rule_version',2)""")
+            assert SkillLearningService(conn).inspect(old_receipt)['evidence_state'] == 'stale'
+            conn.execute('DELETE FROM schema_migrations WHERE version=72')
+            conn.commit()
+        with patch('reflect.evaluation.discovery.DiscoveryInvocation.run', side_effect=AssertionError('No model allowed')):
+            with (
+                patch('reflect.improvements.service.ImprovementService._refresh_findings',
+                      side_effect=RuntimeError('Interrupted after regrouping')),
+                pytest.raises(RuntimeError, match='Interrupted after regrouping'),
+            ):
+                prepare_sql_report_db(db, otlp_traces=traces, include_native_sessions=False,
+                                      spans_dir=tmp_path / 'no-spans')
+            with closing(connect_sqlite(db)) as conn:
+                assert conn.execute("SELECT value FROM store_metadata WHERE key='assessed_contract_inputs_v1'").fetchone() is None
+                assert {row[0] for row in conn.execute('SELECT task_archetype_id FROM execution_unit_archetypes')} == {'implementation'}
+            upgraded = prepare_sql_report_db(db, otlp_traces=traces, include_native_sessions=False,
+                                            spans_dir=tmp_path / 'no-spans')
+        assert upgraded['improvements']['classified_execution_units'] >= 3
+        with closing(connect_sqlite(db)) as conn:
+            assert [tuple(row) for row in conn.execute('SELECT * FROM steps ORDER BY id')] == old_steps
+            detail = SkillLearningService(conn).inspect(task.task_run_id)
+            assert detail['verification_state'] == 'passed' and not detail['authoring_started']
+            assert detail['decisions'][0]['action'] == 'abstain'
+            grouping = next(ref['data']['task_grouping'] for ref in detail['references'] if ref['relationship'] == 'linked_execution')
+            assert grouping['task_archetype_id'] == 'implementation'
+            assert grouping['task_intent']['family'] == 'implementation'
+            assert grouping['rule_version'] == 3
+            assert conn.execute("SELECT value FROM store_metadata WHERE key='assessed_contract_inputs_v1'").fetchone()
+            assert conn.execute("SELECT 1 FROM improvement_events WHERE id=?", (old_receipt,)).fetchone()
     assert refreshed["improvements"]["skill_completion_assessments"] >= 1

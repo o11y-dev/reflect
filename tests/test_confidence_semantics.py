@@ -127,7 +127,7 @@ def test_upgrade_preserves_legacy_scores_and_explicit_source_zero(tmp_path):
         before = conn.execute(
             "SELECT id,source,raw_attrs_json FROM memories ORDER BY id"
         ).fetchall()
-        assert migrate(conn) == [71]
+        assert migrate(conn) == [71, 72]
         assert (
             conn.execute("SELECT id,source,raw_attrs_json FROM memories ORDER BY id").fetchall()
             == before
@@ -434,7 +434,7 @@ def test_upgrade_recovers_later_explicit_zero_from_retained_native_evidence(tmp_
             "VALUES('later','s',1,'memory','later',?,'now','now')",
             (attrs,),
         )
-        assert migrate(conn) == [71]
+        assert migrate(conn) == [71, 72]
         assert MemoryService(conn).inspect("m")["reported_confidence"] == 0
         assert (
             conn.execute("SELECT raw_attrs_json FROM steps WHERE id='later'").fetchone()[0] == attrs

@@ -61,7 +61,7 @@ class _ArchetypeMatch:
     mixed: bool
 
 
-def _classify_text(text: str) -> _ArchetypeMatch:
+def _classify_text(text: str, *, intent: TaskIntent | None = None) -> _ArchetypeMatch:
     normalized = text.lower()
     scores = Counter(
         {
@@ -73,12 +73,25 @@ def _classify_text(text: str) -> _ArchetypeMatch:
     # they do not establish a ticket-writing procedure.
     if not re.search(r"\b(create|draft|file|open|update|refine)\b.{0,48}\b(ticket|jira|issue|story|work item)\b", normalized):
         scores["ticket_creation"] = 0
-    ranked = scores.most_common(2)
+    # Use the already captured task instruction to disambiguate incidental
+    # validation terms. Counting pytest/test occurrences must not overrule an
+    # explicit implementation request. Scores remain keyword support, not
+    # calibrated confidence, and the existing minimum is unchanged.
+    preferred = intent.family if intent and intent.state == 'inferred' else None
+    preferred_score = min(0.95, 0.5 + scores[preferred] * 0.08) if preferred in scores else 0
+    if preferred_score >= GROUPING_BASIS['minimum_rule_score']:
+        if preferred != 'testing':
+            scores['testing'] = 0
+        ranked = [(preferred, scores[preferred]),
+                  *Counter({key: value for key, value in scores.items() if key != preferred}).most_common(1)]
+    else:
+        ranked = scores.most_common(2)
     archetype_id, score = ranked[0]
     runner_up_score = ranked[1][1] if len(ranked) > 1 else 0
-    mixed = bool(score > 0 and runner_up_score >= max(2, score * 0.75))
+    mixed = bool((intent and intent.state == 'mixed') or
+                 (score > 0 and runner_up_score >= max(2, score * 0.75)))
     if score <= 0:
-        return _ArchetypeMatch(None, 0.0, [], runner_up_score, False)
+        return _ArchetypeMatch(None, 0.0, [], runner_up_score, mixed)
     matched_terms = [
         term.strip()
         for term in _ARCHETYPES[archetype_id]["terms"]
@@ -98,6 +111,21 @@ class TaskArchetypeService:
 
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
+
+    def outdated_execution_unit_ids(self, *, session_ids: set[str] | None = None) -> set[str]:
+        """Find obsolete derived grouping without changing canonical source work."""
+        if session_ids == set():
+            return set()
+        scope = ('AND eu.session_id IN (SELECT value FROM json_each(?))'
+                 if session_ids is not None else '')
+        return {str(row[0]) for row in self.conn.execute(f"""
+            SELECT eu.id FROM execution_units eu
+            LEFT JOIN execution_unit_archetypes tua ON tua.execution_unit_id=eu.id
+            WHERE COALESCE(CASE WHEN json_valid(tua.features_json)
+                THEN json_extract(tua.features_json,'$.rule_version') END,0) != ?
+                AND EXISTS (SELECT 1 FROM execution_unit_steps eus WHERE eus.execution_unit_id=eu.id)
+                {scope}
+            """, [GROUPING_RULE_VERSION, *([json.dumps(sorted(session_ids))] if session_ids is not None else [])])}
 
     def intent_for_execution(self, execution_unit_id: str) -> TaskIntent:
         """Use this execution's captured requests; never borrow neighboring intent."""
@@ -223,7 +251,9 @@ class TaskArchetypeService:
         freshness_predicate = (
             "1 = 1"
             if scoped
-            else "tua.execution_unit_id IS NULL OR tua.updated_at < tu.updated_at"
+            else f"""tua.execution_unit_id IS NULL OR tua.updated_at < tu.updated_at
+                OR COALESCE(CASE WHEN json_valid(tua.features_json)
+                    THEN json_extract(tua.features_json,'$.rule_version') END,0) != {GROUPING_RULE_VERSION}"""
         )
         params = sorted(execution_unit_ids) if execution_unit_ids is not None else []
         unit_scope = f" AND tu.id IN ({','.join('?' for _ in params)})" if params else ""
@@ -282,7 +312,8 @@ class TaskArchetypeService:
         classified = 0
         excluded = 0
         for execution_unit_id, text, source_rule_score in rows:
-            match = _classify_text(str(text))
+            intent = self.intent_for_execution(execution_unit_id)
+            match = _classify_text(str(text), intent=intent)
             rule_score = min(float(source_rule_score or 0), match.rule_score)
             eligible = rule_score >= 0.65 and not match.mixed
             self.conn.execute(
@@ -310,7 +341,7 @@ class TaskArchetypeService:
                             "matched_terms": sorted(set(match.matched_terms)),
                             "runner_up_score": match.runner_up_score,
                             "source_rule_score": source_rule_score,
-                            "task_intent": self.intent_for_execution(execution_unit_id).model_dump(mode="json"),
+                            "task_intent": intent.model_dump(mode="json"),
                         },
                         sort_keys=True,
                     ),
