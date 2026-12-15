@@ -51,6 +51,8 @@ variants. It demonstrates the workflow, not a measured benefit. See the
 [engineer quickstart and team pilot](docs/evaluation.md) for bounded live trials,
 custom cases, portable reports and the connected Codex → discovery → reviewed skill → held-out evaluation cycle. The connected pilot defaults to GPT-6.1 Sol with a ten-invocation cap.
 
+Use [bounded AI diagnosis](docs/diagnostics.md) to propose evidence-cited explanations for recorded work. Each prepared scope permits one text-only request; results require independent verification and cannot deploy skills.
+
 ## Quick Start
 
 Reflect requires Python 3.12+. The supported operating systems are macOS and
