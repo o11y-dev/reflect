@@ -124,9 +124,10 @@ Use Reflect to prepare an internal AI budget increase request from measured work
 Use Reflect to show whether an installed workflow improved comparable tasks.
 ```
 
-The packaged skill starts a non-trivial repository task with
-`reflect_context`, keeps selected guidance tied to a task run, and closes it
-with `reflect_complete` after validation. It can inspect evidence and prepare a
+The packaged skill consults local context or reviewed guidance when useful.
+It keeps selected guidance tied to a `reflect_context` task run and closes any
+started task with `reflect_complete` after validation. If no workflow applies
+and local context or tracking is not needed, it continues without task calls. It can inspect evidence and prepare a
 review, but it cannot install or change a workflow without explicit human
 approval.
 
@@ -577,7 +578,7 @@ candidates and do not establish applicability. CLI callers can inspect
 `reflect ask "<task>" --skill-version VERSION --json` for the same exact version
 and review/deployment guards. Selection is caller-reported, not verified success.
 
-The skill records contracted checkpoints through `reflect_record_milestone`
+For started task runs, the skill records contracted checkpoints through `reflect_record_milestone`
 and calls `reflect_complete` after validation. `reflect_skills` and `reflect_impact` inspect the registry and
 comparison evidence. These tool calls do not automatically authorize installation.
 
