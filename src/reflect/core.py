@@ -2009,6 +2009,7 @@ def skills_harnesses(project_root: Path, db_path: Path, as_json: bool) -> None:
     help="Refresh SQLite evidence first; the default reuses an existing snapshot.",
 )
 @click.option("--demo", is_flag=True)
+@click.option("--maintenance", is_flag=True, help="Propose evidence-linked skill reuse, updates or new drafts; review before deployment.")
 @click.option("--agent", default=None, shell_complete=_complete_skill_agent_cli)
 @click.option("--yes", "yes", is_flag=True, help="Run without interactive selection.")
 @click.option("--json", "as_json", is_flag=True, help="Return the durable job as JSON.")
@@ -2026,6 +2027,7 @@ def skills_discover(
     period: str,
     refresh: bool | None,
     demo: bool,
+    maintenance: bool,
     agent: str | None,
     yes: bool,
     as_json: bool,
@@ -2041,6 +2043,7 @@ def skills_discover(
         'otlp_traces': str(otlp_traces.resolve()) if otlp_traces else None,
         'sessions_dir': str(sessions_dir.resolve()) if sessions_dir else None,
         'spans_dir': str(spans_dir.resolve()) if spans_dir else None, 'demo': demo,
+        **({'maintenance': True} if maintenance else {}),
     }, wait=wait, as_json=as_json)
 
 

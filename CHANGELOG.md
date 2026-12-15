@@ -14,6 +14,8 @@
 
 ### Added
 
+- Propose skill reuse, exact-version updates, new scoped skills or abstention with `reflect skills discover --maintenance`. Recheck canonical evidence, require new independent checked support for a rewrite, retain decision provenance and preserve deployed versions. Weak, changed, incompatible or unavailable bases abstain; every new or changed instruction remains pending operator review.
+
 - Inspect additional repository-context availability through `reflect evaluate preflight` and the shared read-only API. Empty and unavailable checks fail closed for comparison setup; explicit empty-context-overhead controls remain visible. Eligibility is separate from semantic applicability, actual delivery and execution authorization.
 
 - Automatically retain source-checked Python symbol locations from structured file observations during refresh. CLI, API and MCP context reuse compact matching locations without authoring rules; stale, unrelated and already-supplied locations are suppressed.

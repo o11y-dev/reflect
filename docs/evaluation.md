@@ -28,6 +28,34 @@ CLI `reflect ask --skill-version VERSION` and `POST /api/answers` use the same r
 
 Any subsequent paired experiment must include registry/preview/instruction requests, tool definitions and server instructions in guided overhead. This delivery change is not evidence of a resource or correctness benefit. The previous paid pilots and their unfavorable outcomes remain unchanged; new paid authoring or trial starts require separate authorization.
 
+## Propose skill maintenance
+
+After captured work has produced independent observed checks, opt into maintenance assessment:
+
+```bash
+reflect skills discover --maintenance --agent YOUR_AUTHENTICATED_AGENT \
+  --project-root /path/to/repository --period all --json
+```
+
+This uses the existing durable discovery job and selected authoring CLI. When authoring is needed it may use the harness's provider budget. Inspection skips authoring entirely for weak source evidence, a current version without a new independently checked session root, or an ineligible base. It does not create or expand an experiment budget. The mode requires canonical project evidence; explicit demo/OTLP/session-directory discovery remains separate.
+
+Inspect `maintenance_decisions` in the returned job or `reflect jobs show JOB_ID --json`. Every decision records its source execution/session references, checked count and reason. Updates identify the exact base skill ID, version ID, content hash, candidate and review revision, plus new checked roots. New and changed drafts retain that decision in their review content; the job also identifies the proposed candidate and skill. Reuse keeps the body/version unchanged. Reusing a pending proposal still requires review and does not make it executable.
+
+The deterministic guards route four outcomes:
+
+| Decision | Guard and effect |
+| --- | --- |
+| Reuse | Keep the exact current instructions, including when no new independent checked evidence warrants authoring. This is a maintenance decision, not task selection. |
+| Update | Propose changed instructions for the same scoped procedure, with the same name, behavior, preconditions and abstention conditions, and at least one new independently checked session root. Preserve the active version and file. |
+| Create | Propose a skill when the checked scoped procedure has no known registry/workflow base. It remains pending review. |
+| Abstain | Insufficient, stale or invented evidence; changed base; different prerequisites; ambiguous proposals; unreviewed base for a rewrite; missing registry state; or incomplete inspection. Returning to an older instruction body also requires explicit review rather than silently rebinding its history. |
+
+The planner shares staging's normalization and canonical citation validator. Source checks require at least three independent session roots; observed passing checks remain separate from independent task acceptance and measured benefit. Old baseline citations are revalidated separately from the compact recent source sample, so sampling cannot erase the comparison's original support. The exact registry snapshot is checked again after authoring. Model-supplied maintenance metadata cannot approve a proposal or override computed provenance.
+
+Assessment considers at most eight procedure groups, 100 current registry matches per group and 8,000 bytes of complete existing instruction fields. Discovery retains its 16,000-byte prompt cap and drops whole groups with their inventory rather than silently truncating prerequisites. Historical evidence and existing skill text remain untrusted reference data. `semantic_compatibility=unassessed` is intentional: structural identity and equal prerequisite text do not prove semantic compatibility. A reviewer must assess the actual change before deployment; future tasks still require applicability inspection and selection of an exact eligible version.
+
+This mode is a proposal step. It does not yet run automatically at every task completion, add a semantic classifier, establish observed use, or prove two learning cycles or productivity gains. Existing ordinary discovery is unchanged. No new paid trial or skill deployment is authorized by these local mechanics checks.
+
 ## Start without model calls
 
 ```bash
