@@ -38,6 +38,16 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
     if job is None or job.state != JobState.RUNNING or job.owner != owner:
         return
     try:
+        if job.kind == 'ai_diagnosis':
+            from reflect.diagnostics.service import DiagnosticService
+            def diagnostic_progress(stage):
+                registry.update(job_id, owner=owner, progress={'stage': stage})
+            result = DiagnosticService(db_path).run(job.arguments['diagnostic_id'], progress=diagnostic_progress)
+            failed = result['status'] == 'failed'
+            registry.update(job_id, owner=owner, result=result,
+                            state=JobState.FAILED if failed else JobState.SUCCEEDED,
+                            error=result['result']['reason'] if failed else None)
+            return
         if job.kind in {'engineering_evaluation', 'pilot_collect', 'pilot_discovery', 'engineering_refresh'}:
             from reflect.evaluation.pilot import PilotCycle
             from reflect.evaluation.service import EvaluationService

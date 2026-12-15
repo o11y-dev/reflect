@@ -514,6 +514,75 @@ def test_automatic_learning_receipt_shared_by_mcp_api_and_cli(product_backend, t
     assert not any(job.kind == 'skill_discovery' for job in runner.jobs.list())
 
 
+@pytest.mark.parametrize('mutate_source', [False, True])
+def test_text_only_ai_diagnosis_is_shared_by_backend_cli_mcp_and_agent_queue(product_backend, tmp_path, monkeypatch, mutate_source):
+    from reflect.diagnostics.client import TextDiagnosticClient
+    from reflect.mcp import reflect_diagnostics
+    from reflect.store.evidence_revision import install_evidence_revision_tracking
+    from tests.backend_helpers import execute_job
+    from tests.improvements.test_procedures import seed_execution
+
+    db, runner, client = product_backend
+    with closing(connect_sqlite(db)) as conn:
+        install_evidence_revision_tracking(conn)
+        conn.execute("INSERT OR IGNORE INTO agents(id,name,created_at,updated_at) VALUES('agent','codex','2026-11-08','2026-11-08')")
+        conn.execute("INSERT OR IGNORE INTO repos(id,full_name,created_at,updated_at) VALUES('repo','example/diagnostic','2026-11-08','2026-11-08')")
+        conn.execute("INSERT OR IGNORE INTO task_archetypes(id,name,description,created_at,updated_at) VALUES('implementation','implementation','Fixture task','2026-11-08','2026-11-08')")
+        conn.execute("INSERT INTO workspaces(id,root_path,path_hash,label,repo_id,source_key,confidence,raw_json,created_at,updated_at) VALUES('diagnostic-workspace',?,'diagnostic','Diagnostic fixture','repo','fixture',1,'{}','2026-11-08','2026-11-08')", (str(tmp_path),))
+        for index in range(100, 103):
+            uid = seed_execution(conn, index)
+            conn.execute("UPDATE sessions SET workspace_id='diagnostic-workspace' WHERE id=?", (f'session-{index}',))
+            conn.execute("UPDATE execution_units SET workspace_id='diagnostic-workspace' WHERE id=?", (uid,))
+        mark_snapshot(conn, ready=True)
+        conn.commit()
+    PublishedSnapshotStore(db, reserve_bytes=0).publish(evidence_revision='scripted-ai-source')
+    monkeypatch.setenv('OPENAI_API_KEY', 'scripted-key')
+    calls = []
+    async def complete(self, prompt):
+        packet = json.loads(prompt)['evidence']
+        ids = [item['id'] for item in packet['executions']]
+        calls.append(packet)
+        if mutate_source:
+            with closing(connect_sqlite(db)) as conn:
+                conn.execute('UPDATE execution_units SET eligible=0 WHERE id=?', (ids[0],))
+                conn.commit()
+        value = {'summary': 'Scripted hypothesis, not measured AI quality.', 'hypotheses': [],
+                 'skill_proposals': [{'proposed_action': 'create', 'base_version_id': None,
+                    'mechanism': 'Fixture procedure.', 'prerequisites': [], 'source_execution_ids': ids,
+                    'rationale': 'Independent verification remains required.'}]}
+        return {'model': self.config.model, 'status': 'completed', 'output': [
+            {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': json.dumps(value)}]}]}
+    monkeypatch.setattr(TextDiagnosticClient, 'complete', complete)
+    cli = CliRunner().invoke(main, ['diagnose', 'prepare', 'Inspect the captured behavior.',
+        '--project-root', str(tmp_path), '--model', 'diagnostic-test', '--base-url',
+        'https://diagnostic.invalid/v1', '--json', '--db-path', str(db)])
+    assert cli.exit_code == 0, cli.output
+    prepared = json.loads(cli.output)
+    assert prepared['budget']['used'] == 0 and not calls
+    identity = prepared['id']
+    accepted = asyncio.run(client.request('POST', f'/api/diagnostics/{identity}/run'))
+    job = runner.jobs.queued(agent=True)
+    assert job.kind == 'ai_diagnosis' and job.job_id == accepted['job_id']
+    assert runner.jobs.queued() is None
+    execute_job(runner, job.job_id)
+    assert runner.jobs.get(job.job_id).state.value == 'succeeded'
+    direct = asyncio.run(client.request('GET', f'/api/diagnostics/{identity}'))
+    assert direct['status'] == ('stale' if mutate_source else 'completed') and len(calls) == 1
+    if mutate_source:
+        assert direct['result']['skill_decisions'][0]['disposition'] == 'abstain'
+    assert direct['result']['executable_guidance_selected'] is False
+    assert asyncio.run(reflect_diagnostics(identity)) == direct
+    inspected = CliRunner().invoke(main, ['diagnose', 'show', identity, '--json', '--db-path', str(db)])
+    assert inspected.exit_code == 0 and json.loads(inspected.output) == direct
+    listing = asyncio.run(reflect_diagnostics())
+    assert listing['diagnostics'][0]['evidence_state'] == 'not_rechecked'
+    assert len(calls) == 1
+    jobs_before = len(runner.jobs.list())
+    with pytest.raises(Exception, match='consumed'):
+        asyncio.run(client.request('POST', f'/api/diagnostics/{identity}/run'))
+    assert len(runner.jobs.list()) == jobs_before and len(calls) == 1
+
+
 def test_saved_draft_is_available_to_shell_completion(product_backend):
     _, _, client = product_backend
     created = asyncio.run(client.request('POST', '/api/workflows', body={'content': {
@@ -914,6 +983,6 @@ def test_comparison_mcp_tools_are_read_only():
     from reflect.mcp import mcp
 
     tools = {tool.name:tool for tool in asyncio.run(mcp.list_tools())}
-    for name in ('reflect_compare','reflect_comparison_options'):
+    for name in ('reflect_compare','reflect_comparison_options','reflect_diagnostics'):
         assert tools[name].annotations.readOnlyHint is True
         assert tools[name].annotations.destructiveHint is False

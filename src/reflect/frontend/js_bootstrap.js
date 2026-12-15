@@ -253,7 +253,7 @@ async function pollPreparationStatus(){
   preparationStatusPollTimer = null;
   try {
     const response = await fetch('/api/status', {
-      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'9'},
+      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'10'},
       cache: 'no-store',
     });
     if (!response.ok) throw new Error('status-unavailable');
@@ -337,7 +337,7 @@ async function loadDashboardData(){
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'9'}, signal: controller.signal, cache: 'no-store'};
+          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'10'}, signal: controller.signal, cache: 'no-store'};
           const response = await fetch(reportUrlWithCurrentFilters(), options);
           if (response.ok) return await response.json();
           const pending = response.status === 503 ? await response.json() : null;

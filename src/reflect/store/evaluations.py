@@ -35,6 +35,10 @@ class EvaluationIndex:
                     candidate_id TEXT NOT NULL, receipt_id TEXT NOT NULL,
                     PRIMARY KEY(candidate_id,receipt_id)
                 );
+                CREATE TABLE IF NOT EXISTS ai_diagnostics (
+                    id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, plan_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL, result_hash TEXT
+                );
                 INSERT OR IGNORE INTO user_state_metadata VALUES ('engineering_evaluation_schema',1);
                 COMMIT;
             """)
@@ -49,6 +53,39 @@ class EvaluationIndex:
                 ).fetchone()
                 is not None
             )
+
+    def register_diagnostic(self, identity: str, root: Path, plan_hash: str) -> None:
+        with closing(connect_sqlite(self.path, strict_durability=True)) as conn:
+            conn.execute('INSERT INTO ai_diagnostics VALUES (?,?,?,?,NULL)',
+                         (identity, str(root.resolve()), plan_hash, datetime.now(UTC).isoformat()))
+            conn.commit()
+
+    def diagnostic(self, identity: str) -> tuple[Path, str, str | None]:
+        with closing(connect_sqlite_read_only(self.path, profile=None)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='ai_diagnostics'").fetchone():
+                raise KeyError('AI diagnosis not found')
+            row = conn.execute('SELECT root,plan_hash,result_hash FROM ai_diagnostics WHERE id=?', (identity,)).fetchone()
+            if row is None:
+                raise KeyError('AI diagnosis not found')
+            return Path(row[0]), row[1], row[2]
+
+    def finish_diagnostic(self, identity: str, result_hash: str) -> None:
+        with closing(connect_sqlite(self.path, strict_durability=True)) as conn:
+            changed = conn.execute('UPDATE ai_diagnostics SET result_hash=? WHERE id=? AND result_hash IS NULL',
+                                   (result_hash, identity)).rowcount
+            if changed != 1:
+                raise ValueError('Diagnostic result is missing or already immutable')
+            conn.commit()
+
+    def diagnostics(self, *, limit: int = 20) -> list[str]:
+        if not 1 <= limit <= 100:
+            raise ValueError('Use a bounded diagnostic page')
+        if not self.path.exists():
+            return []
+        with closing(connect_sqlite_read_only(self.path, profile=None)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='ai_diagnostics'").fetchone():
+                return []
+            return [row[0] for row in conn.execute('SELECT id FROM ai_diagnostics ORDER BY created_at DESC,id LIMIT ?', (limit,))]
 
     def start_receipt(self, receipt: AcquisitionReceipt, directory: Path) -> None:
         if receipt.status != "started":

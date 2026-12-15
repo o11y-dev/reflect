@@ -14,6 +14,8 @@
 
 ### Added
 
+- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 10 requires restarting older daemons.
+
 - Automatically record model-free skill-maintenance assessments when tasks complete and reassess them after captured evidence refreshes. Inspect immutable receipts and bounded provenance graphs through CLI, API and MCP; distinguish reported completion, explicit selection, historical offers, observed references and check results. Authoring and deployment remain separate reviewed steps.
 
 - Propose skill reuse, exact-version updates, new scoped skills or abstention with `reflect skills discover --maintenance`. Recheck canonical evidence, require new independent checked support for a rewrite, retain decision provenance and preserve deployed versions. Weak, changed, incompatible or unavailable bases abstain; every new or changed instruction remains pending operator review.

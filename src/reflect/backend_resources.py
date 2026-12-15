@@ -128,6 +128,8 @@ def install_product_resources(app, runner):
 
     from reflect.evaluation.resources import install_evaluation_resources
     install_evaluation_resources(app, runner)
+    from reflect.diagnostics.resources import install_diagnostic_resources
+    install_diagnostic_resources(app, runner)
     application = ReflectApplication(runner.db_path)
     resources = ProductResources(application, runner)
     harnesses = AuthoringHarnesses(application.user_state)
