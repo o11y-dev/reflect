@@ -62,15 +62,17 @@ def test_upgrade_keeps_raw_evidence_and_withdraws_unmatched_family(tmp_path, fea
 
 
 def test_old_api_clients_get_a_version_mismatch(tmp_path):
+    from reflect.backend_client import API_VERSION
     from tests.test_dashboard_sql_api import _job_client
 
     client, runner = _job_client(tmp_path / 'api.db', refresh=False)
     try:
-        response = client.get('/api/backend', headers={'X-Reflect-API-Version': '2'})
-        assert response.status_code == 409
-        current = client.get('/api/backend', headers={'X-Reflect-API-Version': '7'})
+        for old_version in ('2','7'):
+            response = client.get('/api/backend', headers={'X-Reflect-API-Version': old_version})
+            assert response.status_code == 409
+        current = client.get('/api/backend', headers={'X-Reflect-API-Version': str(API_VERSION)})
         assert current.status_code == 200
-        assert current.json()['api_version'] == 7
+        assert current.json()['api_version'] == API_VERSION
         client.headers.pop('x-reflect-api-version', None)
         assert client.get('/api/jobs').status_code == 409
     finally:
