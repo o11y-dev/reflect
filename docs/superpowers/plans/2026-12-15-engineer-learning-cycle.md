@@ -40,3 +40,9 @@ Semantic consolidation, global graph integration, automatic budgeted authoring, 
 - Replaying availability checks over the recorded Requests target questions must retain their actual lack of exposure. Scripted positive checks do not establish held-out productivity.
 
 The current value goal remains unproven. This plan does not authorize new paid starts or deployments, and memory/evidence retain their untrusted-data/no-instruction-authority boundary.
+
+## AI diagnosis checkpoint
+
+The first AI stage is now an opt-in text-only diagnostic adapter over a frozen, bounded canonical evidence packet. Preparation and inspection make no model calls. A separate operator action spends a single-attempt scope with explicit model, endpoint, token and time limits. Reports retain hypotheses, counterexamples, source IDs, exact skill bases, structural guard dispositions and usage. No model tools, file edits, instruction staging, selection or deployment are available. Existing historical baseline and review gates still apply; semantic compatibility and independent task acceptance remain unverified.
+
+The CLI, authenticated API, read-only MCP and Impact inspection share the same owner. Scripted transport checks cover stale evidence, conflicting claims, weak support, no match, malformed output, exact-version binding, failed/interrupted scopes and escaped UI text. They do not establish model reasoning quality or native engineer/harness benefit. Automatic budgeted triggering, verified diagnosis-to-intervention transfer and two successive held-out cycles remain incomplete. See [diagnostic behavior and limits](../../diagnostics.md). No new live request is authorized by this implementation.
