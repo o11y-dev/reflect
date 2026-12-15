@@ -9,7 +9,7 @@ from click.testing import CliRunner
 from test_dashboard_sql_api import _seed_sql_report_db
 
 from reflect.backend_api import install_backend
-from reflect.backend_client import BackendClient, BackendEndpoint
+from reflect.backend_client import API_VERSION, BackendClient, BackendEndpoint
 from reflect.backend_lifecycle import BackendLocator
 from reflect.backend_runtime import BackendJobRunner, action_store_path
 from reflect.core import main
@@ -482,6 +482,38 @@ def test_skill_maintenance_import_rejected_before_a_job_is_queued(product_backen
     assert runner.jobs.queued(agent=True) is None
 
 
+def test_automatic_learning_receipt_shared_by_mcp_api_and_cli(product_backend, tmp_path, monkeypatch):
+    from reflect.mcp import reflect_complete, reflect_context, reflect_explain, reflect_task_status
+    from tests.backend_helpers import execute_job
+
+    db, runner, client = product_backend
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Completion must not invoke a model')
+    monkeypatch.setattr('reflect.evaluation.discovery.DiscoveryInvocation.run', forbidden)
+    started = asyncio.run(reflect_context('Inspect local evidence.', path=str(tmp_path),
+        runtime_session_id='unobserved-session', runtime_agent='codex'))
+    task_id = started['task_run_id']
+    asyncio.run(reflect_complete(task_id, 'success', verification_passed=True))
+    job = runner.jobs.queued()
+    assert job.kind == 'task_projection'
+    execute_job(runner, job.job_id)
+    status = asyncio.run(reflect_task_status(task_id))
+    receipt_id = status['learning_assessment_id']
+    assert receipt_id.startswith('skill_learning_')
+    from_task = asyncio.run(reflect_explain(task_id))['entity']['learning']
+    from_receipt = asyncio.run(reflect_explain(receipt_id))['entity']
+    direct = asyncio.run(client.request('GET', '/api/entities/' + receipt_id))['entity']
+    assert from_task == from_receipt == direct
+    assert direct['decisions'][0]['action'] == 'abstain' and direct['authoring_started'] is False
+    assert direct['independent_acceptance'] == 'unknown' and direct['instruction_authority'] == 'none'
+    jobs_before = len(runner.jobs.list())
+    cli = CliRunner().invoke(main, ['skills', 'learning', task_id, '--json', '--db-path', str(db)])
+    assert cli.exit_code == 0, cli.output
+    assert json.loads(cli.output) == direct
+    assert len(runner.jobs.list()) == jobs_before
+    assert not any(job.kind == 'skill_discovery' for job in runner.jobs.list())
+
+
 def test_saved_draft_is_available_to_shell_completion(product_backend):
     _, _, client = product_backend
     created = asyncio.run(client.request('POST', '/api/workflows', body={'content': {
@@ -737,7 +769,7 @@ def test_cold_discovery_accepts_scoped_dependency_before_evidence_exists(tmp_pat
     runner.initialize_local_state()
     app = build_dashboard_app(docs_dir=tmp_path, db_path=db)
     install_backend(app, runner, token='test', port=8765)
-    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':'8'})
+    client = TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer test','X-Reflect-API-Version':str(API_VERSION)})
     assert client.get('/api/findings').status_code == 503
     monkeypatch.setattr('shutil.which', lambda name: f'/fake/{name}' if name == 'codex' else None)
     harnesses = '/api/discovery/harnesses'
