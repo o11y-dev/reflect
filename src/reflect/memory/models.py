@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 GENERATED_MEMORY_SOURCES = frozenset(
-    {"filesystem_instruction_scan", "codex_session_context", "graph_candidate"}
+    {"filesystem_instruction_scan", "codex_session_context", "graph_candidate", "repository_symbol_index"}
 )
 
 

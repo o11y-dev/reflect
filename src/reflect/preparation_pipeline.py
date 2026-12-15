@@ -800,7 +800,9 @@ def prepare_sql_report_db(
         conn.commit()
         phase_started = perf_counter()
         from reflect.improvements.service import ImprovementService
+        from reflect.memory.repository_symbols import RepositorySymbolMemoryAdapter
         from reflect.memory.sqlite_provider import LocalSQLiteMemoryProvider
+        repository_memory_result = RepositorySymbolMemoryAdapter(conn).sync(session_ids=analysis_scope)
         LocalSQLiteMemoryProvider(conn, maintain_search_index=False).validate_sources()
 
         # Existing stores may have canonical evidence but no execution units.
@@ -976,6 +978,7 @@ def prepare_sql_report_db(
         "cursor_usage_estimates": cursor_usage_result,
         "refresh_plan": refresh_plan.as_dict(),
         "graph": graph_result,
+        "repository_memory": repository_memory_result,
         "rollups": rollup_result,
         "improvements": improvement_result,
         "changed_sessions": len(changed_session_ids),
