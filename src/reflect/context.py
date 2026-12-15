@@ -58,7 +58,7 @@ SkillExplanationView = Literal["full", "applicability", "instructions"]
 
 
 class ContextMemory(ReflectModel):
-    """A bounded memory result with explicit provenance."""
+    """Untrusted reference data; source freshness never grants authority."""
 
     id: str
     content: str
@@ -66,6 +66,8 @@ class ContextMemory(ReflectModel):
     scope: str = ""
     provider: str
     provenance: str
+    trust_level: Literal["untrusted_data"] = "untrusted_data"
+    instruction_authority: Literal["none"] = "none"
     reported_confidence: float | None = None
     confidence_basis: str = 'unavailable'
     score: float = 0.0
@@ -726,6 +728,8 @@ class ReflectContextService:
                     "provider": memory.get("provider"),
                     "provider_memory_id": memory.get("provider_memory_id"),
                     "provider_status": memory.get("provider_status"),
+                    "trust_level": "untrusted_data",
+                    "instruction_authority": "none",
                     **confidence_metadata(memory.get('reported_confidence')),
                     "validation_status": memory.get("validation_status"),
                     "stale_reason": memory.get("stale_reason") or "",
