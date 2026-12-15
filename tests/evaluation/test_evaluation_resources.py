@@ -186,7 +186,7 @@ def test_saved_skill_execution_requires_application_and_restores_its_package(app
     assert plan.assignment_order[-1].variant == "baseline"
     store = EvaluationStore.create(project.parent / "comparison", plan)
     service.index.register(evaluation_id="saved", root=store.root, plan_hash=plan.plan_hash)
-    with pytest.raises(ValueError, match="[Aa]ppl|deploy"):
+    with pytest.raises(ValueError, match="preflight blocked"):
         service.run("saved")
     assert store.read_attempts() == []
     with app.workflow_action(candidate, action_kind="apply") as workflows:
@@ -224,7 +224,7 @@ def test_failed_preflight_exposes_error_and_allows_only_zero_attempt_retry(appro
     runner.jobs.claim(first["job_id"], owner="fixture")
     _execute_job(db, runner.jobs.path, first["job_id"], "fixture")
     detail = asyncio.run(request("GET", "/api/evaluations/retry"))
-    assert detail["state"] == "failed" and "Apply" in detail["execution"]["error"]
+    assert detail["state"] == "failed" and "preflight blocked" in detail["execution"]["error"]
     assert store.read_attempts() == [] and store.invocation_count() == 0
     assert (
         asyncio.run(request("POST", "/api/evaluations/retry/run", "first"))["job_id"]

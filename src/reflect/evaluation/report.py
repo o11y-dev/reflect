@@ -148,6 +148,7 @@ def _setup(receipts, plan) -> EvaluationSetup:
 
 def build_report(store: EvaluationStore) -> EvaluationReport:
     plan, items = store.read_plan(), store.read_attempts()
+    preflight = store.read_preflights()
     keys = ("baseline",) if plan.design == "source" else ("baseline", "guided")
     cases = []
     for case in plan.scenarios:
@@ -171,6 +172,8 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
     planned_per_variant = len(cases) * plan.repeats
     planned_pairs = 0 if plan.design == "source" else planned_per_variant
     return EvaluationReport(
+        preflight=[record.model_dump(mode='json') for record in preflight],
+        preflight_setup_seconds=sum(record.elapsed_seconds for record in preflight if record.phase == 'initial') if preflight else None,
         reflect_version=plan.runner_version,
         method=plan.method,
         lifecycle={
@@ -310,6 +313,12 @@ def _notes(report: EvaluationReport) -> list[str]:
         f"Runner Reflect {report.reflect_version}; artifact schema {report.schema_version}; runner {report.agent_kind}; requested model {report.requested_model or 'unavailable'} (provider identity unverified); seed {report.seed}; repeats {report.repeats}; timeout {report.timeout_seconds:g}s.",
         f"Plan SHA256: {report.plan_hash}. Rate card SHA256: {report.rate_card_hash or 'unavailable'}.",
     ]
+    for record in report.preflight:
+        notes.append(f"Comparison availability {record['phase']}: {record['status']}; declared purpose {record['purpose']}; inspection {_number(record['elapsed_seconds'])}s. Availability does not establish applicability, actual selection or delivery.")
+        for item in record['checks']:
+            check = item['availability']
+            notes.append(f"{item['scenario_id']} / {item['intervention_kind']}: {check['status']} ({check['reason']}).")
+    notes.append(f"Preflight setup inspection: {_number(report.preflight_setup_seconds)}s, additional to task totals. Guided rechecks are included in task totals. These phase timings exclude receipt/report persistence; whole-cycle evaluation must retain that overhead too.")
     for key, value in report.variants.items():
         for label, distribution in (
             ("agent", value.agent_seconds),

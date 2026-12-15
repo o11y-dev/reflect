@@ -14,7 +14,9 @@
 
 ### Added
 
-- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 10 requires restarting older daemons.
+- Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection. Backend API 11 requires restarting older daemons.
+
+- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 11 requires restarting older daemons.
 
 - Automatically record model-free skill-maintenance assessments when tasks complete and reassess them after captured evidence refreshes. Inspect immutable receipts and bounded provenance graphs through CLI, API and MCP; distinguish reported completion, explicit selection, historical offers, observed references and check results. Authoring and deployment remain separate reviewed steps.
 

@@ -151,7 +151,10 @@ class EvaluationRunner:
         max_invocations=None,
         repository=None,
         design="paired",
+        comparison_purpose=None,
     ) -> EvaluationPlan:
+        if comparison_purpose is not None:
+            agent.spec.configuration['comparison_purpose'] = comparison_purpose
         return EvaluationPlan(
             mode="demo" if agent.spec.kind == "reference" else "agent",
             method="skill_mcp" if treatment else "curated_guidance",
@@ -193,8 +196,11 @@ class EvaluationRunner:
 
     def _execute(self, plan, store, agent, cases):
         from reflect.evaluation.native import CapturedCodexSessions, inspect_codex_evidence
+        from reflect.evaluation.preflight import ComparisonPreflight
         from reflect.evaluation.workspace import RepositoryWorkspace
 
+        preflight = ComparisonPreflight(plan, store)
+        preflight.require_initial(list(cases.values()))
         workspace_strategy = RepositoryWorkspace(plan.repository) if plan.repository else None
         capture = (
             CapturedCodexSessions(store.root / "native")
@@ -202,18 +208,16 @@ class EvaluationRunner:
             else None
         )
         for assignment in plan.assignment_order:
-            if plan.treatment:
-                from reflect.evaluation.service import EvaluationService
-
-                EvaluationService(Path(agent.spec.configuration["db_path"])).validate_treatment(
-                    plan.treatment
-                )
             attempt = store.start_attempt(assignment)
             directory = store.root / attempt.directory
             workspace = directory / "workspace"
             case = cases[attempt.scenario_id]
             start = time.monotonic()
             try:
+                if plan.treatment:
+                    from reflect.evaluation.service import EvaluationService
+
+                    EvaluationService(Path(agent.spec.configuration["db_path"])).validate_treatment(plan.treatment)
                 directory.mkdir(parents=True, exist_ok=True)
                 if workspace_strategy:
                     workspace = workspace_strategy.prepare(case)
@@ -253,6 +257,7 @@ class EvaluationRunner:
                     if not key.startswith(("REFLECT_", "OTEL_"))
                 }
                 env["NO_COLOR"] = "1"
+                preflight.require_guided(assignment, case)
                 if self.before_invocation:
                     self.before_invocation(assignment, prompt, directory, workspace)
                 proc = EvaluationProcess(directory, timeout_seconds=plan.timeout_seconds).run(

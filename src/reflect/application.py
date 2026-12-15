@@ -1,7 +1,8 @@
 """Application-owned evidence reads and independently committed workflow actions."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from reflect.backend_runtime import action_store_path
@@ -23,6 +24,19 @@ class ReflectApplication:
             raise SnapshotNotReadyError('The first completed report is preparing')
         with SnapshotReadContext(self.db_path) as context:
             yield ImprovementService(context.connection, initialize_schema=False)
+
+    def publication_revision(self, connection) -> tuple[str | None, bool]:
+        """Compare a leased read's revision with current canonical evidence."""
+        published = connection.execute(
+            "SELECT value FROM store_metadata WHERE key='canonical_mutation_revision'"
+        ).fetchone()
+        # The ordinary read helper borrows this request's pinned snapshot.
+        # This comparison explicitly needs the independent working database.
+        with closing(sqlite3.connect(self.db_path.as_uri() + '?mode=ro', uri=True)) as canonical:
+            current = canonical.execute(
+                "SELECT value FROM store_metadata WHERE key='canonical_mutation_revision'"
+            ).fetchone()
+        return (current[0] if current else None, bool(published and current and published[0] == current[0]))
 
     @contextmanager
     def workflow_action(self, candidate_id: str, *, action_kind: str,

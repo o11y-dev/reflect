@@ -23,6 +23,7 @@ class PlanRequest(BaseModel):
     seed: int = 20261212
     timeout_seconds: float = Field(default=180, gt=0, le=1800)
     rate_card: EvaluationRateCard | None = None
+    comparison_purpose: PreflightPurpose | None = None
 
 
 class PilotRequest(BaseModel):

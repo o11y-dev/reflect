@@ -39,7 +39,7 @@ function reportReadResponse(url, options = {}){
   if (isStaticDemo()) return staticReportSource.read(url, options);
   const address = String(url);
   if (address.startsWith('/api/') || address.startsWith(window.location.origin + '/api/')) {
-    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'10'}};
+    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'11'}};
   }
   return fetch(url, options);
 }
