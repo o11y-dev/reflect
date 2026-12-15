@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from reflect.evaluation.models import EvaluationRateCard
 from reflect.evaluation.pilot import PilotCycle
+from reflect.evaluation.preflight import PreflightPurpose
 from reflect.evaluation.service import EvaluationService
 
 
@@ -38,8 +39,21 @@ class TreatmentRequest(BaseModel):
     version_id: str
 
 
+class PreflightRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1,max_length=16_000)
+    path: str = Field(min_length=1,max_length=4096)
+    skill_version_id: str | None = Field(default=None,max_length=256)
+    purpose: PreflightPurpose = "intervention"
+
+
 def install_evaluation_resources(app, runner):
     service = EvaluationService(runner.db_path)
+
+    @app.post("/api/evaluations/preflight")
+    def preflight(body: PreflightRequest):
+        return service.preflight(body.question,path=Path(body.path),
+            skill_version_id=body.skill_version_id,purpose=body.purpose)
 
     @app.post("/api/evaluations")
     def create(body: PlanRequest):

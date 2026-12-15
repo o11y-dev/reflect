@@ -7,6 +7,7 @@ from pathlib import Path
 from reflect.application import ReflectApplication
 from reflect.backend_runtime import action_store_path
 from reflect.evaluation.models import EvaluationTreatment
+from reflect.evaluation.preflight import PreflightPurpose
 from reflect.store.evaluations import EvaluationIndex
 
 
@@ -15,6 +16,15 @@ class EvaluationService:
         self.db_path = Path(db_path).expanduser().resolve()
         self.application = ReflectApplication(self.db_path)
         self.index = EvaluationIndex(action_store_path(self.db_path))
+
+    def preflight(self, question: str, *, path: Path, skill_version_id: str | None = None,
+                  purpose: PreflightPurpose = "intervention") -> dict:
+        from reflect.evaluation.preflight import ContextPreflight
+
+        with self.application.read() as service:
+            return ContextPreflight(service.conn).inspect(
+                question,path=path,skill_version_id=skill_version_id,purpose=purpose,
+            ).model_dump(mode="json")
 
     def freeze_treatment(self, version_id: str, project_root: Path) -> EvaluationTreatment:
         with self.application.read() as service:
