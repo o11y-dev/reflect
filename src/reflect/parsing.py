@@ -935,10 +935,20 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
         if record_type == "event_msg" and payload.get("type") in {"task_started", "turn_started"} and payload.get("turn_id"):
             base_attrs["gen_ai.client.turn_id"] = str(payload["turn_id"])
         if record_type == "event_msg" and payload.get("type") in {"task_complete", "task_completed", "turn_complete", "turn_completed"}:
-            yield _make_flat_span("gen_ai.client.hook.Stop", ts_ns, ts_ns, {
+            terminal_attrs = {
                 **base_attrs, "gen_ai.client.hook.event": "Stop", "reflect.turn.terminal": True,
                 **({"gen_ai.client.turn_id": str(payload["turn_id"])} if payload.get("turn_id") else {}),
-            }, trace_id, f"{index}:terminal")
+            }
+            error = payload.get("error")
+            if error is not None:
+                details = error if isinstance(error, dict) else {}
+                terminal_attrs.update({
+                    "gen_ai.client.status": "error",
+                    "error.type": str(details.get("codex_error_info") or "CodexError")[:200],
+                    "error.message": str(details.get("message") or _json_dumps(error))[:500],
+                })
+            yield _make_flat_span("gen_ai.client.hook.Stop", ts_ns, ts_ns,
+                                  terminal_attrs, trace_id, f"{index}:terminal")
             continue
 
         if record_type == "response_item":
