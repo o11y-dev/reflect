@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import monotonic
 
 from reflect.application import ReflectApplication
 from reflect.backend_runtime import action_store_path
@@ -21,10 +22,19 @@ class EvaluationService:
                   purpose: PreflightPurpose = "intervention") -> dict:
         from reflect.evaluation.preflight import ContextPreflight
 
+        started = monotonic()
         with self.application.read() as service:
-            return ContextPreflight(service.conn).inspect(
+            report = ContextPreflight(service.conn).inspect(
                 question,path=path,skill_version_id=skill_version_id,purpose=purpose,
-            ).model_dump(mode="json")
+            )
+            _, current = self.application.publication_revision(service.conn)
+            if not current:
+                report = report.model_copy(update={
+                    "status": "unavailable", "reason": "source_publication_not_current",
+                    "memories": [], "skills": [],
+                })
+            report.elapsed_seconds = monotonic() - started
+            return report.model_dump(mode="json")
 
     def freeze_treatment(self, version_id: str, project_root: Path) -> EvaluationTreatment:
         with self.application.read() as service:
