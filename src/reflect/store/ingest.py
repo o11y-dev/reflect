@@ -41,7 +41,7 @@ from reflect.utils import jsonl_source_path
 CHECKPOINT_HASH_WINDOW_BYTES = 64 * 1024
 JSONL_SCAN_CHUNK_BYTES = 64 * 1024
 SOURCE_DECODER_VERSION = 2
-NATIVE_DECODER_VERSION = 7
+NATIVE_DECODER_VERSION = 8
 logger = logging.getLogger(__name__)
 
 IngestionResult = dict[str, int | str]
@@ -54,11 +54,13 @@ def _source_decoder_version(source_id: str, source_type: str) -> int:
         return 3
     if source_type != "native_session":
         return SOURCE_DECODER_VERSION
-    # Only Codex and Copilot changed in this decoder. Keep existing checkpoints
-    # for the other native adapters, including OpenCode's relational cursor.
+    # Version 8 changes only Codex terminal errors. Keep other adapters'
+    # checkpoints, including Copilot's version 7 accounting projection.
     if source_id.startswith(("native_session:claude:", "native_session:cursor:",
                              "native_session:gemini:", "native_session:opencode:")):
         return 5
+    if source_id.startswith("native_session:copilot:"):
+        return 7
     return NATIVE_DECODER_VERSION
 
 

@@ -86,6 +86,92 @@ def test_codex_cumulative_samples_are_not_additive_requests(tmp_path):
     assert stops[0]["gen_ai.request.model"] == "observed-model"
 
 
+@pytest.fixture
+def codex_provider_failure(tmp_path):
+    path = tmp_path / "codex-failed.jsonl"
+    # Native Codex 0.172 task_complete shape retained from a rejected API call.
+    error = {
+        "message": json.dumps({"type": "error", "error": {
+            "message": "Organization policy prevents Codex usage. " * 20,
+            "type": "invalid_request_error", "code": "codex_byok_restricted_by_api_credit_promo",
+        }, "status": 400}),
+        "codex_error_info": "other",
+    }
+    write_records(path, [
+        codex_record("session_meta", {"id": "failed-codex"}, 0),
+        codex_record("turn_context", {"turn_id": "failed-turn"}, 1),
+        codex_record("event_msg", {"type": "task_complete", "turn_id": "failed-turn",
+                                  "last_agent_message": None, "error": error}, 2),
+    ])
+    return path
+
+
+def test_codex_failed_turn_retains_error_and_terminal_boundary(codex_provider_failure, tmp_path):
+    spans = list(_iter_codex_session_spans(codex_provider_failure))
+    stop = next(span["attributes"] for span in spans
+                if span["attributes"]["gen_ai.client.hook.event"] == "Stop")
+    assert stop["gen_ai.client.status"] == "error"
+    assert stop["error.type"] == "other"
+    assert stop["error.message"].startswith('{"type": "error"')
+    assert len(stop["error.message"]) == 500
+    assert stop["reflect.turn.terminal"] is True
+    assert stop["gen_ai.client.turn_id"] == "failed-turn"
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        migrate(conn)
+        ingest_native_session_file(conn, file_path=codex_provider_failure, agent="codex", skip_unchanged=True)
+        assert normalize_pending_raw_events(conn)["failed"] == 0
+        assert conn.execute("SELECT status,failure_count FROM sessions").fetchone() == ("error", 1)
+        assert conn.execute("SELECT COUNT(*) FROM tool_invocations").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("error_fields", [{}, {"error": None}], ids=["absent", "null"])
+def test_codex_successful_terminal_has_no_error(tmp_path, error_fields):
+    path = tmp_path / "codex.jsonl"
+    write_records(path, [codex_record("event_msg", {
+        "type": "task_complete", "turn_id": "turn", **error_fields,
+    }, 0)])
+    stop = next(span["attributes"] for span in _iter_codex_session_spans(path)
+                if span["attributes"]["gen_ai.client.hook.event"] == "Stop")
+    assert stop["reflect.turn.terminal"] is True
+    assert "gen_ai.client.status" not in stop
+    assert "error.message" not in stop
+
+
+def test_codex_decoder_upgrade_repairs_unchanged_failed_session(codex_provider_failure, tmp_path, monkeypatch):
+    from reflect.store import ingest
+
+    parser = ingest._iter_codex_session_spans
+
+    def legacy_parser(path):
+        for span in parser(path):
+            for key in ("gen_ai.client.status", "error.type", "error.message"):
+                span["attributes"].pop(key, None)
+            yield span
+
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        migrate(conn)
+        with monkeypatch.context() as old:
+            old.setattr(ingest, "NATIVE_DECODER_VERSION", 7)
+            old.setattr(ingest, "_iter_codex_session_spans", legacy_parser)
+            ingest_native_session_file(conn, file_path=codex_provider_failure, agent="codex", skip_unchanged=True)
+            assert normalize_pending_raw_events(conn)["failed"] == 0
+        assert conn.execute("SELECT status FROM sessions").fetchone()[0] == "ok"
+        replay = ingest_native_session_file(conn, file_path=codex_provider_failure, agent="codex", skip_unchanged=True)
+        assert replay["replaced_native_events"] > 0
+        assert normalize_pending_raw_events(conn)["failed"] == 0
+        assert conn.execute("SELECT status,failure_count FROM sessions").fetchone() == ("error", 1)
+        assert conn.execute("""SELECT status FROM steps
+            WHERE json_extract(raw_attrs_json, '$."gen_ai.client.hook.event"') = 'Stop'""").fetchall() == [("error",)]
+        assert ingest_native_session_file(conn, file_path=codex_provider_failure, agent="codex", skip_unchanged=True)["unchanged"] == 1
+    finally:
+        conn.close()
+
+
 def test_claude_request_updates_and_tool_results_are_reconciled(tmp_path):
     path = tmp_path / "claude.jsonl"
     common = {"sessionId": "claude", "timestamp": "2026-11-01T10:00:00Z"}
