@@ -108,6 +108,8 @@
 
 ### Fixed
 
+- Preserve errors on native Codex terminal events instead of reporting rejected provider requests as successful sessions. Refresh unchanged retained Codex sources once to repair their canonical status without replaying unrelated adapters.
+
 - Recognize canonical structured native tool arguments when indexing repository symbol locations. A present but unusable canonical payload cannot fall back to a conflicting legacy path; shell text still does not seed file memory.
 
 - Initialize discovery receipt storage before reserving an invocation, so a fresh evaluation index cannot consume a start before failing on missing tables.
