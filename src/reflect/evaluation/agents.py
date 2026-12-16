@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 from reflect.agent_output import decode_codex_output, native_usage_counters
+from reflect.api_endpoints import api_base_url
 from reflect.evaluation.models import EvaluationAgentSpec, EvaluationUsage, Scenario
 
 
@@ -44,7 +46,7 @@ class ExternalAgent:
 
 
 class CodexAgent(ExternalAgent):
-    def __init__(self, model: str, *, executable: str = "codex"):
+    def __init__(self, model: str, *, executable: str = "codex", authentication: str | None = None):
         if not model.strip():
             raise ValueError("Choose --model to pin the requested model for both variants")
         super().__init__(
@@ -67,6 +69,15 @@ class CodexAgent(ExternalAgent):
             output_format="codex_jsonl",
         )
         self.spec.kind = "codex"
+        if authentication not in (None, 'current', 'openai_api_key'):
+            raise ValueError('Choose current or openai_api_key authentication')
+        if authentication is not None:
+            self.spec.configuration['authentication'] = authentication
+        if authentication == 'openai_api_key':
+            endpoint = api_base_url(os.environ.get('OPENAI_BASE_URL') or 'https://api.openai.com/v1')
+            self.spec.configuration['api_base_url'] = endpoint
+            self.spec.command.extend(['--config', 'openai_base_url=' + json.dumps(endpoint)])
+            self.spec.command.extend(['--config', 'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_API_KEY"]'])
         self.spec.isolation = [
             "fresh_workspace",
             "ephemeral_session",
@@ -110,15 +121,16 @@ class CycleCodexAgent(CodexAgent):
         evaluation_id: str,
         reasoning_effort: str = "medium",
         executable="codex",
+        authentication: str | None = None,
     ):
-        super().__init__(model, executable=executable)
+        super().__init__(model, executable=executable, authentication=authentication)
         self.spec.command.remove("--ephemeral")
         self.spec.command.extend(["--config", f'model_reasoning_effort="{reasoning_effort}"'])
-        self.spec.configuration = {
+        self.spec.configuration.update({
             "db_path": str(db_path.resolve()),
             "evaluation_id": evaluation_id,
             "reasoning_effort": reasoning_effort,
-        }
+        })
         self.spec.isolation = [
             "fresh_session",
             "retained_native_session",

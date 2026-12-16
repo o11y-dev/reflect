@@ -232,6 +232,56 @@ def test_structured_tool_input_is_supported_but_shell_text_is_not(observed_repo)
     assert adapter.sync(session_ids={"s"})["indexed"] == 0
 
 
+def test_native_refresh_retains_canonical_structured_path_without_manual_fact_authoring(tmp_path, monkeypatch):
+    """A native-format fixture tests ingestion, not an actual Codex model run."""
+    from reflect.preparation_pipeline import prepare_sql_report_db
+
+    root = tmp_path / 'native-project'
+    root.mkdir()
+    (root / '.git').mkdir()
+    (root / 'widget.py').write_text('class NativeRefreshWidget: pass\n')
+    records = [
+        ('session_meta', {'id': 'native-schema-fixture', 'cwd': str(root), 'source': 'cli', 'model_provider': 'openai'}),
+        ('response_item', {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': 'Inspect the local widget definition.'}]}),
+        ('response_item', {'type': 'function_call', 'name': 'read_file', 'call_id': 'read-widget',
+                           'arguments': json.dumps({'file_path': 'widget.py'})}),
+        ('response_item', {'type': 'function_call_output', 'call_id': 'read-widget', 'output': 'class NativeRefreshWidget: pass\n'}),
+        ('response_item', {'type': 'message', 'role': 'assistant', 'phase': 'final_answer',
+                           'content': [{'type': 'output_text', 'text': 'Recorded schema fixture; independent acceptance is unknown.'}]}),
+    ]
+    source = tmp_path / 'rollout-native-schema-fixture.jsonl'
+    source.write_text(''.join(json.dumps({'type': kind, 'timestamp': f'2026-12-15T00:00:0{index}Z', 'payload': body}) + '\n'
+                              for index, (kind, body) in enumerate(records)))
+    monkeypatch.setattr('reflect.pricing._fetch_json_url', lambda *_args, **_kwargs: {})
+    db = tmp_path / 'native.db'
+    result = prepare_sql_report_db(db, otlp_traces=None, include_native_sessions=True, native_sources=(('codex', source),))
+    conn = connect_sqlite(db)
+    try:
+        captured = [json.loads(row[0]) for row in conn.execute('SELECT raw_attrs_json FROM steps')]
+        assert any('gen_ai.client.tool.input' in attrs for attrs in captured)
+        assert not any('gen_ai.client.file_path' in attrs for attrs in captured)
+        assert result['repository_memory']['indexed'] == 1
+        rows = MemoryService(conn).select_context('Find NativeRefreshWidget', path=root)
+        assert len(rows) == 1 and rows[0]['validation_status'] == 'validated'
+        assert rows[0]['instruction_authority'] == 'none'
+        assert 'widget.py' in rows[0]['context_content']
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize('canonical', ['not-json', {}, {'command': 'cat worker.py'}, {'path': 'missing.py'}])
+def test_canonical_tool_input_does_not_fall_back_to_a_conflicting_alias(observed_repo, canonical):
+    from reflect.memory.repository_symbols import RepositorySymbolMemoryAdapter
+
+    conn, root, source = observed_repo
+    conn.execute('UPDATE steps SET raw_attrs_json=?', (json.dumps({
+        'gen_ai.client.tool.input': canonical, 'gen_ai.client.tool_input': {'file_path': str(source)},
+    }),))
+    adapter = RepositorySymbolMemoryAdapter(conn)
+    assert adapter.sync(session_ids={'s'})['indexed'] == 0
+    assert adapter.recall('Widget', path=root) == []
+
+
 def test_deleted_files_and_missing_source_sessions_are_suppressed(observed_repo):
     from reflect.memory.repository_symbols import RepositorySymbolMemoryAdapter
 

@@ -14,9 +14,11 @@
 
 ### Added
 
-- Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection. Backend API 11 requires restarting older daemons.
+- Add explicit per-execution OpenAI-key authentication for native Codex evaluations. Freeze the endpoint and credential source, keep keys out of plans/arguments, and expose the configured mode separately from authentication success. Backend API 12 requires restarting older daemons.
 
-- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 11 requires restarting older daemons.
+- Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection. Backend API 12 requires restarting older daemons.
+
+- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 12 requires restarting older daemons.
 
 - Automatically record model-free skill-maintenance assessments when tasks complete and reassess them after captured evidence refreshes. Inspect immutable receipts and bounded provenance graphs through CLI, API and MCP; distinguish reported completion, explicit selection, historical offers, observed references and check results. Authoring and deployment remain separate reviewed steps.
 
@@ -105,6 +107,8 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Recognize canonical structured native tool arguments when indexing repository symbol locations. A present but unusable canonical payload cannot fall back to a conflicting legacy path; shell text still does not seed file memory.
 
 - Initialize discovery receipt storage before reserving an invocation, so a fresh evaluation index cannot consume a start before failing on missing tables.
 

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from typing import Literal
-from urllib.parse import urlsplit
 
 from pydantic import ConfigDict, Field, field_validator
 
+from reflect.api_endpoints import api_base_url
 from reflect.evaluation.models import content_hash
 from reflect.schema.base import ReflectModel
 
@@ -19,12 +19,7 @@ class DiagnosticConfig(ReflectModel):
     @field_validator('base_url')
     @classmethod
     def endpoint(cls, value: str) -> str:
-        url = urlsplit(value)
-        if (not url.hostname or url.username or url.password or url.query or url.fragment
-                or (url.scheme != 'https' and not
-                    (url.scheme == 'http' and url.hostname in {'localhost', '127.0.0.1', '::1'}))):
-            raise ValueError('Use an HTTPS API base URL without credentials or a loopback test endpoint')
-        return value.rstrip('/')
+        return api_base_url(value)
 
 
 class DiagnosticHypothesis(ReflectModel):

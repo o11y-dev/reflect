@@ -49,6 +49,6 @@ CLI and the dashboard share these authenticated local resources:
 - `GET /api/diagnostics?limit=20` and `GET /api/diagnostics/ID`: inspect reports.
 - MCP `reflect_diagnostics(identity, limit)`: read-only inspection, with no prepare or run operation.
 
-Backend API 11 is required. An older running backend must be restarted with the current installation. This is a text-only Responses API transport, not a native Codex or MCP coding trial. Automatic evidence capture and completion assessments continue separately; automatic budgeted AI triggering, independent semantic verification and a diagnosis-to-reviewed-intervention loop remain future work.
+Backend API 12 is required. An older running backend must be restarted with the current installation. This is a text-only Responses API transport, not a native Codex or MCP coding trial. Automatic evidence capture and completion assessments continue separately; automatic budgeted AI triggering, independent semantic verification and a diagnosis-to-reviewed-intervention loop remain future work.
 
 Reports retain preparation, request/validation elapsed time and provider token buckets, including partial or unknown usage. Prices remain unavailable. These phase timings do not include every end-to-end operation and are not a savings measurement. Future paired evaluations must count source learning, diagnosis, inspection, indexing, retrieval and execution, retain failures and independently check correctness. Scripted transport tests establish mechanics only. Reflect's two-cycle, two-held-out-set value goal remains unproven.

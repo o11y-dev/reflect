@@ -112,6 +112,8 @@ def _settings(fn):
         click.option("--seed", type=int, default=20261212, show_default=True),
         click.option('--comparison-purpose', type=click.Choice(['intervention', 'empty_context_overhead']),
                      help='Freeze an explicit comparison purpose; defaults to intervention.'),
+        click.option('--authentication', type=click.Choice(['current', 'openai_api_key']),
+                     help='Native Codex: current login or OPENAI_API_KEY for this run.'),
         click.option(
             "--timeout",
             type=click.FloatRange(min=0, max=3600, min_open=True),
@@ -124,14 +126,16 @@ def _settings(fn):
     return fn
 
 
-def _plan(catalog, *, agent, model, runner_config, rate_card, scenarios, repeats, seed, timeout, comparison_purpose=None):
+def _plan(catalog, *, agent, model, runner_config, rate_card, scenarios, repeats, seed, timeout, comparison_purpose=None, authentication=None):
     if agent == "codex":
         if runner_config:
             raise ValueError("--runner-config requires --agent external")
         if not model:
             raise ValueError("Choose --model for the live Codex agent")
-        adapter = CodexAgent(model)
+        adapter = CodexAgent(model, authentication=authentication)
     else:
+        if authentication is not None:
+            raise ValueError('--authentication requires --agent codex')
         if not runner_config:
             raise ValueError("Choose --runner-config for --agent external")
         config = ExternalRunnerConfig.model_validate_json(runner_config.read_text())
@@ -171,7 +175,7 @@ def plan_evaluation(catalog, save, demo, db_path, **settings):
             'demo': demo, 'scenarios': list(settings['scenarios']), 'model': settings['model'],
             'repeats': settings['repeats'], 'seed': settings['seed'],
             'timeout_seconds': settings['timeout'], 'rate_card': rates,
-            'comparison_purpose': settings['comparison_purpose']}))
+            'comparison_purpose': settings['comparison_purpose'], 'authentication': settings['authentication']}))
         return
     if demo:
         raise ValueError('--demo requires --save; use evaluate demo for a local simulation')

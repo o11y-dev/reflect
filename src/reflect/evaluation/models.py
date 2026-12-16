@@ -247,6 +247,11 @@ class EvaluationPlan(ReflectModel):
             raise ValueError("A skill MCP evaluation must bind one reviewed treatment")
         if self.comparison_purpose not in ("intervention", "empty_context_overhead"):
             raise ValueError("Declare intervention or empty_context_overhead before freezing the plan")
+        authentication = self.agent.configuration.get('authentication')
+        if authentication not in (None, 'current', 'openai_api_key') or (
+            authentication == 'openai_api_key' and self.agent.kind != 'codex'
+        ):
+            raise ValueError('API-key authentication requires the native Codex adapter')
         if self.treatment:
             object.__setattr__(self, "delivery_scope", "additional_reflect_guidance")
         if len({receipt.id for receipt in self.acquisition}) != len(self.acquisition):
@@ -454,6 +459,8 @@ class EvaluationLifecycleCoverage(ReflectModel):
 
 
 class EvaluationReport(ReflectModel):
+    native_authentication: Literal['current', 'openai_api_key'] | None = None
+    api_base_url_hash: str | None = None
     preflight: list[dict] = Field(default_factory=list)
     preflight_setup_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     lifecycle: dict[str, EvaluationLifecycleCoverage] = Field(default_factory=dict)

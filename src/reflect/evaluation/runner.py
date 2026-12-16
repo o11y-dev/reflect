@@ -257,6 +257,11 @@ class EvaluationRunner:
                     if not key.startswith(("REFLECT_", "OTEL_"))
                 }
                 env["NO_COLOR"] = "1"
+                if plan.agent.configuration.get('authentication') == 'openai_api_key':
+                    key = os.environ.get('OPENAI_API_KEY', '').strip()
+                    if not key:
+                        raise ValueError('Configure OPENAI_API_KEY before this native Codex run')
+                    env['CODEX_API_KEY'] = key
                 preflight.require_guided(assignment, case)
                 if self.before_invocation:
                     self.before_invocation(assignment, prompt, directory, workspace)

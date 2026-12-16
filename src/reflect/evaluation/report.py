@@ -172,6 +172,8 @@ def build_report(store: EvaluationStore) -> EvaluationReport:
     planned_per_variant = len(cases) * plan.repeats
     planned_pairs = 0 if plan.design == "source" else planned_per_variant
     return EvaluationReport(
+        native_authentication=plan.agent.configuration.get('authentication', 'current') if plan.agent.kind == 'codex' else None,
+        api_base_url_hash=content_hash(plan.agent.configuration['api_base_url']) if plan.agent.configuration.get('api_base_url') else None,
         preflight=[record.model_dump(mode='json') for record in preflight],
         preflight_setup_seconds=sum(record.elapsed_seconds for record in preflight if record.phase == 'initial') if preflight else None,
         reflect_version=plan.runner_version,
@@ -313,6 +315,8 @@ def _notes(report: EvaluationReport) -> list[str]:
         f"Runner Reflect {report.reflect_version}; artifact schema {report.schema_version}; runner {report.agent_kind}; requested model {report.requested_model or 'unavailable'} (provider identity unverified); seed {report.seed}; repeats {report.repeats}; timeout {report.timeout_seconds:g}s.",
         f"Plan SHA256: {report.plan_hash}. Rate card SHA256: {report.rate_card_hash or 'unavailable'}.",
     ]
+    if report.native_authentication:
+        notes.append(f"Configured native authentication: {report.native_authentication}; API endpoint SHA256 {report.api_base_url_hash or 'unrecorded'}. Configuration is not a server authentication or provider-identity check.")
     for record in report.preflight:
         notes.append(f"Comparison availability {record['phase']}: {record['status']}; declared purpose {record['purpose']}; inspection {_number(record['elapsed_seconds'])}s. Availability does not establish applicability, actual selection or delivery.")
         for item in record['checks']:
