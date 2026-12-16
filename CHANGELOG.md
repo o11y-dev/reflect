@@ -72,6 +72,8 @@
 
 ### Changed
 
+- Record pilot measurements and current evaluation limits in repository documentation, preserving the unsuccessful memory result separately from implementation validation and native feasibility.
+
 - Use captured task intent to disambiguate subordinate validation in keyword execution groups. Rule version 3 preserves score and evidence gates, retains mixed requests, and rechecks acknowledged stores without replaying raw telemetry. Frozen cohort membership is retained while affected measurements revalidate.
 
 - Advance the backend API to 9 for typed task-status learning-receipt references; browser and CLI clients share the updated contract. Receipt freshness checks never promote completion claims to independent acceptance or authorize instruction use.
