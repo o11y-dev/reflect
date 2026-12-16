@@ -119,7 +119,7 @@ def _file_path(attrs: dict[str, Any]) -> str:
     path = attrs.get("gen_ai.client.file_path") or attrs.get("file_path")
     if isinstance(path, str):
         return path
-    payload = attrs.get("gen_ai.client.tool_input")
+    payload = attrs.get("gen_ai.client.tool.input", attrs.get("gen_ai.client.tool_input"))
     if isinstance(payload, str):
         try:
             payload = _json_loads(payload)
