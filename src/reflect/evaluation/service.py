@@ -114,6 +114,7 @@ class EvaluationService:
         timeout_seconds=180,
         rate_card=None,
         comparison_purpose=None,
+        authentication=None,
     ) -> dict:
         from uuid import uuid4
 
@@ -124,7 +125,9 @@ class EvaluationService:
 
         identity = "evaluation_" + uuid4().hex
         root = self.db_path.with_name(self.db_path.name + ".evaluations") / identity
-        adapter = ReferenceAgent() if demo else CodexAgent(model or "")
+        if demo and authentication not in (None, 'current'):
+            raise ValueError('The reference demonstration does not use API-key authentication')
+        adapter = ReferenceAgent() if demo else CodexAgent(model or "", authentication=authentication)
         plan = EvaluationRunner(ScenarioCatalog()).plan(
             scenarios or ["retry-recovery"],
             adapter,

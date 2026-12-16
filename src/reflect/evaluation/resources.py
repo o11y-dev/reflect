@@ -1,6 +1,7 @@
 """Bounded controlled-evaluation resources; no arbitrary command endpoint."""
 
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
@@ -24,6 +25,7 @@ class PlanRequest(BaseModel):
     timeout_seconds: float = Field(default=180, gt=0, le=1800)
     rate_card: EvaluationRateCard | None = None
     comparison_purpose: PreflightPurpose | None = None
+    authentication: Literal['current', 'openai_api_key'] | None = None
 
 
 class PilotRequest(BaseModel):

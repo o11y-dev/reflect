@@ -99,3 +99,10 @@ def test_complete_usage_cannot_hide_missing_counters():
 
     with pytest.raises(ValueError):
         EvaluationUsage(complete=True, input_tokens=10, output_tokens=2)
+def test_explicit_native_api_key_authentication_is_scoped_and_secret_free():
+    from reflect.evaluation.agents import CodexAgent
+
+    agent = CodexAgent('selected', authentication='openai_api_key')
+    assert agent.spec.configuration['authentication'] == 'openai_api_key'
+    assert 'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_API_KEY"]' in agent.spec.command
+    assert CodexAgent('selected').spec.configuration == {}
