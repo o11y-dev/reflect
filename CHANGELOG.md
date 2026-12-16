@@ -108,6 +108,8 @@
 
 ### Fixed
 
+- Reject stale or unknown canonical publications in standalone context preflight as well as paired runs. Share the freshness check across CLI/API and the runner, clear unavailable references, and count revision inspection time.
+
 - Preserve errors on native Codex terminal events instead of reporting rejected provider requests as successful sessions. Refresh unchanged retained Codex sources once to repair their canonical status without replaying unrelated adapters.
 
 - Recognize canonical structured native tool arguments when indexing repository symbol locations. A present but unusable canonical payload cannot fall back to a conflicting legacy path; shell text still does not seed file memory.

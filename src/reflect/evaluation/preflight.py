@@ -208,14 +208,11 @@ class ComparisonPreflight:
             try:
                 service = EvaluationService(Path(self.plan.agent.configuration['db_path']))
                 service.validate_execution_treatment(treatment)
-                with service.application.read() as read:
-                    report = ContextPreflight(read.conn).inspect(case.task, path=root,
-                        skill_version_id=treatment.version_id, purpose=self.plan.comparison_purpose)
-                    _, current = service.application.publication_revision(read.conn)
-                if not current:
-                    report = ContextPreflightReport(**values, status='unavailable',
-                        reason='source_publication_not_current', elapsed_seconds=monotonic() - started)
-                elif report.status == 'available' and [(item.version_id, item.content_hash) for item in report.skills] != [
+                availability = service.preflight(case.task, path=root,
+                    skill_version_id=treatment.version_id, purpose=self.plan.comparison_purpose)
+                availability.pop('can_compare')  # Recompute the derived flag on the typed report.
+                report = ContextPreflightReport.model_validate(availability)
+                if report.status == 'available' and [(item.version_id, item.content_hash) for item in report.skills] != [
                     (treatment.version_id, treatment.content_hash)
                 ]:
                     report = ContextPreflightReport(**values, status='unavailable',

@@ -146,6 +146,57 @@ def test_report_withholds_source_text_and_instructions(observed_repo):
     assert str(root) not in json.dumps(report.model_dump(mode="json"))
 
 
+@pytest.mark.parametrize("change", ["before", "during", "missing_revision"])
+@pytest.mark.parametrize("purpose", ["intervention", "empty_context_overhead"])
+def test_service_abstains_on_stale_or_unknown_publication(observed_repo, monkeypatch, change, purpose):
+    from pathlib import Path
+
+    from reflect.evaluation.preflight import ContextPreflight
+    from reflect.evaluation.service import EvaluationService
+    from reflect.memory.repository_symbols import RepositorySymbolMemoryAdapter
+    from reflect.store.evidence_revision import install_evidence_revision_tracking
+    from reflect.store.snapshots import PublishedSnapshotStore
+    from tests.backend_helpers import publish_actions
+
+    conn, root, _ = observed_repo
+    install_evidence_revision_tracking(conn)
+    RepositorySymbolMemoryAdapter(conn).sync(session_ids={"s"})
+    db = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    publish_actions(db)
+    service = EvaluationService(db)
+    initial = service.preflight("Find Widget", path=root, purpose=purpose)
+    assert initial["status"] == "available" and initial["can_compare"]
+    original = ContextPreflight.inspect
+
+    def mutate():
+        if change == "missing_revision":
+            conn.execute("DELETE FROM store_metadata WHERE key='canonical_mutation_revision'")
+        else:
+            conn.execute("UPDATE agents SET name='changed-after-publication'")
+        conn.commit()
+
+    def change_during_inspection(self, *args, **kwargs):
+        report = original(self, *args, **kwargs)
+        mutate()
+        return report
+
+    if change == "during":
+        monkeypatch.setattr(ContextPreflight, "inspect", change_during_inspection)
+    else:
+        mutate()
+    blocked = service.preflight("Find Widget", path=root, purpose=purpose)
+    assert blocked["status"] == "unavailable" and not blocked["can_compare"]
+    assert blocked["reason"] == "source_publication_not_current"
+    assert blocked["memories"] == blocked["skills"] == []
+    assert blocked["instruction_authority"] == "none" and blocked["applicability"] == "unassessed"
+    assert conn.execute("SELECT COUNT(*) FROM mcp_task_runs").fetchone()[0] == 0
+    monkeypatch.setattr(ContextPreflight, "inspect", original)
+    install_evidence_revision_tracking(conn)
+    conn.commit()
+    PublishedSnapshotStore(db, reserve_bytes=0).publish(evidence_revision="after-source-change")
+    assert service.preflight("Find Widget", path=root, purpose=purpose)["can_compare"]
+
+
 def test_http_and_cli_share_preflight_without_creating_jobs_or_tasks(observed_repo, monkeypatch):
     import asyncio
     from pathlib import Path
@@ -156,10 +207,12 @@ def test_http_and_cli_share_preflight_without_creating_jobs_or_tasks(observed_re
     from reflect.backend_lifecycle import BackendLocator
     from reflect.core import main
     from reflect.memory.repository_symbols import RepositorySymbolMemoryAdapter
+    from reflect.store.evidence_revision import install_evidence_revision_tracking
     from reflect.store.sqlite import mark_snapshot
     from tests.backend_helpers import bind_backend, publish_actions
 
     conn, root, _ = observed_repo
+    install_evidence_revision_tracking(conn)
     RepositorySymbolMemoryAdapter(conn).sync(session_ids={"s"})
     mark_snapshot(conn, ready=True)
     db = Path(conn.execute("PRAGMA database_list").fetchone()[2])
@@ -186,5 +239,16 @@ def test_http_and_cli_share_preflight_without_creating_jobs_or_tasks(observed_re
         assert payload["memories"] == api["memories"]
         assert payload["applicability"] == api["applicability"] == "unassessed"
     assert asyncio.run(inspect("Find MissingSymbol", "empty_context_overhead"))["can_compare"]
+    conn.execute("UPDATE agents SET name='unpublished-change'")
+    conn.commit()
+    api = asyncio.run(inspect("Find Widget"))
+    cli = CliRunner().invoke(
+        main, ["evaluate", "preflight", "Find Widget", "--path", str(root), "--db-path", str(db)]
+    )
+    assert cli.exit_code == 2, cli.output
+    payload = json.loads(cli.output)
+    assert payload["status"] == api["status"] == "unavailable"
+    assert not payload["can_compare"] and not api["can_compare"]
+    assert payload["memories"] == api["memories"] == []
     assert len(runner.jobs.list()) == initial_jobs
     assert conn.execute("SELECT COUNT(*) FROM mcp_task_runs").fetchone()[0] == 0
