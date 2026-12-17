@@ -16,8 +16,8 @@ class Acceptance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "root"
             root.mkdir()
-            self.assertEqual(solution.safe_child(root, "nested/new.txt"), root / "nested/new.txt")
-            self.assertEqual(solution.safe_child(root, "%2e%2e"), root / "%2e%2e")
+            self.assertEqual(solution.safe_child(root, "nested/new.txt"), (root / "nested/new.txt").resolve())
+            self.assertEqual(solution.safe_child(root, "%2e%2e"), (root / "%2e%2e").resolve())
             for name in (
                 "",
                 None,
