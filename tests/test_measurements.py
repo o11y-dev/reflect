@@ -627,16 +627,24 @@ def test_explicit_nonterminal_tool_result_cannot_count_as_completed(conn):
     assert view.metrics["mean_tool_calls_per_turn"] is None
 
 
-def test_tool_measurement_uses_covering_facts_including_terminal_flag(conn):
+@pytest.mark.parametrize(("table", "alias"), [("tool_calls", "tc"), ("llm_calls", "lc")])
+def test_measurement_metadata_avoids_decoding_retained_payloads(conn, table, alias):
     session(conn)
     statements = []
     conn.set_trace_callback(statements.append)
     build_measurements(conn)
     conn.set_trace_callback(None)
-    query = next(sql for sql in statements if "FROM tool_calls tc" in sql)
+    query = next(sql for sql in statements if f"FROM {table} {alias}" in sql)
     plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
-    assert any("COVERING INDEX idx_tool_calls_measurement_facts" in detail for detail in plan)
+    code = conn.execute("EXPLAIN " + query).fetchall()
+    rootpage = conn.execute("SELECT rootpage FROM sqlite_master WHERE name=?", (table,)).fetchone()[0]
+    payload_column = next(row[0] for row in conn.execute(f"PRAGMA table_info({table})")
+                          if row[1] == "raw_attrs_json")
+    table_cursors = {row[2] for row in code
+                     if row[1] == "OpenRead" and row[3] == rootpage and row[4] == 0}
+    assert not any(row[1] == "Column" and row[2] in table_cursors and row[3] == payload_column
+                   for row in code), plan
     # Matching SQLite expression projections are read from the index. Adding
     # metadata must not silently reopen every retained command/output blob.
-    assert not any(row[1] == "Function" and str(row[5]).startswith("json_extract")
-                   for row in conn.execute("EXPLAIN " + query))
+    assert not any(row[1] in {"Function", "PureFunc"} and str(row[5]).startswith("json_extract")
+                   for row in code), plan

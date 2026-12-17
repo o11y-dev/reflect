@@ -23,6 +23,9 @@ jobs:
         python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The historical pilot tests archive an explicitly pinned ancestor.
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -58,6 +61,9 @@ jobs:
   smoke:
     needs: lint
     runs-on: ubuntu-latest
+    env:
+      PIPX_HOME: ${{ runner.temp }}/reflect-pipx
+      PIPX_BIN_DIR: ${{ runner.temp }}/reflect-pipx-bin
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -66,6 +72,8 @@ jobs:
 
       - name: Install via pipx
         run: |
+          install -d -m 700 "$PIPX_HOME" "$PIPX_BIN_DIR"
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
           pip install pipx
           pipx install .
 

@@ -74,6 +74,62 @@ def test_repository_workspace_resets_only_owned_checkout_at_same_path(tmp_path):
         other.prepare(case)
 
 
+@pytest.mark.parametrize("kind", ["file", "symlink", "dangling_symlink"])
+def test_first_repository_prepare_preserves_conflicting_marker(tmp_path, kind):
+    from reflect.evaluation.models import RepositorySpec
+    from reflect.evaluation.workspace import RepositoryWorkspace
+
+    source, revision = repository(tmp_path)
+    project = tmp_path / "not-created-yet"
+    workspace = RepositoryWorkspace(RepositorySpec(
+        source_root=str(source), revision=revision, project_root=str(project), owner_id="marker-collision",
+    ))
+    unrelated = tmp_path / "unrelated.json"
+    if kind != "dangling_symlink":
+        unrelated.write_text('{"keep":"user data"}\n')
+    if kind == "file":
+        workspace.marker.write_text('{"keep":"other marker"}\n')
+    else:
+        workspace.marker.symlink_to(unrelated)
+    with pytest.raises(ValueError, match="owned|marker"):
+        workspace.prepare(ScenarioCatalog().get("no-change"))
+    assert not project.exists()
+    if kind == "dangling_symlink":
+        assert not unrelated.exists()
+    else:
+        assert unrelated.read_text() == '{"keep":"user data"}\n'
+    if kind == "file":
+        assert workspace.marker.read_text() == '{"keep":"other marker"}\n'
+    else:
+        assert workspace.marker.is_symlink()
+
+
+def test_repository_marker_claim_cannot_overwrite_a_concurrent_owner(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from reflect.evaluation.models import RepositorySpec
+    from reflect.evaluation.workspace import RepositoryWorkspace
+
+    source, revision = repository(tmp_path)
+    project = tmp_path / "claim-race"
+    workspace = RepositoryWorkspace(RepositorySpec(
+        source_root=str(source), revision=revision, project_root=str(project), owner_id="claim-race",
+    ))
+    mkdir = Path.mkdir
+
+    def competing_claim(path, *args, **kwargs):
+        result = mkdir(path, *args, **kwargs)
+        if path == project:
+            workspace.marker.write_text('{"keep":"concurrent owner"}\n')
+        return result
+
+    monkeypatch.setattr(Path, "mkdir", competing_claim)
+    with pytest.raises(ValueError, match="marker"):
+        workspace.prepare(ScenarioCatalog().get("no-change"))
+    assert workspace.marker.read_text() == '{"keep":"concurrent owner"}\n'
+    assert not project.exists()
+
+
 def test_native_delivery_requires_tool_result_and_actual_thread_identity():
     from reflect.evaluation.native import inspect_codex_evidence
 

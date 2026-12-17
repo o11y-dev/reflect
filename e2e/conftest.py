@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from reflect.backend_client import API_VERSION
 from reflect.backend_runtime import action_store_path
 from reflect.store.invocations import refresh_invocations
 from reflect.store.migrate import migrate
@@ -112,7 +113,7 @@ def dashboard(tmp_path):
     ) as server:
         try:
             # Prime the real response cache for this exact scope before publishing new evidence.
-            with httpx.Client(base_url=url, trust_env=False, headers={"X-Reflect-API-Version":"5"}) as client:
+            with httpx.Client(base_url=url, trust_env=False, headers={"X-Reflect-API-Version": str(API_VERSION)}) as client:
                 deadline = time.monotonic() + 30
                 while time.monotonic() < deadline:
                     assert server.poll() is None, f"Report server exited with {server.returncode}"
