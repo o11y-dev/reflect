@@ -166,6 +166,47 @@ def test_changed_plan_and_partial_attempt_are_not_complete(tmp_path):
         Store(store.root).read_plan()
 
 
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ('import sys,time;sys.stdout.write("x"*(3*1024*1024));sys.stdout.flush();time.sleep(30)', "output_limit"),
+        ('print("finished")', "setup_error"),
+        ('raise SystemExit(2)', "agent_error"),
+    ],
+)
+def test_cleanup_denial_preserves_failure_and_reaps_owned_child(tmp_path, monkeypatch, code, expected):
+    import os
+    import subprocess
+
+    from reflect.evaluation.process import EvaluationProcess
+
+    children = []
+    original = subprocess.Popen
+
+    def spawn(*args, **kwargs):
+        child = original(*args, **kwargs)
+        children.append(child)
+        return child
+
+    def denied_group_signal(*_args):
+        raise PermissionError(1, "process group cleanup denied")
+
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    monkeypatch.setattr(os, "killpg", denied_group_signal)
+    try:
+        outcome = EvaluationProcess(tmp_path / "logs", timeout_seconds=5).run(
+            [sys.executable, "-c", code], cwd=tmp_path,
+        )
+        assert outcome.status == expected
+        assert "cleanup" in outcome.reason and "denied" in outcome.reason
+        assert children and children[0].poll() is not None
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
 def test_interrupt_during_output_reader_start_does_not_orphan_agent(tmp_path, monkeypatch):
     import subprocess
     import threading
