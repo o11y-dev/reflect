@@ -74,11 +74,13 @@ class DiscoveryInvocation:
         self.index.start_receipt(receipt, self.directory)
         self.receipt = receipt
         started = time.monotonic()
+        capture_failed = False
         try:
             if bounded:
                 outcome = EvaluationProcess(
                     self.directory, timeout_seconds=self.timeout_seconds
                 ).run(command, cwd=cwd, prompt=prompt)
+                capture_failed = outcome.capture_failed
                 stdout = self.directory / "stdout.log"
                 stderr = self.directory / "stderr.log"
                 result = SimpleNamespace(
@@ -88,9 +90,8 @@ class DiscoveryInvocation:
                     stdout=stdout.read_text(encoding="utf-8", errors="replace")
                     if stdout.exists()
                     else "",
-                    stderr=stderr.read_text(encoding="utf-8", errors="replace")
-                    if stderr.exists()
-                    else outcome.reason,
+                    stderr=(stderr.read_text(encoding="utf-8", errors="replace")
+                            if stderr.exists() else "") or outcome.reason,
                 )
                 receipt.status = (
                     "completed"
@@ -99,7 +100,7 @@ class DiscoveryInvocation:
                     if outcome.status == "interrupted"
                     else "failed"
                 )
-                receipt.reason = outcome.status if outcome.status != "completed" else ""
+                receipt.reason = (outcome.reason or outcome.status) if outcome.status != "completed" else ""
             else:
                 # Retains existing non-Codex CLI contracts; no shell is used.
                 result = subprocess.run(
@@ -118,7 +119,7 @@ class DiscoveryInvocation:
             receipt.output_hash = content_hash(result.stdout)
             if output_format == "codex_jsonl":
                 receipt.usage = usage_from_codex(result.stdout)
-                if receipt.reason in {"timed_out", "output_limit", "interrupted"}:
+                if capture_failed:
                     receipt.usage.complete = False
             self.index.finish_receipt(receipt)
             return result

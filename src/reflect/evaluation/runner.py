@@ -283,7 +283,7 @@ class EvaluationRunner:
                     attempt.usage = usage_from_codex(stdout)
                     if plan.agent.kind == "external":
                         attempt.usage.provenance = "external_reported_codex_jsonl"
-                    if proc.status in {"output_limit", "timed_out", "interrupted"}:
+                    if proc.capture_failed:
                         attempt.usage.complete = False
                     native = decode_codex_output(stdout, strict_jsonl=True)
                     if proc.status == "completed" and (

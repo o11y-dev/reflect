@@ -18,6 +18,7 @@ class ProcessOutcome:
     exit_code: int | None
     elapsed_seconds: float | None
     reason: str = ""
+    capture_failed: bool = False
 
 
 class EvaluationProcess:
@@ -62,12 +63,13 @@ class EvaluationProcess:
                     start_new_session=True,
                 )
             except OSError as exc:
-                return ProcessOutcome("setup_error", None, None, str(exc))
+                return ProcessOutcome("setup_error", None, None, f"Could not start process: {exc}", True)
             readers = [
                 threading.Thread(target=retain, args=(pipe, self.directory / name), daemon=True)
                 for pipe, name in ((proc.stdout, "stdout.log"), (proc.stderr, "stderr.log"))
             ]
             status = "completed"
+            reason = ""
             try:
                 for reader in readers:
                     reader.start()
@@ -83,7 +85,13 @@ class EvaluationProcess:
                 status = "interrupted"
             finally:
                 # Also reap descendants which retained pipes after their parent exited.
-                terminate(proc)
+                try:
+                    terminate(proc)
+                except OSError as exc:
+                    reason = f"Process group cleanup failed: {exc}"
+                    # The group signal can be denied even when the owned
+                    # leader is still ours to stop. Never leave it unreaped.
+                    proc.kill()
                 proc.wait()
                 for reader, pipe in zip(readers, (proc.stdout, proc.stderr), strict=True):
                     if reader.ident is not None:
@@ -94,4 +102,7 @@ class EvaluationProcess:
                 status = "output_limit"
             if status == "completed" and proc.returncode:
                 status = "agent_error"
-            return ProcessOutcome(status, proc.returncode, time.monotonic() - started)
+            if status == "completed" and reason:
+                status = "setup_error"
+            capture_failed = bool(reason) or status in {"output_limit", "timed_out", "interrupted"}
+            return ProcessOutcome(status, proc.returncode, time.monotonic() - started, reason, capture_failed)

@@ -203,3 +203,33 @@ def test_failed_discovery_keeps_completed_usage_and_source_links(tmp_path):
     receipt = index.receipt(invocation.receipt_id)
     assert receipt.status == "failed" and receipt.usage.total_tokens == 11
     assert receipt.session_ids == ["real-source"]
+
+
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_discovery_cleanup_denial_keeps_usage_partial_and_error_visible(tmp_path, monkeypatch, exit_code):
+    import os
+    import sys
+
+    from reflect.evaluation.discovery import DiscoveryInvocation
+    from reflect.store.evaluations import EvaluationIndex
+
+    def denied_group_signal(*_args):
+        raise PermissionError(1, "process group cleanup denied")
+
+    monkeypatch.setattr(os, "killpg", denied_group_signal)
+    index = EvaluationIndex(tmp_path / "actions.db")
+    event = json.dumps({"type": "turn.completed", "usage": {
+        "input_tokens": 9, "cached_input_tokens": 1, "output_tokens": 2,
+    }})
+    invocation = DiscoveryInvocation(index, root=tmp_path / "receipts", requested_model="selected")
+    result = invocation.run(
+        [sys.executable, "-c", f"print({event!r});raise SystemExit({exit_code})"],
+        prompt="task", evidence={"sessions": ["source"]}, cwd=tmp_path,
+        bounded=True, output_format="codex_jsonl",
+    )
+    receipt = index.receipt(invocation.receipt_id)
+    assert receipt.usage.input_tokens == 9 and not receipt.usage.complete
+    assert receipt.status == "failed" and result.returncode != 0
+    assert "cleanup" in receipt.reason and "denied" in receipt.reason
+    assert "cleanup" in result.stderr
+    assert receipt.session_ids == ["source"]

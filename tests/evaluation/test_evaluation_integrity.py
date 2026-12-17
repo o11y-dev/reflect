@@ -157,6 +157,34 @@ def test_scenario_files_and_argv_are_preserved_literally(tmp_path):
         assert value.encode() == (pack / "workspace" / name).read_bytes()
 
 
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_cleanup_failure_keeps_valid_native_prefix_unpriced(tmp_path, monkeypatch, exit_code):
+    import os
+
+    def denied_group_signal(*_args):
+        raise PermissionError(1, "process group cleanup denied")
+
+    monkeypatch.setattr(os, "killpg", denied_group_signal)
+    event = json.dumps({"type": "turn.completed", "usage": {
+        "input_tokens": 5, "cached_input_tokens": 0, "output_tokens": 1,
+    }})
+    agent = ExternalAgent(
+        [sys.executable, "-c", f"print({event!r});raise SystemExit({exit_code})"],
+        model="model", output_format="codex_jsonl",
+    )
+    runner = EvaluationRunner(ScenarioCatalog())
+    plan = runner.plan(["no-change"], agent, rate_card=EvaluationRateCard(
+        model="model", input_per_million=1, cached_input_per_million=0,
+        output_per_million=1, source="quote",
+    ))
+    store = runner.run(plan, tmp_path / "experiment", agent)
+    for item in store.read_attempts():
+        assert item.status == ("agent_error" if exit_code else "setup_error")
+        assert "cleanup" in item.reason
+        assert item.usage.input_tokens == 5 and not item.usage.complete
+    assert all(item.total_cost_usd is None for item in build_report(store).variants.values())
+
+
 def test_portable_reports_withhold_paths_and_expose_per_case_pairs(tmp_path):
     store = full_store(
         tmp_path, model="/Users/Alex/Private/team.gguf", cases=["no-change", "retry-recovery"]
