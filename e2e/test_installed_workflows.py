@@ -5,12 +5,14 @@ from urllib.parse import urlsplit
 import httpx
 from playwright.sync_api import expect, sync_playwright
 
+from reflect.backend_client import API_VERSION
+
 INVENTORIES = {f"/api/{name}" for name in ("workflows", "impact", "findings", "loops", "skills", "rules")}
 
 
 def test_workflow_load_recovery_and_navigation(dashboard):
     slug = "review-package-changes"
-    with httpx.Client(base_url=dashboard, trust_env=False, headers={"X-Reflect-API-Version":"5"}) as client:
+    with httpx.Client(base_url=dashboard, trust_env=False, headers={"X-Reflect-API-Version": str(API_VERSION)}) as client:
         client.get("/").raise_for_status()
         created = client.post("/api/workflows", json={"content": {
             "slug": slug, "description": "Review package changes",

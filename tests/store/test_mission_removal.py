@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from reflect.store.migrate import load_migrations, migrate
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 
 @pytest.mark.parametrize('last_version', [67, 68])
@@ -21,7 +22,7 @@ def test_mission_removal_upgrades_both_previous_schemas(last_version):
         if last_version == 68:
             conn.execute("INSERT INTO session_missions VALUES('s',?,?)", (json.dumps({'category':'coding'}), now))
         before = conn.execute('SELECT * FROM sessions').fetchall(), conn.execute('SELECT * FROM steps').fetchall()
-        assert migrate(conn) == list(range(last_version + 1, 73))
+        assert migrate(conn) == list(range(last_version + 1, LATEST_SCHEMA_VERSION + 1))
         assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='session_missions'").fetchone()
         assert (conn.execute('SELECT * FROM sessions').fetchall(), conn.execute('SELECT * FROM steps').fetchall()) == before
         assert migrate(conn) == []

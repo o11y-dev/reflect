@@ -13,6 +13,7 @@ from tests.improvements.test_service import (
     _measurement_policy_fixture,
     _service,
 )
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 
 def test_unmatched_text_is_unknown_instead_of_an_implementation_claim():
@@ -52,7 +53,7 @@ def test_upgrade_keeps_raw_evidence_and_withdraws_unmatched_family(tmp_path, fea
         conn.execute("INSERT INTO task_archetypes(id,name,description,created_at,updated_at) VALUES('implementation','implementation','Prototype','now','now')")
         conn.execute("INSERT INTO execution_unit_archetypes VALUES('u','implementation',0.35,0,?, 'now','now')", (json.dumps(features),))
         before = conn.execute('SELECT * FROM steps').fetchall()
-        assert migrate(conn) == [70, 71, 72]
+        assert migrate(conn) == list(range(70, LATEST_SCHEMA_VERSION + 1))
         assert conn.execute('SELECT * FROM steps').fetchall() == before
         family, score, raw = conn.execute('SELECT task_archetype_id,rule_score,features_json FROM execution_unit_archetypes').fetchone()
         assert family is None
@@ -127,7 +128,7 @@ def test_upgrade_preserves_frozen_members_during_revalidation(tmp_path):
         conn.execute('ALTER TABLE memory_candidates RENAME COLUMN rule_score TO confidence')
         conn.execute('DELETE FROM schema_migrations WHERE version>=70')
         conn.commit()
-        assert migrate(conn) == [70, 71, 72]
+        assert migrate(conn) == list(range(70, LATEST_SCHEMA_VERSION + 1))
         stored = json.loads(conn.execute('SELECT cohort_json FROM measurements WHERE id=?', (first['id'],)).fetchone()[0])
         assert stored['before_execution_unit_ids'] == before
         assert stored['after_execution_unit_ids'] == after

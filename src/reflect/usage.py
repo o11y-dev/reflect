@@ -335,7 +335,7 @@ class UsageService:
         if date_from and date_to:
             step_filter = """AND julianday(st.started_at) >= julianday(?)
                 AND julianday(st.started_at) < julianday(?)
-                AND COALESCE(json_extract(st.raw_attrs_json, '$."reflect.time.provenance"'), 'observed') != 'inferred'"""
+                AND CAST(COALESCE(json_extract(st.raw_attrs_json, '$."reflect.time.provenance"'), 'observed') AS TEXT) != 'inferred'"""
             # This covering index filters times/provenance before fetching the
             # few matching fact rows. Keep selected sessions outside the join;
             # otherwise SQLite may scan every retained event or its wide blobs.
@@ -350,9 +350,9 @@ class UsageService:
           WHERE {where_sql}
         ), scoped_steps AS {materialized}(
           SELECT st.id, st.session_id, st.started_at, st.type, st.summary,
-            json_object('gen_ai.client.turn_id',json_extract(st.raw_attrs_json, '$."gen_ai.client.turn_id"'),
+            CAST(json_object('gen_ai.client.turn_id',json_extract(st.raw_attrs_json, '$."gen_ai.client.turn_id"'),
               'gen_ai.client.generation_id',json_extract(st.raw_attrs_json, '$."gen_ai.client.generation_id"'),
-              'gen_ai.client.hook.event',json_extract(st.raw_attrs_json, '$."gen_ai.client.hook.event"')) AS raw_attrs_json
+              'gen_ai.client.hook.event',json_extract(st.raw_attrs_json, '$."gen_ai.client.hook.event"')) AS TEXT) AS raw_attrs_json
           FROM {step_source}
           WHERE 1=1 {step_filter}
         )

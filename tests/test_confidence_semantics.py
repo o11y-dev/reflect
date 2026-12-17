@@ -14,6 +14,7 @@ from reflect.context import ReflectContextService
 from reflect.memory import MemoryItem, MemoryService, MemorySourceMetadata
 from reflect.store.migrate import load_migrations, migrate
 from reflect.store.sqlite import connect_sqlite
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 
 def test_missing_memory_score_is_not_replaced_with_fifty_percent(tmp_path):
@@ -127,7 +128,7 @@ def test_upgrade_preserves_legacy_scores_and_explicit_source_zero(tmp_path):
         before = conn.execute(
             "SELECT id,source,raw_attrs_json FROM memories ORDER BY id"
         ).fetchall()
-        assert migrate(conn) == [71, 72]
+        assert migrate(conn) == list(range(71, LATEST_SCHEMA_VERSION + 1))
         assert (
             conn.execute("SELECT id,source,raw_attrs_json FROM memories ORDER BY id").fetchall()
             == before
@@ -434,7 +435,7 @@ def test_upgrade_recovers_later_explicit_zero_from_retained_native_evidence(tmp_
             "VALUES('later','s',1,'memory','later',?,'now','now')",
             (attrs,),
         )
-        assert migrate(conn) == [71, 72]
+        assert migrate(conn) == list(range(71, LATEST_SCHEMA_VERSION + 1))
         assert MemoryService(conn).inspect("m")["reported_confidence"] == 0
         assert (
             conn.execute("SELECT raw_attrs_json FROM steps WHERE id='later'").fetchone()[0] == attrs

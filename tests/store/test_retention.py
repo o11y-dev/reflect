@@ -15,6 +15,7 @@ from reflect.store.migrate import load_migrations, migrate
 from reflect.store.normalize import normalize_pending_raw_events
 from reflect.store.retention import SessionPruner, SessionRetentionPolicy
 from reflect.store.sqlite import connect_sqlite
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 NOW = datetime(2026, 7, 29, 12, tzinfo=UTC)
 OLD = "2026-05-01T00:00:00+00:00"
@@ -776,7 +777,7 @@ def test_prune_cli_backs_up_before_migrating_for_apply(tmp_path, monkeypatch):
     conn = sqlite3.connect(db_path)
     backup_conn = sqlite3.connect(backup_path)
     try:
-        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 72
+        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == LATEST_SCHEMA_VERSION
         assert backup_conn.execute(
             "SELECT MAX(version) FROM schema_migrations"
         ).fetchone()[0] == 21

@@ -8,6 +8,7 @@ import pytest
 from reflect.store.migrate import load_migrations, migrate
 from reflect.store.normalize import _step_type
 from reflect.store.sqlite import connect_sqlite
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 TIMING = {"busy_ns": 2000, "idle_ns": 3000, "code.module.name": "runtime::scheduler"}
 
@@ -76,7 +77,7 @@ def test_event_category_backfill_is_bounded_idempotent_and_preserves_accounting(
         attrs_before = conn.execute("SELECT id,raw_attrs_json FROM steps ORDER BY id").fetchall()
         queries = []
         conn.set_trace_callback(queries.append)
-        assert migrate(conn) == [51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+        assert migrate(conn) == list(range(51, LATEST_SCHEMA_VERSION + 1))
         conn.set_trace_callback(None)
         batch = next(q for q in queries if q.startswith('SELECT rowid,id,summary,raw_attrs_json FROM steps'))
         plan = ' '.join(str(row[3]) for row in conn.execute('EXPLAIN QUERY PLAN ' + batch))

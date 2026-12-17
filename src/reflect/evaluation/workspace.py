@@ -9,6 +9,7 @@ import posixpath
 import shutil
 import subprocess
 import tarfile
+from contextlib import suppress
 from pathlib import Path
 
 from reflect.evaluation.models import RepositorySpec, Scenario, relative_path
@@ -41,14 +42,24 @@ class RepositoryWorkspace:
             "revision": self.spec.revision,
             "root": str(self.root),
         }
-        if self.root.exists() and (
-            not self.marker.is_file()
-            or self.marker.is_symlink()
+        marker_exists = self.marker.exists() or self.marker.is_symlink()
+        marker_conflict = marker_exists and (
+            self.marker.is_symlink()
+            or not self.marker.is_file()
             or json.loads(self.marker.read_text()) != identity
-        ):
+        )
+        if marker_conflict or (self.root.exists() and not marker_exists):
             raise ValueError("Refusing to reset a checkout not owned by this evaluation")
-        self.root.mkdir(parents=True, exist_ok=True)
-        self.marker.write_text(json.dumps(identity), encoding="utf-8")
+        self.root.mkdir(parents=True, exist_ok=marker_exists)
+        if not marker_exists:
+            try:
+                descriptor = os.open(self.marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError as exc:
+                with suppress(OSError):
+                    self.root.rmdir()
+                raise ValueError("Refusing to replace an existing evaluation marker") from exc
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(identity, stream)
         for path in self.root.iterdir():
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)

@@ -8,6 +8,7 @@ import httpx
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
+from reflect.backend_client import API_VERSION
 from reflect.context_evidence import ContextEvidenceStore
 from reflect.store.rollups import rebuild_rollups
 from reflect.store.snapshots import PublishedSnapshotStore
@@ -87,7 +88,7 @@ def test_installed_session_pair_pagination_refresh_and_url_restore(comparison_da
 
 def test_installed_matched_cohorts_and_member_evidence(comparison_dashboard):
     url,_ = comparison_dashboard
-    with httpx.Client(base_url=url,trust_env=False,headers={"X-Reflect-API-Version":"5"}) as client:
+    with httpx.Client(base_url=url,trust_env=False,headers={"X-Reflect-API-Version": str(API_VERSION)}) as client:
         client.get('/').raise_for_status()
         options = client.get('/api/session-comparison-cohorts').json()
     cohort = next(c for c in options['cohorts'] if c['member_count']==55)

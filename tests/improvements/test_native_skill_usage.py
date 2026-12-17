@@ -10,6 +10,7 @@ from reflect.store.graph_normalize import rebuild_graph
 from reflect.store.ingest import ingest_native_session_file
 from reflect.store.normalize import normalize_pending_raw_events
 from reflect.views.report_tabs import build_report_tab
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 
 @pytest.fixture
@@ -253,7 +254,7 @@ def test_upgrade_repairs_retained_skill_evidence_without_touching_reports_or_tok
     conn.execute("INSERT INTO llm_calls(id,step_id,session_id,input_tokens,output_tokens,created_at,updated_at) VALUES('usage',?,?,37,11,'2026-12-08','2026-12-08')", (owner[0][0],sid))
     conn.commit()
 
-    assert migrate(conn) == [67, 68, 69, 70, 71, 72]
+    assert migrate(conn) == list(range(67, LATEST_SCHEMA_VERSION + 1))
     assert conn.execute("SELECT COUNT(*) FROM skill_usage WHERE id LIKE 'stale-%'").fetchone()[0] == 0
     assert conn.execute("SELECT id,state FROM skill_usage WHERE id IN ('reported','legacy') ORDER BY id").fetchall() == [('legacy','inferred'),('reported','reported')]
     assert conn.execute("SELECT input_tokens,output_tokens FROM llm_calls WHERE id='usage'").fetchone() == (37,11)

@@ -7,6 +7,7 @@ from reflect.store.migrate import load_migrations, migrate
 from reflect.store.pending_refresh import PendingRefreshState
 from reflect.store.sqlite import connect_sqlite
 from reflect.views.report_tabs import _usage_subagent_counts
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 
 def _historical_store(tmp_path):
@@ -61,7 +62,7 @@ def test_tool_evidence_upgrade_repairs_retained_history_without_usage_replay(tmp
         raw_before = conn.execute("SELECT * FROM raw_events ORDER BY id").fetchall()
         usage_before = conn.execute("SELECT * FROM llm_calls").fetchall()
         attrs_before = conn.execute("SELECT id,raw_attrs_json FROM steps ORDER BY id").fetchall()
-        assert migrate(conn) == [50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+        assert migrate(conn) == list(range(50, LATEST_SCHEMA_VERSION + 1))
         assert dict(conn.execute("SELECT id,tool_name FROM tool_calls")) == {
             "alias": "Read", "broker": "exec_command", "shell": "Shell",
             "spawn": "collaboration.spawn_agent", "task": "Task", "missing": "PreToolUse", "known": "Bash",

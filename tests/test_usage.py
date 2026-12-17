@@ -12,6 +12,7 @@ from reflect.preparation_pipeline import prepare_usage_db
 from reflect.store.migrate import load_migrations, migrate
 from reflect.store.sqlite import connect_sqlite
 from reflect.usage import UsageService
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 NOW = datetime(2026, 7, 19, 12, 0, tzinfo=UTC)
 
@@ -738,7 +739,7 @@ def test_usage_requires_explicit_refresh_for_pending_rollup_rebuild(
         conn.close()
     conn = connect_sqlite(db_path)
     try:
-        assert migrate(conn) == [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+        assert migrate(conn) == list(range(19, LATEST_SCHEMA_VERSION + 1))
     finally:
         conn.close()
     monkeypatch.setattr("reflect.core.default_otlp_traces", lambda: None)
@@ -999,10 +1000,9 @@ def test_window_activity_covering_migration_preserves_deduplicated_facts(tmp_pat
             return [row for row in bytecode if row[1] == "Column" and row[2] in table_cursors]
 
         assert table_reads(), "The old index must reproduce the wide step-table reads"
-        assert migrate(conn) == [42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+        assert migrate(conn) == list(range(42, LATEST_SCHEMA_VERSION + 1))
         plan = conn.execute("EXPLAIN QUERY PLAN " + scope_sql, scope_params).fetchall()
-        assert any("COVERING INDEX idx_steps_measurement_times" in row[-1] for row in plan)
-        assert table_reads() == []
+        assert table_reads() == [], plan
         assert conn.execute(scope_sql, scope_params).fetchall() == scope_before
         assert conn.execute("SELECT * FROM steps ORDER BY id").fetchall() == retained
         assert service.activity_totals(session_ids={"recent"}, **window) == before

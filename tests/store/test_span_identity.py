@@ -6,6 +6,7 @@ from reflect.store.ingest import _prepare_raw_span
 from reflect.store.migrate import load_migrations, migrate
 from reflect.store.normalize import _logical_tool_call_id, _upsert_tool_call
 from reflect.store.sqlite import connect_sqlite
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 
 def _codex_dispatch(**overrides):
@@ -168,7 +169,7 @@ def test_migration_52_collapses_exact_dispatch_copies_and_projects_one_call(tmp_
                     100,?,'2026-11-09','2026-11-09')""", (step_id, json.dumps(attrs)))
         conn.commit()
 
-        assert migrate(conn) == [52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+        assert migrate(conn) == list(range(52, LATEST_SCHEMA_VERSION + 1))
         assert conn.execute("SELECT COUNT(*) FROM raw_events").fetchone()[0] == 3
         assert conn.execute("SELECT COUNT(*),SUM(type='tool_call') FROM steps").fetchone() == (3, 3)
         assert conn.execute("SELECT COUNT(*) FROM execution_unit_steps").fetchone()[0] == 3

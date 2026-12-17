@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 from reflect.application import ReflectApplication
+from reflect.backend_client import API_VERSION
 from reflect.improvements.skills import SkillRegistryService
 from reflect.store.invocations import refresh_invocations
 from reflect.store.snapshots import PublishedSnapshotStore
@@ -122,7 +123,7 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":120,"cached_in
         history.click()
         expect(page.get_by_text("120 input tokens", exact=False)).to_be_visible()
         history.click()
-        jobs = page.request.get(url + "/api/jobs?kind=skill_discovery", headers={"X-Reflect-API-Version":"5"}).json()["jobs"]
+        jobs = page.request.get(url + "/api/jobs?kind=skill_discovery", headers={"X-Reflect-API-Version": str(API_VERSION)}).json()["jobs"]
         assert jobs[0]["result"]["authoring_usage"] == {
             "status": "reported", "provenance": "codex_jsonl", "input_tokens": 120,
             "cached_input_tokens": 20, "output_tokens": 3,
