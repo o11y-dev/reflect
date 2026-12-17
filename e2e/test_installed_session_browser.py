@@ -4,6 +4,7 @@ import os
 from contextlib import closing
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from reflect.store.ingest import ingest_native_session_file
@@ -73,7 +74,8 @@ def test_session_browser_preserves_scope_history_and_mobile_access(dashboard):
         browser.close()
 
 
-def test_mobile_conversation_uses_page_scroll_and_distinguishes_repeated_titles(dashboard, tmp_path):
+@pytest.mark.parametrize('font_family', [None, 'DejaVu Sans'], ids=['system-font', 'linux-font'])
+def test_mobile_conversation_uses_page_scroll_and_distinguishes_repeated_titles(dashboard, tmp_path, font_family):
     db = tmp_path / 'reflect.db'
     with closing(connect_sqlite(db)) as conn:
         for sid in ('repeated-one', 'repeated-two'):
@@ -100,6 +102,8 @@ def test_mobile_conversation_uses_page_scroll_and_distinguishes_repeated_titles(
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(f'{dashboard}/?tab=sessions&agents=claude&range=all&session=repeated-one')
+        if font_family:
+            page.add_style_tag(content=f'body{{font-family:"{font_family}",sans-serif}}')
         messages = page.locator('#sb-detail .chat-msg')
         expect(messages.last).to_contain_text('Fictional assistant turn 19.', timeout=30000)
         assert messages.count() >= 20
