@@ -8,12 +8,12 @@ on:
         required: false
         type: string
       force:
-        description: "Force bump level when auto-detecting (leave empty for commit-based detection)"
+        description: "Force bump level when auto-detecting (auto uses conventional commits)"
         required: false
         type: choice
-        default: ""
+        default: auto
         options:
-          - ""
+          - auto
           - patch
           - minor
           - major
@@ -47,13 +47,16 @@ jobs:
 
       - name: Determine version
         id: semver
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_FORCE: ${{ inputs.force }}
         run: |
           ARGS=()
-          if [ -n "${{ inputs.version }}" ]; then
-            ARGS+=(--version "${{ inputs.version }}")
+          if [ -n "$RELEASE_VERSION" ]; then
+            ARGS+=(--version "$RELEASE_VERSION")
           fi
-          if [ -n "${{ inputs.force }}" ]; then
-            ARGS+=(--force "${{ inputs.force }}")
+          if [ -n "$RELEASE_FORCE" ] && [ "$RELEASE_FORCE" != auto ]; then
+            ARGS+=(--force "$RELEASE_FORCE")
           fi
           if [ "${#ARGS[@]}" -gt 0 ]; then
             VERSION=$(python3 scripts/release_workflow.py determine-version "${ARGS[@]}")

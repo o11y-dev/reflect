@@ -116,6 +116,8 @@
 
 - Use the shared API version in installed browser tests, retain the pinned history required by pilot tests in CI, and isolate the pipx smoke installation in private job directories.
 
+- Use an explicit automatic release choice and pass manual release inputs as quoted environment data rather than interpolating them into shell commands.
+
 - Reject stale or unknown canonical publications in standalone context preflight as well as paired runs. Share the freshness check across CLI/API and the runner, clear unavailable references, and count revision inspection time.
 
 - Preserve errors on native Codex terminal events instead of reporting rejected provider requests as successful sessions. Refresh unchanged retained Codex sources once to repair their canonical status without replaying unrelated adapters.
