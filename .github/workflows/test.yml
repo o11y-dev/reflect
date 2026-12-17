@@ -40,7 +40,7 @@ jobs:
           python scripts/build_dashboard.py
           git diff --exit-code -- src/reflect/data/index.html docs/report.html
       - name: Run tests with coverage
-        run: pytest tests/ -v --tb=short
+        run: pytest tests/ -v --tb=short --maxfail=1
 
   sessions-browser:
     needs: lint

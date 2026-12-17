@@ -130,9 +130,14 @@ def test_discarded_native_output_cannot_be_priced_from_retained_prefix(tmp_path)
         ),
     )
     store = runner.run(plan, tmp_path / "experiment", agent)
+    attempts = store.read_attempts()
     assert all(
-        item.status == "output_limit" and not item.usage.complete for item in store.read_attempts()
-    )
+        item.status == "output_limit" and not item.usage.complete for item in attempts
+    ), [
+        {"status": item.status, "exit_code": item.exit_code, "reason": item.reason,
+         "usage": item.usage.model_dump()}
+        for item in attempts
+    ]
     assert all(item.total_cost_usd is None for item in build_report(store).variants.values())
 
 
