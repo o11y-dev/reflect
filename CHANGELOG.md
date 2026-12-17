@@ -118,6 +118,8 @@
 
 - Use an explicit automatic release choice and pass manual release inputs as quoted environment data rather than interpolating them into shell commands.
 
+- Wrap memory source labels in narrow desktop columns and keep summary freshness with summary metadata on mobile, so standard Linux fonts do not widen the page or push the conversation below navigation. Installed browser regressions cover system and Linux fonts.
+
 - Reject stale or unknown canonical publications in standalone context preflight as well as paired runs. Share the freshness check across CLI/API and the runner, clear unavailable references, and count revision inspection time.
 
 - Preserve errors on native Codex terminal events instead of reporting rejected provider requests as successful sessions. Refresh unchanged retained Codex sources once to repair their canonical status without replaying unrelated adapters.
