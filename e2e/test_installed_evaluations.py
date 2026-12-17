@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
+from reflect.backend_client import API_VERSION
+
 
 @pytest.mark.parametrize("width,height", [(1440, 1000), (390, 844)])
 def test_controlled_evaluation_run_and_inspection(dashboard, tmp_path, width, height):
@@ -52,7 +54,7 @@ def test_controlled_evaluation_run_and_inspection(dashboard, tmp_path, width, he
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         portable = page.request.get(
             dashboard + f"/api/evaluations/{identity}/report?format=json",
-            headers={"X-Reflect-API-Version": "5"},
+            headers={"X-Reflect-API-Version": str(API_VERSION)},
         )
         assert portable.ok and portable.json()["pairs"]["both_accepted"] == 1
         artifacts = Path(os.environ.get("REFLECT_E2E_ARTIFACTS", tmp_path))

@@ -67,7 +67,9 @@ def _attrs(value: object, keys: tuple[str, ...] = ()) -> dict[str, Any]:
 def _projection(column: str, keys: tuple[str, ...]) -> str:
     """Decode SQLite JSON once and return metadata without prompts/results."""
     paths = ",".join(f"'$.\"{key}\"'" for key in keys)
-    return f"json_extract({column},{paths})"
+    # Scalar text projections can be read from expression indexes on older
+    # SQLite builds too; bare JSON functions otherwise reopen the payload.
+    return f"CAST(json_extract({column},{paths}) AS TEXT)"
 
 
 _TURN_KEYS = ("gen_ai.client.turn_id", "turn.id", "turn_id", "generation.id", "gen_ai.client.generation_id")

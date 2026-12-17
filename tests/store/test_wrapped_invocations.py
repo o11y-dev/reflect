@@ -10,6 +10,7 @@ from reflect.store.invocations import refresh_invocations
 from reflect.store.migrate import load_migrations, migrate
 from reflect.store.sqlite import connect_sqlite
 from reflect.views.report_tabs import _top_tool_counts
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 from tests.store.test_git_activity import add_call
 
 
@@ -243,7 +244,7 @@ def test_migrate_repairs_legacy_version_62_and_backfills_native_lineage(tmp_path
     parents = conn.execute("SELECT * FROM broker_invocation_parents").fetchall()
     calls = conn.execute("SELECT * FROM tool_calls ORDER BY id").fetchall()
 
-    assert migrate(conn) == [63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+    assert migrate(conn) == list(range(63, LATEST_SCHEMA_VERSION + 1))
     assert conn.execute("SELECT * FROM wrapped_invocations").fetchall() == [(*wrappers[0], "call2", None)]
     assert conn.execute("SELECT * FROM broker_invocation_parents").fetchall() == parents
     assert conn.execute("SELECT * FROM tool_calls ORDER BY id").fetchall() == [(*call, None) for call in calls]

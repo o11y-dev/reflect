@@ -8,6 +8,7 @@ from reflect.store.ingest import _ingest_spans, ingest_native_session_file
 from reflect.store.migrate import migrate
 from reflect.store.normalize import normalize_pending_raw_events
 from reflect.store.sqlite import connect_sqlite
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 from tests.store.test_capture_contract import codex_record, write_records
 
 
@@ -93,7 +94,7 @@ def test_migration_recovers_retained_usage_without_native_file(tmp_path):
             WHERE origin_kind='native_session' AND summary='gen_ai.client.hook.Usage'""")
         conn.execute("UPDATE sessions SET input_tokens=0,cache_read_tokens=0,output_tokens=2")
         path.unlink()
-        assert migrate(conn) == [64, 65, 66, 67, 68, 69, 70, 71, 72]
+        assert migrate(conn) == list(range(64, LATEST_SCHEMA_VERSION + 1))
         normalize_pending_raw_events(conn)
         assert conn.execute("SELECT input_tokens,cache_read_tokens,output_tokens FROM sessions").fetchone() == (50, 70, 3)
         assert migrate(conn) == []

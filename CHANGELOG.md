@@ -110,6 +110,12 @@
 
 ### Fixed
 
+- Refuse conflicting evaluation ownership markers before creating a checkout, and claim new markers exclusively without following existing links or overwriting unrelated files.
+
+- Keep measurement queries off retained payload blobs on older SQLite builds by indexing scalar text projections. Schema 73 rebuilds the compact step, tool and model-usage indexes and includes all current usage metadata fields; bytecode checks verify actual payload avoidance across SQLite versions.
+
+- Use the shared API version in installed browser tests, retain the pinned history required by pilot tests in CI, and isolate the pipx smoke installation in private job directories.
+
 - Reject stale or unknown canonical publications in standalone context preflight as well as paired runs. Share the freshness check across CLI/API and the runner, clear unavailable references, and count revision inspection time.
 
 - Preserve errors on native Codex terminal events instead of reporting rejected provider requests as successful sessions. Refresh unchanged retained Codex sources once to repair their canonical status without replaying unrelated adapters.
