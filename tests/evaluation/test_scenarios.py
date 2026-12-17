@@ -57,6 +57,22 @@ def test_no_change_reference_is_identical():
     assert all(case.files[name] == content for name, content in case.reference_files.items())
 
 
+def test_security_acceptance_handles_a_symlinked_temporary_parent(tmp_path, monkeypatch):
+    parent = tmp_path / "real-temp"
+    parent.mkdir()
+    alias = tmp_path / "alias-temp"
+    alias.symlink_to(parent, target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(alias))
+    case = catalog().get("security-regression")
+    workspace = tmp_path / "workspace"
+    case.materialize(workspace)
+    initial = accept(case, workspace, tmp_path / "checks")
+    assert initial.returncode != 0
+    (workspace / "solution.py").write_text(case.reference_files["solution.py"])
+    fixed = accept(case, workspace, tmp_path / "checks")
+    assert fixed.returncode == 0, fixed.stdout + fixed.stderr
+
+
 def test_task_and_repository_inputs_are_equal(tmp_path):
     case = catalog().get("security-regression")
     case.materialize(tmp_path / "baseline")
