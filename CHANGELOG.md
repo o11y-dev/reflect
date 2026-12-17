@@ -122,6 +122,8 @@
 
 - Compare canonical expected paths in the bundled security acceptance check, so macOS temporary-directory aliases do not reject correct repairs. New scenario hashes retain the changed criteria; saved evaluations keep their frozen originals.
 
+- Preserve known process failures when group cleanup is denied, stop and reap the owned child, and retain cleanup diagnostics. A cleanup failure prevents successful completion and complete native-usage pricing; launching and cleanup errors are distinguished.
+
 - Reject stale or unknown canonical publications in standalone context preflight as well as paired runs. Share the freshness check across CLI/API and the runner, clear unavailable references, and count revision inspection time.
 
 - Preserve errors on native Codex terminal events instead of reporting rejected provider requests as successful sessions. Refresh unchanged retained Codex sources once to repair their canonical status without replaying unrelated adapters.
