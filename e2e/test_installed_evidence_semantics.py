@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 import httpx
+import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from reflect.backend_client import API_VERSION
@@ -132,7 +133,8 @@ def test_cursor_estimates_match_api_and_visible_usage(dashboard, tmp_path):
         browser.close()
 
 
-def test_memory_shows_source_checks_instead_of_confidence(dashboard, tmp_path):
+@pytest.mark.parametrize('font_family', [None, 'DejaVu Sans'], ids=['system-font', 'linux-font'])
+def test_memory_shows_source_checks_instead_of_confidence(dashboard, tmp_path, font_family):
     import hashlib
 
     from reflect.memory import MemoryItem, MemoryService, MemorySourceMetadata
@@ -178,6 +180,8 @@ def test_memory_shows_source_checks_instead_of_confidence(dashboard, tmp_path):
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(f'{dashboard}/?tab=explore&view=context&range=all')
+        if font_family:
+            page.add_style_tag(content=f'body{{font-family:"{font_family}",sans-serif}}')
         panel = page.locator('#sql-memory-panel')
         expect(panel.get_by_role('columnheader', name='Source check')).to_be_visible(timeout=30000)
         for label, state in [('Scanned instruction', 'Unchecked'), ('Current instruction', 'Current'),

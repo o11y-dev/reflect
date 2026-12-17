@@ -59,9 +59,10 @@
 .tbl tbody tr,.data-table tbody tr{transition:background .1s ease;cursor:default}
 .tbl tbody tr:hover td,.data-table tbody tr:hover td{background:rgba(255,255,255,.03)}
 .memory-mobile-meta{display:none}
+#sql-memory-panel .data-table th,#sql-memory-panel .data-table td{overflow-wrap:anywhere}
 @media(max-width:720px){
   #sql-memory-panel .data-table{table-layout:fixed}
-  #sql-memory-panel .data-table th,#sql-memory-panel .data-table td{padding-inline:6px;overflow-wrap:anywhere}
+  #sql-memory-panel .data-table th,#sql-memory-panel .data-table td{padding-inline:6px}
   #sql-memory-panel .data-table th:first-child,#sql-memory-panel .data-table td:first-child{width:52%}
   #sql-memory-panel .data-table th:nth-child(2),#sql-memory-panel .data-table td:nth-child(2),
   #sql-memory-panel .data-table th:nth-child(3),#sql-memory-panel .data-table td:nth-child(3){display:none}

@@ -849,9 +849,10 @@ body:has(.ledger-dialog[open]){overflow:hidden}
 .tbl tbody tr,.data-table tbody tr{transition:background .1s ease;cursor:default}
 .tbl tbody tr:hover td,.data-table tbody tr:hover td{background:rgba(255,255,255,.03)}
 .memory-mobile-meta{display:none}
+#sql-memory-panel .data-table th,#sql-memory-panel .data-table td{overflow-wrap:anywhere}
 @media(max-width:720px){
   #sql-memory-panel .data-table{table-layout:fixed}
-  #sql-memory-panel .data-table th,#sql-memory-panel .data-table td{padding-inline:6px;overflow-wrap:anywhere}
+  #sql-memory-panel .data-table th,#sql-memory-panel .data-table td{padding-inline:6px}
   #sql-memory-panel .data-table th:first-child,#sql-memory-panel .data-table td:first-child{width:52%}
   #sql-memory-panel .data-table th:nth-child(2),#sql-memory-panel .data-table td:nth-child(2),
   #sql-memory-panel .data-table th:nth-child(3),#sql-memory-panel .data-table td:nth-child(3){display:none}
@@ -7673,9 +7674,10 @@ class SessionConversationPlayhead {
           ? `<span title="Cost basis: ${escHtml(session.pricing_source || sqlTab('usage').pricing_source || 'unknown')}">Cost: <strong>${fmtCost(sessionCost)} ${escHtml(sessionUnit)}</strong></span>`
           : `<span title="${escHtml(detailCostPresentation.reason)}">Cost: <strong>${escHtml(detailCostPresentation.label)}</strong></span>`}
         ${session.failure_count > 0 ? `<span style="color:var(--red)">Failures: <strong>${session.failure_count}</strong></span>` : ''}
-      </div>`}</div>
+      </div>`}
       ${D._navigationFromCache && !session._navigationOnly ? `<p class="inbox-copy">Summary from ${escHtml(navigationSnapshotLabel())}.</p>` : ''}
       ${session._retainedUsage ? `<p class="inbox-copy" role="status">Showing observed usage from ${escHtml(new Date(session._usageLoadedAt).toLocaleString())}. Updated usage is pending.</p>` : ''}
+      </div>
       ${session._navigationOnly ? '<p class="inbox-copy">Session summary unavailable. Captured activity is loaded separately.</p>' : ''}
       ${session.derived_state === 'preparing' ? '<p class="inbox-copy" role="status">Captured activity available; analysis is refreshing. <button type="button" class="ledger-button" data-session-retry>Retry analysis</button></p>' : ''}
       ${session.derived_state === 'historical_pending' ? `<p class="inbox-copy" role="status">${escHtml(session.analysis_pending_reason || 'Historical analysis is pending. Run reflect refresh --session with this session ID.')}</p>` : ''}
