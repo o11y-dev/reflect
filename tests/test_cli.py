@@ -1233,7 +1233,13 @@ class TestSkillsSubcommand:
     def test_skills_cursor_agent_uses_headless_trusted_ask_mode(self, runner, otlp_file, tmp_path):
         """cursor-agent uses print mode with trust and read-only ask mode for headless extraction."""
         fake_output = json.dumps([_FAKE_SKILLS[0]])
-        with patch("subprocess.run", return_value=_R(0, fake_output)) as mock_run, \
+
+        def fake_run(cmd, *_args, **_kwargs):
+            if cmd[:3] == ["cursor-agent", "status", "--format"]:
+                return _R(0, json.dumps({"isAuthenticated": True}))
+            return _R(0, fake_output)
+
+        with patch("subprocess.run", side_effect=fake_run) as mock_run, \
              patch("reflect.core._detect_agents", return_value=[]):
             self.invoke_discovery(runner, main, [
                 "skills", "discover", "--yes", "--agent", "cursor-agent",
