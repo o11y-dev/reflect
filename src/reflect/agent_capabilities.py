@@ -66,7 +66,7 @@ class AgentCapability:
     hook_agent: str | None = None
     skill_cli: str | None = None
     skill_cli_flags: tuple[str, ...] = ()
-    skill_cli_output: Literal['plain', 'codex_jsonl'] = 'plain'
+    skill_cli_output: Literal['plain', 'codex_jsonl', 'cursor_jsonl'] = 'plain'
     mcp: MCPClientCapability | None = None
     native_otel: tuple[NativeOTelCapability, ...] = ()
     otel_service_names: tuple[str, ...] = ()
@@ -130,7 +130,9 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         recommendation="Use native session and log adapters for desktop; hooks cover supported CLI launches.",
         hook_agent="cursor",
         skill_cli="cursor-agent",
-        skill_cli_flags=("--print", "--trust", "--mode", "ask"),
+        skill_cli_flags=("--print", "--trust", "--mode", "ask", "--sandbox", "enabled",
+                         "--output-format", "stream-json"),
+        skill_cli_output='cursor_jsonl',
         mcp=MCPClientCapability(
             agent_name="Cursor",
             config_surface=".cursor/mcp.json",
