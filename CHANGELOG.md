@@ -112,6 +112,8 @@
 
 ### Fixed
 
+- Reject unsafe caller-supplied authoring receipt IDs before file writes or budget reservation, preventing paths from escaping the private receipt directory.
+
 - Require Cursor's explicit authenticated JSON status before offering its skill-authoring harness; a successful status command can still mean the CLI is signed out.
 
 - Refuse conflicting evaluation ownership markers before creating a checkout, and claim new markers exclusively without following existing links or overwriting unrelated files.
