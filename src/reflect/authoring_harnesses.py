@@ -9,6 +9,7 @@ from pathlib import Path
 
 from reflect.agent_capabilities import skill_agent_capabilities
 from reflect.store.user_state import UserStateStore
+from reflect.utils import _json_loads
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class AuthoringHarness:
 
 
 def _unavailable_reason(binary: str) -> str | None:
+    """Check local/auth readiness without assuming model access or usage capacity."""
     if shutil.which(binary) is None:
         return f"Agent CLI '{binary}' was not found on PATH."
     if binary == 'cursor-agent':
@@ -30,6 +32,14 @@ def _unavailable_reason(binary: str) -> str | None:
             return 'Cursor CLI status check did not complete.'
         if status.returncode:
             return 'Cursor CLI status check failed.'
+        try:
+            authentication = _json_loads(status.stdout)
+        except (TypeError, ValueError):
+            return 'Cursor CLI did not return a valid authentication status.'
+        if not isinstance(authentication, dict) or not isinstance(authentication.get('isAuthenticated'), bool):
+            return 'Cursor CLI did not return a valid authentication status.'
+        if not authentication['isAuthenticated']:
+            return "Cursor CLI is not signed in. Run 'cursor-agent login'."
     return None
 
 
