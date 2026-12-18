@@ -297,6 +297,62 @@ def test_discovery_job_persists_native_codex_usage_from_completed_authoring(evid
     assert runner.jobs.get(job.job_id).result['authoring_usage'] == result['authoring_usage']
 
 
+@pytest.mark.parametrize('response', ['abstain', 'draft', 'forged', 'incomplete', 'wrong_model'])
+def test_cursor_auto_authoring_preserves_evidence_and_review_gates(evidence_service, tmp_path, response):
+    """Scripted protocol integration; this is not native learning or benefit evidence."""
+    from reflect.application import ReflectApplication
+    from reflect.backend_operations import execute_agent_job
+    from reflect.evaluation.process import ProcessOutcome
+    from tests.test_cursor_output import as_jsonl, stream_events
+
+    _, conn, _ = evidence_service
+    db, repo = _publish_discovery_fixture(conn, tmp_path)
+    draft = _draft(execution_ids=['invented']) if response == 'forged' else _draft()
+    events = stream_events(json.dumps([] if response == 'abstain' else [draft]))
+    events[-1]['usage'] = {'inputTokens': 100, 'outputTokens': 2}
+    if response == 'incomplete':
+        events.pop()
+    elif response == 'wrong_model':
+        events[0]['model'] = 'Different'
+
+    def fake_process(process, argv, *, cwd, prompt):
+        assert cwd == repo
+        assert argv[-2:] == ['--model', 'auto']
+        assert argv[argv.index('--mode') + 1] == 'ask'
+        assert argv[argv.index('--sandbox') + 1] == 'enabled'
+        assert argv[argv.index('--output-format') + 1] == 'stream-json'
+        assert 'Evidence JSON (authoritative):' in prompt
+        (process.directory / 'stdout.log').write_text(as_jsonl(events))
+        (process.directory / 'stderr.log').write_text('')
+        return ProcessOutcome('completed', 0, 0.01)
+
+    def catalog(argv, **kwargs):
+        assert argv == ['cursor-agent', 'models']
+        return SimpleNamespace(returncode=0, stdout='auto - Auto (default)\n', stderr='')
+
+    with patch('reflect.evaluation.discovery.EvaluationProcess.run', autospec=True,
+               side_effect=fake_process) as process, patch('subprocess.run', side_effect=catalog):
+        arguments = {'agent': 'cursor-agent', 'model': 'auto', 'period': 'all', 'project_root': str(repo)}
+        if response in {'forged', 'incomplete', 'wrong_model'}:
+            with pytest.raises(ValueError):
+                execute_agent_job(db, 'skill_discovery', arguments)
+            with ReflectApplication(db).read() as read:
+                assert read.conn.execute('SELECT COUNT(*) FROM workflow_candidates').fetchone()[0] == 0
+        else:
+            result = execute_agent_job(db, 'skill_discovery', arguments)
+            assert result['installed'] is False
+            assert result['authoring_usage'] == {'status': 'unverified', 'provenance': 'cursor_jsonl'}
+            if response == 'abstain':
+                assert result['candidate_ids'] == []
+            else:
+                assert len(result['candidate_ids']) == 1
+                with ReflectApplication(db).read() as read:
+                    candidate = read.workflows.show(result['candidate_ids'][0])
+                assert candidate.status.value == 'pending'
+                assert candidate.content['evidence']['checked_execution_count'] == 3
+    assert process.call_count == 1
+
+
 @pytest.mark.parametrize(('stdout', 'message'), [
     ('{"type":"item.completed","item":{"type":"agent_message","text":"[]"}}', 'missing a completed turn'),
     ('{"type":"item.completed","item":{"type":"agent_message","text":"[]"', 'truncated native event'),

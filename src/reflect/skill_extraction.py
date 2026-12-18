@@ -67,7 +67,22 @@ def _load_extracted_skills(text: str) -> list[dict]:
     return parsed
 
 
-def _decode_skill_authoring_output(stdout: str, *, output_format: str) -> tuple[list[dict], dict[str, str | int]]:
+def _decode_skill_authoring_output(
+    stdout: str, *, output_format: str, expected_model_label: str | None = None
+) -> tuple[list[dict], dict[str, str | int]]:
+    if output_format == 'cursor_jsonl':
+        from reflect.cursor_output import decode_cursor_output
+
+        decoded = decode_cursor_output(stdout)
+        if not decoded.completed or not decoded.message.strip():
+            raise ValueError('Cursor authoring output requires a complete native session and final assistant message')
+        if expected_model_label is not None and decoded.reported_model_label != expected_model_label:
+            raise ValueError('Cursor reported a different or unavailable model label')
+        usage = {'status': 'unverified' if decoded.reported_usage is not None else 'not_reported',
+                 'provenance': 'cursor_jsonl'}
+        return _load_extracted_skills(decoded.message), usage
+    if expected_model_label is not None:
+        raise ValueError('Native model-label confirmation is only supported for Cursor streams')
     if output_format != 'codex_jsonl':
         return _load_extracted_skills(stdout), {'status': 'unsupported'}
 
