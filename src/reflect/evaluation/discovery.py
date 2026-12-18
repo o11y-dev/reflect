@@ -28,6 +28,10 @@ class DiscoveryInvocation:
     ):
         self.index = index
         self.receipt_id = receipt_id or "discovery_" + uuid4().hex
+        if (len(self.receipt_id) > 128 or self.receipt_id in {'.', '..'}
+                or not self.receipt_id.isascii()
+                or any(not (char.isalnum() or char in '._-') for char in self.receipt_id)):
+            raise ValueError('Use a receipt ID containing at most 128 ASCII letters, numbers, dots, hyphens or underscores')
         self.directory = root / self.receipt_id
         self.before_invocation = before_invocation
         self.requested_model = requested_model
