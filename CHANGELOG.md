@@ -110,6 +110,8 @@
 
 ### Fixed
 
+- Require Cursor's explicit authenticated JSON status before offering its skill-authoring harness; a successful status command can still mean the CLI is signed out.
+
 - Refuse conflicting evaluation ownership markers before creating a checkout, and claim new markers exclusively without following existing links or overwriting unrelated files.
 
 - Keep measurement queries off retained payload blobs on older SQLite builds by indexing scalar text projections. Schema 73 rebuilds the compact step, tool and model-usage indexes and includes all current usage metadata fields; bytecode checks verify actual payload avoidance across SQLite versions.
