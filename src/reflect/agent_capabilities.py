@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal
 
 
 class AgentSupport(StrEnum):
@@ -60,14 +61,15 @@ class AgentCapability:
     global_skill_path: str
     support: AgentSupport
     telemetry_path: str
-    confidence: str
     recommendation: str
     aliases: tuple[str, ...] = ()
     hook_agent: str | None = None
     skill_cli: str | None = None
     skill_cli_flags: tuple[str, ...] = ()
+    skill_cli_output: Literal['plain', 'codex_jsonl', 'cursor_jsonl'] = 'plain'
     mcp: MCPClientCapability | None = None
     native_otel: tuple[NativeOTelCapability, ...] = ()
+    otel_service_names: tuple[str, ...] = ()
 
     def home(self) -> Path:
         for env_name in self.env_names:
@@ -91,7 +93,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.claude/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Native OTel + hooks + native sessions",
-        confidence="High",
         recommendation="Use native OTel and hooks; Reflect also reads Claude transcripts for conversation detail.",
         hook_agent="claude",
         skill_cli="claude",
@@ -126,11 +127,12 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.cursor/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Session/log adapters + optional hooks",
-        confidence="Medium",
         recommendation="Use native session and log adapters for desktop; hooks cover supported CLI launches.",
         hook_agent="cursor",
         skill_cli="cursor-agent",
-        skill_cli_flags=("--print", "--trust", "--mode", "ask"),
+        skill_cli_flags=("--print", "--trust", "--mode", "ask", "--sandbox", "enabled",
+                         "--output-format", "stream-json"),
+        skill_cli_output='cursor_jsonl',
         mcp=MCPClientCapability(
             agent_name="Cursor",
             config_surface=".cursor/mcp.json",
@@ -149,7 +151,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.gemini/config/skills/",
         support=AgentSupport.PARTIAL,
         telemetry_path="Reflect MCP task runs; native tool telemetry unverified",
-        confidence="Medium",
         recommendation="Use agy with Reflect MCP. Antigravity does not currently expose a supported hook surface.",
         skill_cli="agy",
         skill_cli_flags=(
@@ -177,7 +178,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.copilot/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Native OTel + hooks + native sessions",
-        confidence="High",
         recommendation="Prefer native Copilot OTel on OTLP HTTP; use hooks for additional governance events.",
         hook_agent="copilot",
         skill_cli="copilot",
@@ -216,17 +216,20 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         key="codex",
         display_name="OpenAI Codex CLI",
         aliases=("codex-cli", "openai-codex"),
+        otel_service_names=(
+            "codex_cli_rs", "codex-app-server", "codex-exec-server", "codex_exec", "Codex Desktop",
+        ),
         home_parts=(".codex",),
         env_names=("CODEX_HOME",),
         local_skill_path=".agents/skills/",
         global_skill_path="~/.agents/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Native OTel + native sessions",
-        confidence="High",
         recommendation="Use native Codex OTel; Reflect reads Codex rollouts for conversations, tool calls, MCP, context, and memory evidence.",
         hook_agent="codex",
         skill_cli="codex",
-        skill_cli_flags=("exec",),
+        skill_cli_flags=("exec", "--json"),
+        skill_cli_output='codex_jsonl',
         mcp=MCPClientCapability(
             agent_name="OpenAI Codex CLI",
             config_surface="~/.codex/config.toml",
@@ -256,7 +259,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.config/opencode/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Native SQLite sessions + hooks",
-        confidence="Medium",
         recommendation="Use OpenCode native sessions; hooks add supported lifecycle events.",
         hook_agent="opencode",
         skill_cli="opencode",
@@ -278,7 +280,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.codeium/windsurf/skills/",
         support=AgentSupport.SUPPORTED,
         telemetry_path="Hooks + configuration snapshots",
-        confidence="Medium",
         recommendation="Use opentelemetry-hooks; native OTel is not currently declared.",
         hook_agent="windsurf",
         mcp=MCPClientCapability(
@@ -297,7 +298,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         global_skill_path="~/.gemini/skills/",
         support=AgentSupport.HISTORICAL,
         telemetry_path="Historical native OTel + session adapter",
-        confidence="High",
         recommendation="Existing Gemini telemetry remains readable; use Antigravity for new local simulations.",
     ),
     *(
@@ -310,7 +310,6 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
             global_skill_path=global_skill_path,
             support=AgentSupport.PLANNED,
             telemetry_path="Not implemented",
-            confidence="Planned",
             recommendation="Telemetry support is not yet verified; Reflect only inventories local configuration.",
         )
         for key, name, home_parts, env_name, local_skill_path, global_skill_path in (
@@ -336,7 +335,7 @@ def _identity_token(name: object) -> str:
 _BY_KEY = {
     _identity_token(name): capability
     for capability in AGENT_CAPABILITIES
-    for name in capability.setup_names
+    for name in (*capability.setup_names, *capability.otel_service_names)
 }
 
 

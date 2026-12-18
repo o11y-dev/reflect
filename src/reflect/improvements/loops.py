@@ -6,6 +6,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any
 
+from reflect.improvements.analysis_scope import AnalysisScope
 from reflect.improvements.models import (
     LoopDetail,
     LoopKind,
@@ -54,29 +55,38 @@ class LoopService:
         if initialize_schema:
             migrate(conn)
 
-    def refresh(self, *, commit: bool = True) -> dict[str, int]:
-        """Refresh behavioral and agent-native loops from canonical evidence."""
+    def refresh(self, *, commit: bool = True, scope: AnalysisScope | None = None) -> dict[str, int]:
+        """Refresh one complete cohort, retaining unevaluated historical loops."""
+        scope = scope or AnalysisScope()
+        if scope.session_ids == set():
+            return dict.fromkeys(("detected", "agent_native", "stalled", "productive", "resolved"), 0)
         now = utc_now()
         seen: set[str] = set()
-        agent_native = self._refresh_agent_native(now=now, seen=seen)
-        stalled = self._refresh_stalled(now=now, seen=seen)
-        productive = self._refresh_productive(now=now, seen=seen)
+        agent_native = self._refresh_agent_native(now=now, seen=seen, scope=scope)
+        stalled = self._refresh_stalled(now=now, seen=seen, scope=scope)
+        productive = self._refresh_productive(now=now, seen=seen, scope=scope)
+        predicate = "1=1"
+        if scope.session_ids is not None:
+            predicate = f"""
+              EXISTS (SELECT 1 FROM loop_occurrences support WHERE support.loop_id = loop_patterns.id)
+              AND loop_patterns.affected_session_count <= (
+                SELECT COUNT(DISTINCT support.session_id) FROM loop_occurrences support
+                WHERE support.loop_id = loop_patterns.id
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM loop_occurrences support
+                WHERE support.loop_id = loop_patterns.id
+                  AND NOT ({scope.contains('support.session_id')})
+              )
+            """
+        params = [now]
         if seen:
-            placeholders = ",".join("?" for _ in seen)
-            resolved = self.conn.execute(
-                f"""
-                UPDATE loop_patterns
-                SET status = 'resolved', updated_at = ?
-                WHERE id NOT IN ({placeholders})
-                  AND status = 'detected'
-                """,
-                (now, *sorted(seen)),
-            ).rowcount
-        else:
-            resolved = self.conn.execute(
-                "UPDATE loop_patterns SET status = 'resolved', updated_at = ? WHERE status = 'detected'",
-                (now,),
-            ).rowcount
+            predicate += f" AND id NOT IN ({','.join('?' for _ in seen)})"
+            params.extend(sorted(seen))
+        resolved = self.conn.execute(
+            f"UPDATE loop_patterns SET status = 'resolved', updated_at = ? WHERE status = 'detected' AND {predicate}",
+            params,
+        ).rowcount
         if commit:
             self.conn.commit()
         return {
@@ -87,19 +97,19 @@ class LoopService:
             "resolved": int(resolved or 0),
         }
 
-    def _refresh_agent_native(self, *, now: str, seen: set[str]) -> int:
+    def _refresh_agent_native(self, *, now: str, seen: set[str], scope: AnalysisScope) -> int:
         rows = self.conn.execute(
-            """
+            f"""
             SELECT s.repo_id, s.id, COALESCE(a.name, 'unknown'), 'session_title',
                    NULL, NULL, s.title
-            FROM sessions s
+            FROM {scope.sessions} s
             LEFT JOIN agents a ON a.id = s.agent_id
             WHERE trim(COALESCE(s.title, '')) LIKE '/%'
             UNION ALL
             SELECT s.repo_id, tc.session_id, COALESCE(a.name, 'unknown'), 'tool_call',
                    tc.tool_name, tc.input_hash, tc.input_preview_redacted
             FROM tool_calls tc
-            JOIN sessions s ON s.id = tc.session_id
+            JOIN {scope.sessions} s ON s.id = tc.session_id
             LEFT JOIN agents a ON a.id = s.agent_id
             WHERE lower(tc.tool_name) LIKE '%goal%'
                OR lower(tc.tool_name) LIKE '%cron%'
@@ -152,7 +162,7 @@ class LoopService:
                 occurrence_count=occurrence_count,
                 affected_session_count=len(session_ids),
                 state_change_count=0,
-                confidence=max(match.confidence for _row, match in matches),
+                rule_score=max(match.rule_score for _row, match in matches),
                 evidence={
                     "agent": agent,
                     "command": command,
@@ -190,22 +200,22 @@ class LoopService:
                 )
         return len(grouped)
 
-    def _refresh_stalled(self, *, now: str, seen: set[str]) -> int:
+    def _refresh_stalled(self, *, now: str, seen: set[str], scope: AnalysisScope) -> int:
         cursor = self.conn.execute(
-            """
+            f"""
             SELECT s.repo_id, tc.session_id, lower(trim(tc.tool_name)) AS tool_key,
                    tc.tool_name, tc.input_hash,
                    CASE WHEN lower(COALESCE(tc.status, '')) IN ('error', 'failed', 'failure')
                         THEN 1 ELSE 0 END AS is_error
             FROM steps st
             JOIN tool_calls tc ON tc.step_id = st.id
-            JOIN sessions s ON s.id = tc.session_id
+            JOIN {scope.sessions} s ON s.id = tc.session_id
             WHERE NULLIF(tc.input_hash, '') IS NOT NULL
               AND NULLIF(trim(tc.tool_name), '') IS NOT NULL
               AND lower(trim(tc.tool_name)) NOT IN ('write_stdin', 'wait')
               AND lower(COALESCE(tc.input_preview_redacted, '')) NOT LIKE '%"decision":"approved"%'
               AND lower(trim(COALESCE(tc.input_preview_redacted, ''))) NOT IN (
-                '[redacted]', 'redacted', '{}', 'null'
+                '[redacted]', 'redacted', '{{}}', 'null'
               )
             ORDER BY tc.session_id, st.seq, tc.id
             """
@@ -260,7 +270,7 @@ class LoopService:
             repeat_count = sum(int(row[5]) for row in occurrences)
             error_count = sum(int(row[6] or 0) for row in occurrences)
             run_count = sum(int(row[7]) for row in occurrences)
-            confidence = min(0.96, 0.58 + session_count * 0.04 + run_count * 0.015)
+            rule_score = min(0.96, 0.58 + session_count * 0.04 + run_count * 0.015)
             tool_name = names[(repo_id, tool_key)]
             self._upsert_pattern(
                 loop_id=loop_id,
@@ -279,7 +289,7 @@ class LoopService:
                 occurrence_count=repeat_count,
                 affected_session_count=session_count,
                 state_change_count=0,
-                confidence=confidence,
+                rule_score=rule_score,
                 evidence={
                     "input_fingerprint_count": len({str(row[4]) for row in occurrences}),
                     "retry_run_count": run_count,
@@ -307,16 +317,17 @@ class LoopService:
                 )
         return len(qualified)
 
-    def _refresh_productive(self, *, now: str, seen: set[str]) -> int:
+    def _refresh_productive(self, *, now: str, seen: set[str], scope: AnalysisScope) -> int:
         rows = self.conn.execute(
-            """
+            f"""
             SELECT o.id, o.fingerprint, o.title, o.summary, o.scope_type, o.scope_id,
                    o.repo_id, o.occurrence_count, o.affected_session_count,
-                   o.confidence, o.baseline_query_json
+                   o.rule_score, o.baseline_query_json
             FROM observations o
             WHERE o.rule_id = 'high_performing_repeated_workflow'
               AND o.status NOT IN ('resolved', 'dismissed', 'rejected')
-            ORDER BY o.confidence DESC, o.affected_session_count DESC
+              AND {scope.observation_predicate('o')}
+            ORDER BY o.rule_score DESC, o.affected_session_count DESC
             """
         ).fetchall()
         for row in rows:
@@ -343,7 +354,7 @@ class LoopService:
                 occurrence_count=int(row[7]),
                 affected_session_count=int(row[8]),
                 state_change_count=max(0, len(signature_tools) - 1),
-                confidence=float(row[9]),
+                rule_score=float(row[9]),
                 evidence={
                     "observation_id": str(row[0]),
                     "task_archetype_id": baseline.get("task_archetype_id"),
@@ -396,7 +407,7 @@ class LoopService:
         occurrence_count: int,
         affected_session_count: int,
         state_change_count: int,
-        confidence: float,
+        rule_score: float,
         evidence: dict[str, Any],
         now: str,
     ) -> None:
@@ -405,7 +416,7 @@ class LoopService:
             INSERT INTO loop_patterns(
               id, fingerprint, kind, title, summary, scope_type, scope_id, repo_id,
               tool_name, occurrence_count, affected_session_count, state_change_count,
-              confidence, status, evidence_json, first_seen_at, last_seen_at,
+              rule_score, status, evidence_json, first_seen_at, last_seen_at,
               created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'detected', ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
@@ -415,9 +426,11 @@ class LoopService:
               occurrence_count = excluded.occurrence_count,
               affected_session_count = excluded.affected_session_count,
               state_change_count = excluded.state_change_count,
-              confidence = excluded.confidence,
+              rule_score = excluded.rule_score,
               status = CASE WHEN loop_patterns.status = 'resolved' THEN 'detected' ELSE loop_patterns.status END,
-              evidence_json = excluded.evidence_json,
+              evidence_json = CASE WHEN json_extract(loop_patterns.evidence_json, '$.promoted_skill_id') IS NOT NULL
+                THEN json_set(excluded.evidence_json, '$.promoted_skill_id', json_extract(loop_patterns.evidence_json, '$.promoted_skill_id'))
+                ELSE excluded.evidence_json END,
               last_seen_at = excluded.last_seen_at,
               updated_at = excluded.updated_at
             """,
@@ -434,7 +447,7 @@ class LoopService:
                 occurrence_count,
                 affected_session_count,
                 state_change_count,
-                confidence,
+                rule_score,
                 _json(evidence),
                 now,
                 now,
@@ -515,7 +528,7 @@ class LoopService:
             f"""
             SELECT id, fingerprint, kind, title, summary, scope_type, scope_id,
                    repo_id, tool_name, occurrence_count, affected_session_count,
-                   state_change_count, confidence, status, evidence_json,
+                   state_change_count, rule_score, status, evidence_json,
                    first_seen_at, last_seen_at, updated_at
             FROM loop_patterns
             {where}
@@ -526,7 +539,7 @@ class LoopService:
                        ELSE 3
                      END,
                      CASE kind WHEN 'agent_native' THEN 0 WHEN 'stalled' THEN 1 ELSE 2 END,
-                     last_seen_at DESC, confidence DESC, affected_session_count DESC
+                     last_seen_at DESC, rule_score DESC, affected_session_count DESC
             LIMIT ?
             """,
             (*params, max(1, min(limit, 500))),
@@ -538,7 +551,7 @@ class LoopService:
             """
             SELECT id, fingerprint, kind, title, summary, scope_type, scope_id,
                    repo_id, tool_name, occurrence_count, affected_session_count,
-                   state_change_count, confidence, status, evidence_json,
+                   state_change_count, rule_score, status, evidence_json,
                    first_seen_at, last_seen_at, updated_at
             FROM loop_patterns WHERE id = ?
             """,
@@ -619,7 +632,7 @@ class LoopService:
             occurrence_count=int(row[9]),
             affected_session_count=int(row[10]),
             state_change_count=int(row[11]),
-            confidence=float(row[12]),
+            rule_score=float(row[12]),
             status=LoopStatus(str(row[13])),
             evidence=_loads(row[14], {}),
             first_seen_at=str(row[15]),

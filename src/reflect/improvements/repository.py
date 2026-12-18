@@ -9,6 +9,7 @@ from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
+from reflect.improvements.analysis_scope import AnalysisScope
 from reflect.improvements.models import (
     EvidenceRef,
     FindingEvidenceLedger,
@@ -33,6 +34,9 @@ from reflect.improvements.models import (
 )
 from reflect.improvements.scope import session_scope_predicate
 from reflect.improvements.workflow_identity import WorkflowIdentity
+from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
+from reflect.store.sqlite import snapshot_incomplete
+from reflect.store.user_state import UserStateSnapshot
 
 _ACTIVE_OBSERVATION_STATUSES = {
     ObservationStatus.NEW.value,
@@ -46,7 +50,7 @@ _ACTIVE_OBSERVATION_STATUSES = {
 _CANDIDATE_SELECT_SQL = """
     SELECT wc.id, wc.observation_id, wc.action_type, wc.title, wc.hypothesis,
            wc.scope, wc.risk, wc.content_json, wc.contract_signature,
-           wc.revision_hash, wc.confidence, wc.target_metric, wc.target_value,
+           wc.revision_hash, wc.rule_score, wc.target_metric, wc.target_value,
            wc.measurement_window, wc.status, wc.checks_json, wc.provenance_json,
            wc.created_at, wc.updated_at, wc.task_archetype_id,
            (SELECT i.id FROM interventions i
@@ -59,7 +63,7 @@ _CANDIDATE_SELECT_SQL = """
 _CANDIDATE_ORDER_SQL = """
     ORDER BY CASE wc.status
       WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 WHEN 'active' THEN 2 ELSE 3 END,
-      wc.confidence DESC, wc.updated_at DESC, wc.id ASC
+      wc.rule_score DESC, wc.updated_at DESC, wc.id ASC
 """
 
 
@@ -96,8 +100,13 @@ def _observation_id(draft: ObservationDraft) -> str:
 class ImprovementRepository:
     """SQLite persistence for the versioned improvement ledger."""
 
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, *, review_state: UserStateSnapshot | None = None):
         self.conn = conn
+        from reflect.store.snapshots import active_review_state
+        self.review_state = review_state if review_state is not None else active_review_state(conn)
+        self._has_state_attachment = self.review_state is not None and any(
+            row[1] == 'user_state' for row in conn.execute('PRAGMA database_list')
+        )
 
     def sync_rule_definitions(self, definitions: Iterable[RuleDefinition], *, now: str) -> None:
         for definition in definitions:
@@ -215,7 +224,7 @@ class ImprovementRepository:
             INSERT INTO observations(
               id, rule_id, rule_version, scope_type, scope_id, repo_id, category,
               title, summary, metric_name, metric_value, metric_unit, metric_direction,
-              baseline_value, baseline_query_json, impact_score, severity, confidence,
+              baseline_value, baseline_query_json, impact_score, severity, rule_score,
               first_seen_at, last_seen_at, last_evaluated_at, occurrence_count,
               affected_session_count, status, actionability, fingerprint, created_at, updated_at
             ) VALUES (
@@ -235,7 +244,7 @@ class ImprovementRepository:
               baseline_query_json = excluded.baseline_query_json,
               impact_score = excluded.impact_score,
               severity = excluded.severity,
-              confidence = excluded.confidence,
+              rule_score = excluded.rule_score,
               last_seen_at = excluded.last_seen_at,
               last_evaluated_at = excluded.last_evaluated_at,
               occurrence_count = excluded.occurrence_count,
@@ -262,7 +271,7 @@ class ImprovementRepository:
                 _json(draft.baseline_query),
                 draft.impact_score,
                 draft.severity.value,
-                draft.confidence,
+                draft.rule_score,
                 source_seen_at,
                 source_seen_at,
                 now,
@@ -289,7 +298,10 @@ class ImprovementRepository:
         seen_ids: set[str],
         *,
         now: str,
+        scope: AnalysisScope | None = None,
     ) -> int:
+        if scope is not None and scope.session_ids == set():
+            return 0
         placeholders = ",".join("?" for _ in seen_ids)
         query = """
             UPDATE observations
@@ -307,13 +319,15 @@ class ImprovementRepository:
         if seen_ids:
             query += f" AND id NOT IN ({placeholders})"
             params.extend(sorted(seen_ids))
+        scope_predicate = scope.observation_predicate() if scope else "1=1"
+        query += f" AND {scope_predicate}"
         resolved = self.conn.execute(query, params).rowcount
         self.conn.execute(
-            """
+            f"""
             UPDATE workflow_candidates
             SET status = 'stale',
                 checks_json = json_set(
-                  COALESCE(NULLIF(checks_json, ''), '{}'),
+                  COALESCE(NULLIF(checks_json, ''), '{{}}'),
                   '$.stale_reason',
                   'source_observation_resolved'
                 ),
@@ -322,9 +336,10 @@ class ImprovementRepository:
               AND observation_id IN (
                 SELECT id FROM observations
                 WHERE rule_id = ? AND rule_version = ? AND status = 'resolved'
+                  AND last_evaluated_at = ? AND {scope_predicate}
               )
             """,
-            (now, definition.id, definition.version),
+            (now, definition.id, definition.version, now),
         )
         return resolved
 
@@ -337,7 +352,7 @@ class ImprovementRepository:
     ) -> str:
         row = self.conn.execute(
             """
-            SELECT rule_id, occurrence_count, affected_session_count, confidence,
+            SELECT rule_id, occurrence_count, affected_session_count, rule_score,
                    scope_type, scope_id
             FROM observations WHERE id = ?
             """,
@@ -345,10 +360,10 @@ class ImprovementRepository:
         ).fetchone()
         if not row:
             raise KeyError(f"Observation not found: {observation_id}")
-        rule_id, occurrence_count, affected_session_count, confidence, scope_type, scope_id = row
+        rule_id, occurrence_count, affected_session_count, rule_score, scope_type, scope_id = row
         existing = self.conn.execute(
             """
-            SELECT id, status, checks_json
+            SELECT id, status, checks_json, provenance_json
             FROM workflow_candidates
             WHERE observation_id = ? AND action_type = ?
             """,
@@ -362,6 +377,9 @@ class ImprovementRepository:
             "source": source_kind,
         }
         if existing:
+            if _loads(existing[3], {}).get("source") == "user_authored":
+                # A later detector proposal cannot replace explicit user instructions.
+                return str(existing[0])
             checks = _loads(existing[2], {})
             if existing[1] == WorkflowStatus.STALE.value and checks.get("stale_reason") == "source_observation_resolved":
                 checks.pop("stale_reason", None)
@@ -386,7 +404,7 @@ class ImprovementRepository:
                     """
                     UPDATE workflow_candidates
                     SET title = ?, hypothesis = ?, risk = ?, content_json = ?,
-                        contract_signature = ?, revision_hash = ?, confidence = ?,
+                        contract_signature = ?, revision_hash = ?, rule_score = ?,
                         target_metric = ?, target_value = ?, measurement_window = ?,
                         provenance_json = ?, updated_at = ?
                     WHERE id = ?
@@ -398,7 +416,7 @@ class ImprovementRepository:
                         _json(proposal.content),
                         identity.contract_signature,
                         identity.revision_hash,
-                        float(confidence or 0),
+                        float(rule_score or 0),
                         proposal.target_metric,
                         proposal.target_value,
                         proposal.measurement_window,
@@ -413,7 +431,7 @@ class ImprovementRepository:
             """
             INSERT INTO workflow_candidates(
               id, observation_id, action_type, title, hypothesis, scope, risk,
-              content_json, contract_signature, revision_hash, confidence,
+              content_json, contract_signature, revision_hash, rule_score,
               target_metric, target_value, measurement_window, status, checks_json,
               provenance_json, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
@@ -429,7 +447,7 @@ class ImprovementRepository:
                 _json(proposal.content),
                 identity.contract_signature,
                 identity.revision_hash,
-                float(confidence or 0),
+                float(rule_score or 0),
                 proposal.target_metric,
                 proposal.target_value,
                 proposal.measurement_window,
@@ -464,7 +482,7 @@ class ImprovementRepository:
         title: str,
         hypothesis: str,
         content: dict[str, Any],
-        confidence: float,
+        rule_score: float,
         target_metric: str,
         scope: str = "user:local",
         now: str,
@@ -475,7 +493,7 @@ class ImprovementRepository:
             """
             INSERT INTO workflow_candidates(
               id, observation_id, action_type, title, hypothesis, scope, risk,
-              content_json, contract_signature, revision_hash, confidence, target_metric,
+              content_json, contract_signature, revision_hash, rule_score, target_metric,
               measurement_window, status, checks_json, provenance_json, created_at, updated_at
             ) VALUES (?, ?, 'workflow', ?, ?, ?, 'low', ?, ?, ?, ?, ?, 10, 'pending', ?, ?, ?, ?)
             ON CONFLICT(observation_id, action_type) DO UPDATE SET
@@ -484,7 +502,7 @@ class ImprovementRepository:
               content_json = CASE WHEN workflow_candidates.status = 'pending' THEN excluded.content_json ELSE workflow_candidates.content_json END,
               contract_signature = CASE WHEN workflow_candidates.status = 'pending' THEN excluded.contract_signature ELSE workflow_candidates.contract_signature END,
               revision_hash = CASE WHEN workflow_candidates.status = 'pending' THEN excluded.revision_hash ELSE workflow_candidates.revision_hash END,
-              confidence = MAX(workflow_candidates.confidence, excluded.confidence),
+              rule_score = MAX(workflow_candidates.rule_score, excluded.rule_score),
               updated_at = excluded.updated_at
             """,
             (
@@ -496,7 +514,7 @@ class ImprovementRepository:
                 _json(content),
                 identity.contract_signature,
                 identity.revision_hash,
-                confidence,
+                rule_score,
                 target_metric,
                 _json({"schema": "valid", "review_required": True}),
                 _json(
@@ -518,6 +536,26 @@ class ImprovementRepository:
             """,
             (now, observation_id),
         )
+        # A new evidence variant must not resurrect a dismissed inventory row.
+        dismissal = self.conn.execute(
+            """SELECT json_extract(checks_json, '$.dismissal.batch') FROM workflow_candidates
+               WHERE contract_signature=? AND status='rejected'
+                 AND json_extract(checks_json, '$.dismissal.batch') IS NOT NULL LIMIT 1""",
+            (identity.contract_signature,),
+        ).fetchone()
+        if dismissal:
+            observation_status = self.conn.execute(
+                "SELECT status FROM observations WHERE id=?", (observation_id,),
+            ).fetchone()[0]
+            changed = self.conn.execute(
+                """UPDATE workflow_candidates SET status='rejected',
+                   checks_json=json_set(checks_json, '$.dismissal', json(?))
+                   WHERE id=? AND status='pending'""",
+                (_json({"batch": dismissal[0], "previous_status": "pending",
+                        "observation_status": observation_status}), candidate_id),
+            ).rowcount
+            if changed:
+                self.conn.execute("UPDATE observations SET status='rejected' WHERE id=?", (observation_id,))
         return candidate_id
 
     def list_observations(
@@ -542,7 +580,7 @@ class ImprovementRepository:
                 SELECT o.id, o.rule_id, o.rule_version, o.scope_type, o.scope_id, o.repo_id,
                        o.fingerprint, o.category, o.title, o.summary, o.metric_name,
                        o.metric_value, o.metric_unit, o.metric_direction, o.baseline_value,
-                       o.baseline_query_json, o.impact_score, o.severity, o.confidence,
+                       o.baseline_query_json, o.impact_score, o.severity, o.rule_score,
                        o.occurrence_count, o.affected_session_count, o.actionability,
                        o.status, o.first_seen_at, o.last_seen_at, o.last_evaluated_at,
                        o.suppression_reason, o.suppressed_until, wc.id, wc.status
@@ -562,7 +600,7 @@ class ImprovementRepository:
             SELECT o.id, o.rule_id, o.rule_version, o.scope_type, o.scope_id, o.repo_id,
                    o.fingerprint, o.category, o.title, o.summary, o.metric_name,
                    o.metric_value, o.metric_unit, o.metric_direction, o.baseline_value,
-                   o.baseline_query_json, o.impact_score, o.severity, o.confidence,
+                   o.baseline_query_json, o.impact_score, o.severity, o.rule_score,
                    o.occurrence_count, o.affected_session_count, o.actionability,
                    o.status, o.first_seen_at, o.last_seen_at, o.last_evaluated_at,
                    o.suppression_reason, o.suppressed_until, wc.id, wc.status,
@@ -593,7 +631,7 @@ class ImprovementRepository:
               CASE WHEN wc.id IS NULL THEN 1 ELSE 0 END,
               scoped.affected_sessions DESC,
               scoped.latest_source_at DESC,
-              o.confidence DESC,
+              o.rule_score DESC,
               o.impact_score DESC
             LIMIT ?
             """,
@@ -629,21 +667,23 @@ class ImprovementRepository:
         return scoped
 
     def get_observation(self, observation_id: str) -> ObservationRecord | None:
-        rows = self.conn.execute(
-            """
+        query = """
             SELECT o.id, o.rule_id, o.rule_version, o.scope_type, o.scope_id, o.repo_id,
                    o.fingerprint, o.category, o.title, o.summary, o.metric_name,
                    o.metric_value, o.metric_unit, o.metric_direction, o.baseline_value,
-                   o.baseline_query_json, o.impact_score, o.severity, o.confidence,
+                   o.baseline_query_json, o.impact_score, o.severity, o.rule_score,
                    o.occurrence_count, o.affected_session_count, o.actionability,
                    o.status, o.first_seen_at, o.last_seen_at, o.last_evaluated_at,
                    o.suppression_reason, o.suppressed_until, wc.id, wc.status
             FROM observations o
             LEFT JOIN workflow_candidates wc ON wc.observation_id = o.id
             WHERE o.id = ?
-            """,
-            (observation_id,),
-        ).fetchall()
+            """
+        rows = self.conn.execute(query, (observation_id,)).fetchall()
+        if not rows and self._has_state_attachment:
+            query = query.replace('FROM observations o', 'FROM user_state.observations o').replace(
+                'LEFT JOIN workflow_candidates wc', 'LEFT JOIN user_state.workflow_candidates wc')
+            rows = self.conn.execute(query, (observation_id,)).fetchall()
         return self._observation_from_row(rows[0]) if rows else None
 
     def observation_provenance_session_count(self, observation_ids: Iterable[str]) -> int:
@@ -774,6 +814,7 @@ class ImprovementRepository:
         *,
         scope: ImprovementScope | None,
         limit: int,
+        recorded_only: bool = False,
     ) -> tuple[int, list[WorkflowExecutionUnitRecord]]:
         placeholders = ",".join("?" for _ in observation_ids)
         scope_sql = ""
@@ -823,7 +864,7 @@ class ImprovementRepository:
               LEFT JOIN agents a ON a.id = eu.agent_id
               LEFT JOIN workspaces w ON w.id = eu.workspace_id
               LEFT JOIN repos r ON r.id = eu.repo_id
-              WHERE eu.eligible = 1 {scope_sql}
+              WHERE {"1" if recorded_only else "eu.eligible = 1"} {scope_sql}
               GROUP BY eu.id, eu.session_id, s.title, a.name, eu.started_at,
                        eu.ended_at, eu.status, eu.outcome, eu.verification_passed,
                        w.root_path, r.full_name, eu.source
@@ -846,8 +887,8 @@ class ImprovementRepository:
                 started_at=str(row[4]),
                 ended_at=str(row[5]) if row[5] else None,
                 status=str(row[6]),
-                outcome=str(row[7]) if row[7] else None,
-                verification_passed=None if row[8] is None else bool(row[8]),
+                outcome=str(row[7]) if row[7] and not recorded_only else None,
+                verification_passed=None if recorded_only or row[8] is None else bool(row[8]),
                 workspace=str(row[9] or ""),
                 source=str(row[10]),
                 evidence_count=int(row[11] or 0),
@@ -860,6 +901,19 @@ class ImprovementRepository:
             for row in rows
         ]
 
+    def _candidate_select(self) -> str:
+        if not self._has_state_attachment:
+            return _CANDIDATE_SELECT_SQL
+        # Saved candidates survive source pruning. This union is deliberately
+        # restricted to workflow navigation, never canonical aggregate queries.
+        return _CANDIDATE_SELECT_SQL.replace('FROM workflow_candidates wc', '''FROM (
+            SELECT * FROM main.workflow_candidates
+            UNION ALL
+            SELECT saved.* FROM user_state.workflow_candidates saved
+            JOIN user_state.workflow_review_ownership owned ON owned.candidate_id=saved.id
+            WHERE NOT EXISTS (SELECT 1 FROM main.workflow_candidates current WHERE current.id=saved.id)
+        ) wc''')
+
     def list_candidates(
         self,
         *,
@@ -867,7 +921,7 @@ class ImprovementRepository:
         offset: int = 0,
     ) -> list[WorkflowCandidateRecord]:
         rows = self.conn.execute(
-            f"{_CANDIDATE_SELECT_SQL} {_CANDIDATE_ORDER_SQL} LIMIT ? OFFSET ?",
+            f"{self._candidate_select()} {_CANDIDATE_ORDER_SQL} LIMIT ? OFFSET ?",
             (max(1, min(limit, 500)), max(0, offset)),
         ).fetchall()
         return [self._candidate_from_row(row) for row in rows]
@@ -887,9 +941,12 @@ class ImprovementRepository:
         self,
         contract_signature: str,
     ) -> list[WorkflowCandidateRecord]:
+        if self.review_state is not None:
+            return [candidate for candidate in self.iter_candidates()
+                    if candidate.contract_signature == contract_signature]
         rows = self.conn.execute(
             f"""
-            {_CANDIDATE_SELECT_SQL}
+            {self._candidate_select()}
             WHERE wc.contract_signature = ?
             {_CANDIDATE_ORDER_SQL}
             """,
@@ -899,7 +956,7 @@ class ImprovementRepository:
 
     def get_candidate(self, candidate_id: str) -> WorkflowCandidateRecord | None:
         row = self.conn.execute(
-            f"{_CANDIDATE_SELECT_SQL} WHERE wc.id = ?",
+            f"{self._candidate_select()} WHERE wc.id = ?",
             (candidate_id,),
         ).fetchone()
         return self._candidate_from_row(row) if row else None
@@ -953,22 +1010,35 @@ class ImprovementRepository:
         candidate_id: str,
         *,
         limit: int = 50,
+        recorded_only: bool = False,
     ) -> WorkflowEvidenceLedger:
         candidate = self.get_candidate(candidate_id)
         if candidate is None:
             raise KeyError(f"Workflow candidate not found: {candidate_id}")
+        return self.group_evidence_ledger(
+            candidate, self.list_candidates_by_contract(candidate.contract_signature),
+            limit=limit, recorded_only=recorded_only,
+        )
+
+    def group_evidence_ledger(
+        self, candidate: WorkflowCandidateRecord, members: list[WorkflowCandidateRecord],
+        *, limit: int, recorded_only: bool,
+    ) -> WorkflowEvidenceLedger:
         slug = str(candidate.content.get("slug") or candidate.id)
-        grouped_candidates = [
-            item
-            for item in self.list_candidates_by_contract(candidate.contract_signature)
-            if item.status.value != "rejected"
-        ]
+        grouped_candidates = [item for item in members if item.status.value != "rejected"]
         current_candidates = [
             item for item in grouped_candidates if item.status.value != "stale"
         ]
         evidence_candidates = current_candidates or grouped_candidates or [candidate]
         candidate_ids = [item.id for item in evidence_candidates]
         observation_ids = [item.observation_id for item in evidence_candidates]
+        # Server-owned provenance retains the grouped finding's context. It does
+        # not widen the observation/cohort used for impact measurement.
+        observation_ids = sorted(set(observation_ids) | {
+            observation_id for item in evidence_candidates
+            for observation_id in item.provenance.get("finding_observation_ids", [])
+            if self.get_observation(observation_id) is not None
+        })
         observation_placeholders = ", ".join("?" for _ in observation_ids)
         candidate_placeholders = ", ".join("?" for _ in candidate_ids)
         bounded_limit = max(1, min(limit, 200))
@@ -980,6 +1050,7 @@ class ImprovementRepository:
             observation_ids,
             scope=None,
             limit=bounded_limit,
+            recorded_only=recorded_only,
         )
         exposure_rows = self.conn.execute(
             f"""
@@ -1011,13 +1082,13 @@ class ImprovementRepository:
                 started_at=str(row[4]),
                 ended_at=str(row[5]) if row[5] else None,
                 status=str(row[6]),
-                outcome=str(row[7]) if row[7] else None,
-                verification_passed=None if row[8] is None else bool(row[8]),
+                outcome=str(row[7]) if row[7] and not recorded_only else None,
+                verification_passed=None if recorded_only or row[8] is None else bool(row[8]),
                 workspace=str(row[9] or ""),
                 source=str(row[10]),
                 evidence_count=1,
-                evidence_summaries=self._exposure_summaries(row[11], row[12]),
-                exposure_state=str(row[11]),
+                evidence_summaries=self._exposure_summaries(row[11], row[12], recorded_only=recorded_only),
+                exposure_state=None if recorded_only else str(row[11]),
             )
             for row in exposure_rows
         ]
@@ -1040,7 +1111,7 @@ class ImprovementRepository:
             ).fetchone()[0]
         )
         return WorkflowEvidenceLedger(
-            candidate_id=candidate_id,
+            candidate_id=candidate.id,
             contract_signature=candidate.contract_signature,
             observation_id=candidate.observation_id,
             observation_ids=observation_ids,
@@ -1079,26 +1150,10 @@ class ImprovementRepository:
             """,
             (feedback_id, session_id, outcome, reason_redacted, actor, timestamp),
         )
-        self.conn.execute(
-            """
-            INSERT INTO session_outcomes(
-              id, session_id, outcome, source, confidence, verification_json, created_at, updated_at
-            ) VALUES (?, ?, ?, 'operator_feedback', 1, ?, ?, ?)
-            ON CONFLICT(session_id, source) DO UPDATE SET
-              outcome = excluded.outcome,
-              confidence = excluded.confidence,
-              verification_json = excluded.verification_json,
-              updated_at = excluded.updated_at
-            """,
-            (
-                f"outcome_{hashlib.sha256((session_id + ':operator').encode()).hexdigest()[:24]}",
-                session_id,
-                outcome,
-                _json({"feedback_id": feedback_id, "has_reason": bool(reason_redacted)}),
-                timestamp,
-                timestamp,
-            ),
-        )
+        # Human feedback is durable here; canonical outcomes are projected by
+        # the evidence writer, never through an immutable attached publication.
+        if self.conn.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='session_outcomes'").fetchone():
+            self.project_feedback_outcome(session_id, outcome, feedback_id, reason_redacted, timestamp)
         self.record_event(
             entity_type="session",
             entity_id=session_id,
@@ -1109,6 +1164,50 @@ class ImprovementRepository:
         )
         self.conn.commit()
         return feedback_id
+
+    def project_feedback_outcome(self, session_id, outcome, feedback_id, reason_redacted, timestamp):
+        self.conn.execute(
+            """
+            INSERT INTO session_outcomes(
+              id, session_id, outcome, source, confidence, verification_json, created_at, updated_at
+            ) VALUES (?, ?, ?, 'operator_feedback', 1, ?, ?, ?)
+            ON CONFLICT(session_id, source) DO UPDATE SET
+              outcome = excluded.outcome,
+              confidence = excluded.confidence,
+              verification_json = excluded.verification_json,
+              updated_at = excluded.updated_at
+            WHERE session_outcomes.verification_json != excluded.verification_json
+            """,
+            (
+                f"outcome_{hashlib.sha256((session_id + ':operator').encode()).hexdigest()[:24]}",
+                session_id,
+                outcome,
+                _json({"feedback_id": feedback_id, "has_reason": bool(reason_redacted)}),
+                timestamp,
+                timestamp,
+            ),
+        )
+
+    def analysis_readiness(
+        self, scope: ImprovementScope | None = None,
+    ) -> tuple[str, dict[str, dict[str, int]], list[str]]:
+        """Keep retained findings visibly pending within the selected session scope."""
+        session_ids = None
+        if scope is not None:
+            predicate, params = session_scope_predicate(scope)
+            session_ids = {str(row[0]) for row in self.conn.execute(
+                f"SELECT s.id FROM sessions s WHERE {predicate}", params,
+            )}
+        coverage = analysis_coverage(self.conn, session_ids)
+        state = derived_analysis_state(coverage, snapshot_ready=not snapshot_incomplete(self.conn))
+        limitations = []
+        if state != "ready":
+            reason = "retained history in this scope" if state == "historical_pending" else "this scope"
+            limitations.append(
+                f"Derived analysis is pending for {reason}. Retained findings are not ready "
+                "for before/after comparison; refresh the selected sessions or all history."
+            )
+        return state, coverage, limitations
 
     def summary(
         self,
@@ -1138,13 +1237,12 @@ class ImprovementRepository:
         active = int(
             self.conn.execute("SELECT COUNT(*) FROM interventions WHERE status = 'active'").fetchone()[0]
         )
-        measured = self.conn.execute(
-            """
-            SELECT SUM(CASE WHEN verdict = 'improved' THEN 1 ELSE 0 END), COUNT(*)
-            FROM measurements WHERE verdict <> 'insufficient_data'
-            """
-        ).fetchone()
-        rate = None if not measured or not measured[1] else float(measured[0] or 0) / int(measured[1])
+        from reflect.improvements.measurement import MeasurementService
+
+        measured = Counter(item["verdict"] for item in MeasurementService(self.conn).iter_results()
+                           if item["verdict"] != "insufficient_data")
+        rate = measured["improved"] / measured.total() if measured.total() else None
+        analysis_state, coverage, limitations = self.analysis_readiness(scope)
         return ImprovementSummary(
             generated_at=utc_now(),
             observations=observations,
@@ -1155,6 +1253,9 @@ class ImprovementRepository:
             resolved_scope=scope,
             eligible_session_count=scope.eligible_session_count if scope else 0,
             attribution_complete=self.finding_evidence_complete(),
+            analysis_state=analysis_state,
+            analysis_coverage=coverage,
+            limitations=limitations,
         )
 
     def finding_evidence_complete(self) -> bool:
@@ -1234,7 +1335,7 @@ class ImprovementRepository:
                     item.file_id,
                     item.memory_id,
                     item.summary_redacted,
-                    item.confidence,
+                    item.rule_score,
                     _json(item.attrs),
                     now,
                 ),
@@ -1397,7 +1498,7 @@ class ImprovementRepository:
                 llm_call_id=row[7],
                 file_id=row[8],
                 memory_id=row[9],
-                confidence=float(row[10]),
+                rule_score=float(row[10]),
                 attrs=_loads(row[11], {}),
             )
             for row in rows
@@ -1475,14 +1576,14 @@ class ImprovementRepository:
         return str(row[0]) if row and row[0] else None
 
     @staticmethod
-    def _exposure_summaries(state: str, evidence_json: str) -> list[str]:
+    def _exposure_summaries(state: str, evidence_json: str, *, recorded_only: bool = False) -> list[str]:
         evidence = _loads(evidence_json, {})
         details = [f"Workflow exposure classified as {state}."]
         if evidence.get("slug_observed"):
             details.append("The workflow slug was observed in session telemetry.")
         if evidence.get("verification_observed"):
             details.append("Verification activity was observed after workflow use.")
-        return details
+        return [f"Recorded classification (current validation pending): {detail}" for detail in details] if recorded_only else details
 
     def _observation_from_row(self, row: tuple[Any, ...]) -> ObservationRecord:
         return ObservationRecord(
@@ -1504,7 +1605,7 @@ class ImprovementRepository:
             baseline_query=_loads(row[15], {}),
             impact_score=float(row[16]),
             severity=row[17],
-            confidence=float(row[18]),
+            rule_score=float(row[18]),
             occurrence_count=int(row[19]),
             affected_session_count=int(row[20]),
             actionability=row[21],
@@ -1535,7 +1636,7 @@ class ImprovementRepository:
             ).fetchall()
         }
         lifecycle = self._workflow_lifecycle(str(row[0]), WorkflowStatus(row[14]))
-        return WorkflowCandidateRecord(
+        candidate = WorkflowCandidateRecord(
             id=row[0],
             observation_id=row[1],
             action_type=row[2],
@@ -1546,7 +1647,7 @@ class ImprovementRepository:
             content=_loads(row[7], {}),
             contract_signature=str(row[8]),
             revision_hash=str(row[9]),
-            confidence=float(row[10]),
+            rule_score=float(row[10]),
             target_metric=row[11],
             target_value=None if row[12] is None else float(row[12]),
             measurement_window=int(row[13]),
@@ -1560,6 +1661,8 @@ class ImprovementRepository:
             active_intervention_id=row[20],
             lifecycle=lifecycle,
         )
+
+        return self.review_state.overlay(candidate) if self.review_state else candidate
 
     def _workflow_lifecycle(
         self,
@@ -1603,17 +1706,12 @@ class ImprovementRepository:
                 else WorkflowInstallationState.REMOVED
             )
 
-        measurement = self.conn.execute(
-            """
-            SELECT m.verdict
-            FROM measurements m
-            JOIN interventions i ON i.id = m.intervention_id
-            JOIN workflow_versions wv ON wv.id = i.workflow_version_id
-            WHERE wv.candidate_id = ?
-            ORDER BY m.measured_at DESC LIMIT 1
-            """,
-            (candidate_id,),
-        ).fetchone()
+        from reflect.improvements.measurement import MeasurementService
+
+        measurements = MeasurementService(self.conn).list(
+            limit=1, candidate_id=candidate_id, recorded_only=snapshot_incomplete(self.conn),
+        )
+        measurement = measurements[0] if measurements else None
         measurement_state = WorkflowMeasurementState.NOT_STARTED
         if deployment is WorkflowDeploymentState.ACTIVE:
             measurement_state = WorkflowMeasurementState.COLLECTING
@@ -1622,7 +1720,7 @@ class ImprovementRepository:
                 "improved": WorkflowMeasurementState.IMPROVED,
                 "unchanged": WorkflowMeasurementState.NO_EFFECT,
                 "regressed": WorkflowMeasurementState.REGRESSED,
-            }.get(str(measurement[0]), WorkflowMeasurementState.COLLECTING)
+            }.get(measurement["verdict"], WorkflowMeasurementState.COLLECTING)
 
         display = (
             review.value

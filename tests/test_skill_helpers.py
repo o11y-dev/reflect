@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections import Counter
+from unittest.mock import patch
 
 from reflect.models import TelemetryStats
 from reflect.skill_extraction import (
@@ -479,11 +480,16 @@ class TestBuildGraphEvidence:
             )
         conn.commit()
 
+        conn.execute("PRAGMA query_only = ON")
         evidence = _build_graph_evidence(conn, session_ids={"sess-a", "sess-b"})
 
         assert evidence["source"] == "sql-graph"
         assert evidence["scoped_session_count"] == 2
         assert evidence["recurring_patterns"]
+        assert _build_graph_evidence(conn, session_ids=set())["recurring_patterns"] == []
+        assert _build_graph_evidence(conn, session_ids={"sess-a"})["skill_clusters"] == []
+        assert conn.execute("PRAGMA query_only").fetchone()[0] == 1
+        assert conn.in_transaction is False
         assert any(item["name"] == "reflect-skills" for item in evidence["skill_clusters"])
 
 
@@ -514,19 +520,25 @@ class TestBuildSkillEvidenceBundleFromSql:
               step_id TEXT,
               session_id TEXT,
               tool_name TEXT,
-              status TEXT
+              status TEXT,
+              input_preview_redacted TEXT,
+              output_preview_redacted TEXT,
+              raw_attrs_json TEXT DEFAULT '{}'
             )
             """
         )
+        conn.execute("CREATE VIEW tool_invocations AS SELECT *,id AS source_call_id,NULL AS wrapper_index FROM tool_calls")
         conn.execute(
             """
             CREATE TABLE llm_calls (
               id TEXT PRIMARY KEY,
+              step_id TEXT,
               session_id TEXT,
               prompt_preview_redacted TEXT,
               response_model TEXT,
               request_model TEXT,
-              created_at TEXT
+              created_at TEXT,
+              raw_attrs_json TEXT DEFAULT '{}'
             )
             """
         )
@@ -593,10 +605,10 @@ class TestBuildSkillEvidenceBundleFromSql:
         )
         conn.execute(
             """
-            INSERT INTO llm_calls(id, session_id, prompt_preview_redacted, response_model, request_model, created_at)
+            INSERT INTO llm_calls(id, step_id, session_id, prompt_preview_redacted, response_model, request_model, created_at)
             VALUES
-              ('llm-a', 'sess-a', 'Fix failing test', 'claude-sonnet', 'claude-sonnet', '2026-05-28T00:00:00+00:00'),
-              ('llm-b', 'sess-b', 'Investigate flaky spec', 'claude-sonnet', 'claude-sonnet', '2026-05-28T01:00:00+00:00')
+              ('llm-a', 'step-a1', 'sess-a', 'Fix failing test', 'claude-sonnet', 'claude-sonnet', '2026-05-28T00:00:00+00:00'),
+              ('llm-b', 'step-b1', 'sess-b', 'Investigate flaky spec', 'claude-sonnet', 'claude-sonnet', '2026-05-28T01:00:00+00:00')
             """
         )
         conn.execute(
@@ -618,7 +630,12 @@ class TestBuildSkillEvidenceBundleFromSql:
         )
         conn.commit()
 
-        bundle = _build_skill_evidence_bundle_from_sql(conn, session_ids={"sess-a", "sess-b"})
+        conn.execute("PRAGMA query_only = ON")
+        procedure_bundle = {"schema_version": 1, "selection": {}, "procedures": []}
+        with patch("reflect.improvements.procedures.ProcedureEvidenceRepository.bundle", return_value=procedure_bundle) as procedures:
+            bundle = _build_skill_evidence_bundle_from_sql(conn, session_ids={"sess-a", "sess-b"})
+        procedures.assert_called_once_with(session_ids={"sess-a", "sess-b"})
+        assert bundle["procedure_evidence"] == procedure_bundle
 
         assert bundle is not None
         assert bundle["selection_policy"]["evidence_source"] == "sql"
