@@ -14,6 +14,8 @@
 
 ### Added
 
+- Read Cursor skill-authoring output as bounded native streams. Require a matching session and successful terminal record, extract the final assistant body, and support an explicit catalog-checked model route through discovery job arguments. Draft evidence and review gates still apply; native usage remains unverified.
+
 - Add explicit per-execution OpenAI-key authentication for native Codex evaluations. Freeze the endpoint and credential source, keep keys out of plans/arguments, and expose the configured mode separately from authentication success. Backend API 12 requires restarting older daemons.
 
 - Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection. Backend API 12 requires restarting older daemons.

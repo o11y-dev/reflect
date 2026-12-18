@@ -190,19 +190,13 @@ def execute_agent_job(
     # No DB transaction or generation lease is held while the external agent runs.
     if progress:
         progress('authoring')
-    from reflect.evaluation.agents import CodexAgent
+    from reflect.authoring_harnesses import build_authoring_command
     from reflect.evaluation.discovery import DiscoveryInvocation
     from reflect.store.evaluations import EvaluationIndex
     index = EvaluationIndex(application.user_state.path)
     index.migrate()
     model = arguments.get('model')
-    if model and agent != 'codex':
-        raise ValueError('Explicit authoring model selection is currently supported for Codex')
-    command = [agent, *capability.skill_cli_flags]
-    if model:
-        command = CodexAgent(model).spec.command
-        command[command.index('workspace-write')] = 'read-only'
-        command.extend(['--config', f'model_reasoning_effort="{arguments.get("reasoning_effort", "low")}"'])
+    command = build_authoring_command(capability, model, reasoning_effort=arguments.get('reasoning_effort', 'low'))
     before_invocation = None
     if arguments.get('cycle_root'):
         from reflect.evaluation.pilot import CycleBudget
@@ -215,8 +209,9 @@ def execute_agent_job(
         requested_model=model,timeout_seconds=arguments.get('timeout_seconds',1800),
         receipt_id=arguments.get('receipt_id'), before_invocation=before_invocation)
     try:
-        result = invocation.run(command,prompt=prompt,evidence=discovery_packet,cwd=project_root,
-            bounded=bool(model),output_format=capability.skill_cli_output)
+        result = invocation.run(list(command.argv),prompt=prompt,evidence=discovery_packet,cwd=project_root,
+            bounded=bool(model) or capability.skill_cli_output == 'cursor_jsonl',
+            output_format=capability.skill_cli_output, expected_model_label=command.expected_model_label)
     except OSError as exc:
         raise RuntimeError(f"Could not run agent CLI '{agent}': {exc}") from exc
     outcome['discovery_receipt_id'] = invocation.receipt.id
@@ -227,7 +222,8 @@ def execute_agent_job(
         raise RuntimeError(f'Agent exited with code {result.returncode}: {error}')
     if progress:
         progress('validating')
-    drafts, usage = _decode_skill_authoring_output(result.stdout, output_format=capability.skill_cli_output)
+    drafts, usage = _decode_skill_authoring_output(result.stdout, output_format=capability.skill_cli_output,
+                                                  expected_model_label=command.expected_model_label)
     outcome['authoring_usage'] = usage
     if kind == 'loop_build' and len(drafts) > 1:
         raise ValueError('Loop build must produce exactly one skill draft')

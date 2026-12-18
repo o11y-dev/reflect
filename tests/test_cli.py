@@ -1231,15 +1231,25 @@ class TestSkillsSubcommand:
         assert "--print" not in cmd
 
     def test_skills_cursor_agent_uses_headless_trusted_ask_mode(self, runner, otlp_file, tmp_path):
-        """cursor-agent uses print mode with trust and read-only ask mode for headless extraction."""
+        """Cursor authoring uses bounded native output, read-only ask mode and its sandbox."""
+        from reflect.evaluation.process import ProcessOutcome
+        from tests.test_cursor_output import as_jsonl, stream_events
+
         fake_output = json.dumps([_FAKE_SKILLS[0]])
 
         def fake_run(cmd, *_args, **_kwargs):
             if cmd[:3] == ["cursor-agent", "status", "--format"]:
                 return _R(0, json.dumps({"isAuthenticated": True}))
-            return _R(0, fake_output)
+            raise AssertionError(f"Unexpected subprocess: {cmd}")
 
-        with patch("subprocess.run", side_effect=fake_run) as mock_run, \
+        def fake_process(process, cmd, **kwargs):
+            (process.directory / 'stdout.log').write_text(as_jsonl(stream_events(fake_output)))
+            (process.directory / 'stderr.log').write_text('')
+            return ProcessOutcome('completed', 0, 0.01)
+
+        with patch("subprocess.run", side_effect=fake_run), \
+             patch("reflect.evaluation.discovery.EvaluationProcess.run", autospec=True,
+                   side_effect=fake_process) as process_run, \
              patch("reflect.core._detect_agents", return_value=[]):
             self.invoke_discovery(runner, main, [
                 "skills", "discover", "--yes", "--agent", "cursor-agent",
@@ -1247,12 +1257,14 @@ class TestSkillsSubcommand:
                 "--sessions-dir", str(tmp_path / "s"),
                 "--spans-dir", str(tmp_path / "sp"),
             ])
-        cmd = mock_run.call_args[0][0]
+        cmd = process_run.call_args.args[1]
         assert cmd[0] == "cursor-agent"
         assert "--print" in cmd
         assert "--trust" in cmd
         assert "--mode" in cmd
         assert "ask" in cmd
+        assert cmd[cmd.index('--sandbox') + 1] == 'enabled'
+        assert cmd[cmd.index('--output-format') + 1] == 'stream-json'
 
     def test_skills_auto_detection_skips_broken_cursor_agent(self, runner, otlp_file, tmp_path):
         fake_output = json.dumps([_FAKE_SKILLS[0]])

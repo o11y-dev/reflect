@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from reflect.evaluation.agents import usage_from_codex
-from reflect.evaluation.models import AcquisitionReceipt, content_hash
+from reflect.evaluation.models import AcquisitionReceipt, EvaluationUsage, content_hash
 from reflect.evaluation.process import EvaluationProcess
 from reflect.store.evaluations import EvaluationIndex
 
@@ -43,6 +43,7 @@ class DiscoveryInvocation:
         cwd: Path,
         bounded: bool,
         output_format: str,
+        expected_model_label: str | None = None,
     ):
         self.index.migrate()
         self.directory.mkdir(parents=True, mode=0o700)
@@ -66,6 +67,8 @@ class DiscoveryInvocation:
                     "command": command,
                     "model": self.requested_model,
                     "timeout_seconds": self.timeout_seconds,
+                    "output_format": output_format,
+                    "expected_model_label": expected_model_label,
                 }
             ),
         )
@@ -121,6 +124,19 @@ class DiscoveryInvocation:
                 receipt.usage = usage_from_codex(result.stdout)
                 if capture_failed:
                     receipt.usage.complete = False
+            elif output_format == "cursor_jsonl":
+                from reflect.cursor_output import decode_cursor_output
+
+                decoded = decode_cursor_output(result.stdout)
+                # Retain native counters in stdout without assuming their semantics.
+                receipt.usage = EvaluationUsage(provenance="cursor_jsonl_unverified")
+                if receipt.status == "completed":
+                    if not decoded.completed or not decoded.message.strip():
+                        receipt.status = "failed"
+                        receipt.reason = "cursor_native_output_incomplete"
+                    elif expected_model_label is not None and decoded.reported_model_label != expected_model_label:
+                        receipt.status = "failed"
+                        receipt.reason = "cursor_model_label_mismatch"
             self.index.finish_receipt(receipt)
             return result
         except BaseException as exc:
