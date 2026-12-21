@@ -32,6 +32,15 @@ def execution_unit_id_for_run(task_run_id: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class _BoundaryStep:
+    id: str
+    started_at: str
+    ended_at: str
+    time_observed: bool
+    terminal: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionBoundary:
     id: str
     session_id: str
@@ -649,7 +658,7 @@ class ExecutionUnitService:
                 ORDER BY started_at, seq, id
                 """,
                 (session_id,),
-            ).fetchall()
+            )
             boundaries = self._observed_boundaries(session, steps, prompt_steps.get(session_id, set()))
             desired_membership = {
                 step_id: boundary.id for boundary, step_ids in boundaries for step_id in step_ids
@@ -749,10 +758,15 @@ class ExecutionUnitService:
             self.conn.execute("DROP TABLE IF EXISTS reflect_execution_session_scope")
 
     def _observed_boundaries(self, session, steps, prompt_step_ids):
-        grouped: dict[str, list] = defaultdict(list)
+        grouped: dict[str, list[_BoundaryStep]] = defaultdict(list)
         fallback = []
-        for step in steps:
-            attrs = attrs_dict(step[3])
+        for step_id, started_at, _, raw, ended_at in steps:
+            attrs = attrs_dict(raw)
+            step = _BoundaryStep(
+                str(step_id), str(started_at), str(ended_at or started_at),
+                attrs.get("reflect.time.provenance") not in {"synthetic", "inferred", "unavailable"},
+                observed_turn_terminal(attrs),
+            )
             native_id = attrs.get("gen_ai.client.turn_id") or attrs.get("turn.id") or attrs.get("turn_id")
             if native_id and attrs.get("reflect.turn.identity_provenance") != "synthetic":
                 grouped[str(native_id)].append(step)
@@ -763,26 +777,25 @@ class ExecutionUnitService:
             closed = self._closed_observation(group)
             boundaries.append((ExecutionBoundary(
                 id=_execution_id("turn", session[0], native_id), session_id=str(session[0]),
-                source="native_turn", rule_score=1.0, started_at=str(group[0][1]),
-                ended_at=max(str(step[4] or step[1]) for step in group), status="completed" if closed else "unknown",
-                anchor_step_id=str(group[0][0]), native_turn_id=native_id,
-            ), [str(step[0]) for step in group]))
+                source="native_turn", rule_score=1.0, started_at=group[0].started_at,
+                ended_at=max(step.ended_at for step in group), status="completed" if closed else "unknown",
+                anchor_step_id=group[0].id, native_turn_id=native_id,
+            ), [step.id for step in group]))
         boundaries.extend(self._fallback_boundaries(session, fallback, prompt_step_ids, closure_ambiguous=bool(grouped)))
         return boundaries
 
     @staticmethod
-    def _closed_observation(steps) -> bool:
+    def _closed_observation(steps: list[_BoundaryStep]) -> bool:
         """A same-unit stop must cover the latest observed work, including late arrivals."""
         last_step = last_terminal = None
         for step in steps:
-            attrs = attrs_dict(step[3])
-            if attrs.get("reflect.time.provenance") in {"synthetic", "inferred", "unavailable"}:
+            if not step.time_observed:
                 return False
-            at = event_time(step[4] or step[1])
+            at = event_time(step.ended_at)
             if at is None:
                 return False
             last_step = max(last_step, at) if last_step else at
-            if observed_turn_terminal(attrs):
+            if step.terminal:
                 last_terminal = max(last_terminal, at) if last_terminal else at
         return last_terminal is not None and last_terminal == last_step
 
@@ -1025,7 +1038,7 @@ class ExecutionUnitService:
     def _fallback_boundaries(
         self,
         session: sqlite3.Row | tuple[Any, ...],
-        steps: list[sqlite3.Row | tuple[Any, ...]],
+        steps: list[_BoundaryStep],
         prompt_step_ids: set[str],
         *,
         closure_ambiguous: bool = False,
@@ -1033,10 +1046,10 @@ class ExecutionUnitService:
         session_id = str(session[0])
         if not steps:
             return []
-        groups: list[list[sqlite3.Row | tuple[Any, ...]]] = []
-        current: list[sqlite3.Row | tuple[Any, ...]] = []
+        groups: list[list[_BoundaryStep]] = []
+        current: list[_BoundaryStep] = []
         for step in steps:
-            step_id = str(step[0])
+            step_id = step.id
             if step_id in prompt_step_ids and current:
                 groups.append(current)
                 current = []
@@ -1047,7 +1060,7 @@ class ExecutionUnitService:
         boundaries: list[tuple[ExecutionBoundary, list[str]]] = []
         for group in groups:
             anchor = next(
-                (str(step[0]) for step in group if str(step[0]) in prompt_step_ids),
+                (step.id for step in group if step.id in prompt_step_ids),
                 None,
             )
             source = "prompt_fallback" if anchor else "session_fallback"
@@ -1064,12 +1077,12 @@ class ExecutionUnitService:
                         session_id=session_id,
                         source=source,
                         rule_score=rule_score,
-                        started_at=str(group[0][1]),
-                        ended_at=max(str(step[4] or step[1]) for step in group),
+                        started_at=group[0].started_at,
+                        ended_at=max(step.ended_at for step in group),
                         status="completed" if not closure_ambiguous and self._closed_observation(group) else "unknown",
                         anchor_step_id=anchor,
                     ),
-                    [str(step[0]) for step in group],
+                    [step.id for step in group],
                 )
             )
         return boundaries

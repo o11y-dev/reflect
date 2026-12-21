@@ -361,10 +361,11 @@ def refresh_rollups(
                 """
             )
         }
-        old_tool_keys = {tuple(row) for row in conn.execute(
+        tool_keys_sql = (
             "SELECT DISTINCT tool_name,agent FROM session_tool_rollups "
             "WHERE session_id IN (SELECT session_id FROM reflect_changed_sessions)"
-        )}
+        )
+        tool_keys = {tuple(row) for row in conn.execute(tool_keys_sql)}
         refresh_tool_contributions(conn, scoped_ids)
 
         refresh_session_statuses(conn, set(scoped_ids))
@@ -435,22 +436,12 @@ def refresh_rollups(
                 """
             )
         }
-        new_tool_keys = {
-            (str(row[0] or ""), str(row[1] or ""))
-            for row in conn.execute(
-                """
-                SELECT DISTINCT tc.tool_name, COALESCE(a.name, '')
-                FROM tool_calls tc
-                JOIN reflect_changed_sessions changed ON changed.session_id = tc.session_id
-                JOIN sessions s ON s.id = tc.session_id
-                LEFT JOIN agents a ON a.id = s.agent_id
-                """
-            )
-        }
+        # Include removed keys as well as the freshly computed contributions.
+        tool_keys.update(tuple(row) for row in conn.execute(tool_keys_sql))
         aggregate_result = refresh_aggregate_rollups(
             conn,
             daily_keys=old_daily_keys | new_daily_keys,
-            tool_keys=old_tool_keys | new_tool_keys,
+            tool_keys=tool_keys,
             commit=False,
         )
 
