@@ -112,6 +112,8 @@
 
 ### Fixed
 
+- Speed up Codex context replay by looking up coverage events by source file instead of scanning all normalized events for each file.
+
 - Reject unsafe caller-supplied authoring receipt IDs before file writes or budget reservation, preventing paths from escaping the private receipt directory.
 
 - Require Cursor's explicit authenticated JSON status before offering its skill-authoring harness; a successful status command can still mean the CLI is signed out.

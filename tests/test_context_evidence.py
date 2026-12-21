@@ -308,7 +308,13 @@ def test_native_context_decoder_upgrade_does_not_double_count_old_envelopes(tmp_
     SourceIngestionState(db).record(source,'native_context',SourceFingerprint.from_path(path),processed_offset_bytes=path.stat().st_size,checkpoint_tail_sha256='')
     db.execute('UPDATE source_ingestion_state SET decoder_version=2 WHERE source_id=?',(source,))
     db.commit()
+    statements = []
+    db.set_trace_callback(statements.append)
     ingest_codex_context_file(db,file_path=path)
+    db.set_trace_callback(None)
+    replay = next(sql for sql in statements if sql.startswith('UPDATE raw_events') and 'reflect.context.coverage.scope' in sql)
+    plan = db.execute('EXPLAIN QUERY PLAN ' + replay).fetchall()
+    assert any('source_id=?' in row[3] for row in plan), (replay, [tuple(row) for row in plan])
     normalize_pending_raw_events(db)
     assert db.execute("SELECT COUNT(*) FROM context_exposures WHERE state='observed'").fetchone()[0]==1
     ingest_codex_context_file(db,file_path=path)
