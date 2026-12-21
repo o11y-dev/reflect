@@ -1216,7 +1216,9 @@ def ingest_codex_context_file(
         db_conn.execute("DELETE FROM context_capture_receipts WHERE source_key=? OR substr(source_key,1,?)=?",
             (source,len(source+':bytes:'),source+':bytes:'))
         # A metadata-only replay must still restore its coverage receipt.
-        db_conn.execute("""UPDATE raw_events SET normalized_status='pending' WHERE source_id=?
+        # The status index otherwise walks every normalized event for each file.
+        db_conn.execute("""UPDATE raw_events INDEXED BY idx_raw_events_source_hash
+            SET normalized_status='pending' WHERE source_id=?
             AND normalized_status='ok' AND json_extract(attrs_json,'$."reflect.context.coverage.scope"') IS NOT NULL""",(source,))
 
     result = _ingest_file_spans(db_conn,file_path=file_path,source=source,source_type='native_context',
