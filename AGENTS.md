@@ -80,6 +80,13 @@ poetry run reflect doctor
 - **Keep code and architecture lean.** Make the smallest coherent change that preserves the architecture. Every new class, module, helper, or interface must own meaningful state or lifecycle, remove demonstrated duplication, or isolate a real variant. Prefer reusing existing domain objects and consolidating paths over parallel abstractions. During review, remove redundant functions, wrappers, and fixtures, and compare complexity and code size before and after. Avoid speculative frameworks and unrelated refactors.
 - **Composition over condition piles.** When branching grows around agent type, source type, or output target, introduce a mapper/adapter/strategy and register it close to the relevant domain instead of adding long `if/elif` ladders in orchestration code.
 
+## Migration and replay performance
+
+- Treat decoder version bumps, backfills, and changes that invalidate checkpoints as migrations. Identify which sources and rows need work. Preserve unaffected checkpoints and explain any full replay.
+- Test upgrades from a populated previous schema with a realistic backlog, including large sessions. Measure the upgrade and the first refresh separately. Record row counts, elapsed time, and before/after throughput for the affected stage in the PR. Label synthetic results and disclose any scale checks you could not run.
+- Check the actual per-file and per-batch SQL with `EXPLAIN QUERY PLAN`. Avoid scanning unrelated history per source or sorting the remaining queue per batch. Verify that indexes support the predicates and ordering, and account for index build time, disk space, and write cost.
+- Add regression coverage for the bottleneck and data correctness. For batched work, verify that an interrupted run resumes from committed progress without skipping or duplicating evidence. Check that a subsequent unchanged refresh avoids repeating the work.
+
 ## Release cycle
 
 - **Every releasable change keeps `CHANGELOG.md` current.** Add entries under the top `## 0.x.x (unreleased)` heading as work lands. Use `### Added`, `### Fixed`, `### Changed`, or `### Dependencies`.
