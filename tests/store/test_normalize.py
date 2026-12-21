@@ -72,6 +72,43 @@ def _write_spans(path):
     path.write_text("\n".join(json.dumps(span) for span in spans) + "\n", encoding="utf-8")
 
 
+def test_pending_batch_uses_ordered_index_after_upgrade(tmp_path):
+    from unittest.mock import patch
+
+    from reflect.store.migrate import load_migrations
+    from tests.schema_contract import LATEST_SCHEMA_VERSION
+
+    spans = tmp_path / "spans.jsonl"
+    _write_spans(spans)
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        previous = [migration for migration in load_migrations() if migration.version < 74]
+        with patch("reflect.store.migrate.load_migrations", return_value=previous):
+            migrate(conn)
+        ingest_local_spans_file(conn, file_path=spans)
+        conn.execute("UPDATE raw_events SET observed_at = '2026-01-01T00:00:00+00:00'")
+        conn.commit()
+        assert migrate(conn) == list(range(74, LATEST_SCHEMA_VERSION + 1))
+        statements = []
+        conn.set_trace_callback(statements.append)
+        assert normalize_pending_raw_events(conn, limit=2, batch_size=1)["processed"] == 2
+        conn.set_trace_callback(None)
+        query = next(
+            sql for sql in statements
+            if "WHERE normalized_status = 'pending'" in sql and "ORDER BY observed_at, id" in sql
+        )
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
+        assert any("idx_raw_events_pending_order" in step for step in plan), plan
+        assert not any("TEMP B-TREE" in step for step in plan), plan
+        statuses = conn.execute("SELECT normalized_status FROM raw_events ORDER BY id")
+        assert [row[0] for row in statuses] == ["ok", "ok", "pending"]
+        assert migrate(conn) == []
+        assert normalize_pending_raw_events(conn)["processed"] == 1
+        assert normalize_pending_raw_events(conn)["processed"] == 0
+    finally:
+        conn.close()
+
+
 def test_normalize_pending_raw_events_populates_canonical_tables(tmp_path):
     db = tmp_path / "reflect.db"
     spans = tmp_path / "spans.jsonl"
