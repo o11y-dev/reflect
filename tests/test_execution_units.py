@@ -574,3 +574,26 @@ def test_archetype_uses_captured_prompt_instead_of_generic_span_label(tmp_path, 
         assert json.loads(row[2])['matched_terms'] == ['feature', 'implement']
     finally:
         conn.close()
+
+
+def test_boundary_detection_decodes_each_step_once(monkeypatch):
+    from reflect import execution_units
+
+    decoded = []
+    original = execution_units.attrs_dict
+
+    def decode(raw):
+        decoded.append(raw)
+        return original(raw)
+
+    monkeypatch.setattr(execution_units, "attrs_dict", decode)
+    raw = json.dumps({"turn.id": "one", "reflect.turn.terminal": True})
+    synthetic = json.dumps({"turn.id": "two", "reflect.turn.terminal": True, "reflect.time.provenance": "synthetic"})
+    conn = sqlite3.connect(":memory:")
+    try:
+        steps = iter([("a", NOW, 1, raw, NOW), ("b", NOW, 2, synthetic, NOW)])
+        result = ExecutionUnitService(conn)._observed_boundaries(("session",), steps, set())
+        assert [(unit.status, ids) for unit, ids in result] == [("completed", ["a"]), ("unknown", ["b"])]
+        assert decoded == [raw, synthetic]
+    finally:
+        conn.close()

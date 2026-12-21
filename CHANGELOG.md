@@ -74,6 +74,8 @@
 
 ### Changed
 
+- Reuse per-session tool counts and graph nodes during refresh. Decode step attributes once when grouping workflow activity into turns.
+
 - Speed up context evidence refresh by loading step timing only for potential skill reads and context replies.
 
 - Show which session maintenance step is running after raw telemetry processing, including the number of sessions in scope.
@@ -117,6 +119,8 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Allow the pending event index migration to run again when the index already exists.
 
 - Normalize large telemetry backlogs in timestamp order without sorting the remaining events for every batch.
 

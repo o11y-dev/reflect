@@ -845,3 +845,29 @@ def test_typed_graph_rejects_invalid_endpoint_pairs(tmp_path, kind):
             validate_graph(conn)
     finally:
         conn.close()
+
+
+def test_repeated_tools_keep_every_edge_source_without_reinserting_nodes(tmp_path, monkeypatch):
+    from reflect.store import graph_normalize
+
+    conn = connect_sqlite(tmp_path / "graph.db")
+    try:
+        migrate(conn)
+        _seed_refresh_graph(conn)
+        _add_refresh_tool(conn, "s1", "s1-2", 2)
+        calls = []
+        insert = graph_normalize._insert_node
+
+        def track(conn, **kwargs):
+            if kwargs["kind"] == "Tool":
+                calls.append(kwargs["label"])
+            return insert(conn, **kwargs)
+
+        monkeypatch.setattr(graph_normalize, "_insert_node", track)
+        rebuild_graph(conn)
+        assert calls == ["Read"]
+        assert conn.execute(
+            "SELECT weight FROM graph_edges WHERE kind='used_tool' AND session_id='s1'"
+        ).fetchone()[0] == 2
+    finally:
+        conn.close()

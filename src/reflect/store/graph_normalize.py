@@ -488,6 +488,7 @@ def _derive_graph(
         conn.execute("CREATE TEMP TABLE reflect_graph_seen_edges AS SELECT * FROM graph_edges WHERE 0")
         conn.execute("CREATE UNIQUE INDEX temp.reflect_graph_seen_edges_id ON reflect_graph_seen_edges(id)")
 
+        session_nodes: dict[str, str] = {}
         session_contexts: dict[str, dict[str, str]] = {}
         for session in conn.execute("SELECT * FROM sessions ORDER BY started_at, id"):
             writer.source()
@@ -513,6 +514,7 @@ def _derive_graph(
             )
             nodes += int(inserted)
 
+            session_nodes[session_id] = session_node
             workspace = None
             if workspace_id:
                 workspace = conn.execute(
@@ -808,23 +810,19 @@ def _derive_graph(
                     )
                     edges += int(inserted)
 
+        # Reuse first-writer node metadata, but retain every call as an edge source.
+        tool_nodes: dict[str, str] = {}
         for tool in conn.execute("SELECT * FROM tool_calls ORDER BY created_at, id"):
             writer.source("tool_call", tool["id"], f"1:{tool['created_at']}:{tool['id']}")
-            session_node, _ = _insert_node(
-                conn,
-                kind="Session",
-                label=tool["session_id"],
-                session_id=tool["session_id"],
-                timestamp=timestamp,
-            )
-            tool_node, inserted = _insert_node(
-                conn,
-                kind="Tool",
-                label=tool["tool_name"],
-                attrs={"tool_type": tool["tool_type"]},
-                timestamp=timestamp,
-            )
-            nodes += int(inserted)
+            session_node = session_nodes[tool["session_id"]]
+            tool_name = tool["tool_name"]
+            if tool_name not in tool_nodes:
+                tool_nodes[tool_name], inserted = _insert_node(
+                    conn, kind="Tool", label=tool_name, attrs={"tool_type": tool["tool_type"]},
+                    timestamp=timestamp,
+                )
+                nodes += int(inserted)
+            tool_node = tool_nodes[tool_name]
             _, inserted = writer.edge(
                 conn,
                 source_node_id=session_node,
@@ -1120,13 +1118,7 @@ def _derive_graph(
             """
         ):
             writer.source("tool_call", mcp["id"], f"1:{mcp['created_at']}:{mcp['id']}")
-            session_node, _ = _insert_node(
-                conn,
-                kind="Session",
-                label=mcp["session_id"],
-                session_id=mcp["session_id"],
-                timestamp=timestamp,
-            )
+            session_node = session_nodes[mcp["session_id"]]
             mcp_node, inserted = _insert_node(
                 conn,
                 kind="MCPServer",
