@@ -346,7 +346,13 @@ def test_native_usage_retraction_requests_scoped_derived_refresh(tmp_path, has_t
             assert conn.execute("SELECT COUNT(*) FROM raw_events WHERE event_type='gen_ai.client.hook.SessionStart'").fetchone()[0] == 0
         retained_call = conn.execute("SELECT id FROM llm_calls WHERE input_tokens=100").fetchone()[0]
         write_records(path, records[:1])
+        statements = []
+        conn.set_trace_callback(statements.append)
         result = ingest_native_session_file(conn, file_path=path, agent="claude", skip_unchanged=True)
+        conn.set_trace_callback(None)
+        replay = next(sql for sql in statements if "SELECT COALESCE(MIN(CASE WHEN event_type" in sql)
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + replay)]
+        assert any("source_id=?" in step for step in plan), plan
         assert result["inserted"] == 0 and result["replaced_native_events"] == 1
         pending = conn.execute("SELECT event_type FROM raw_events WHERE normalized_status='pending'").fetchall()
         assert len(pending) == 1
