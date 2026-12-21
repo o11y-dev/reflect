@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1153,6 +1154,7 @@ def normalize_pending_raw_events(
     limit: int | None = None,
     changed_session_ids: set[str] | None = None,
     batch_size: int = 500,
+    progress: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
     if batch_size < 1 or (limit is not None and limit < 0):
         raise ValueError("batch_size must be positive and limit must be nonnegative")
@@ -1170,19 +1172,25 @@ def normalize_pending_raw_events(
             break
         if remaining is not None:
             remaining -= count
-    normalized_session_ids.update(_refresh_normalized_sessions(conn, normalized_session_ids))
+    normalized_session_ids.update(_refresh_normalized_sessions(conn, normalized_session_ids, progress=progress))
     if changed_session_ids is not None:
         changed_session_ids.update(normalized_session_ids)
     return result
 
 
-def _refresh_normalized_sessions(conn: sqlite3.Connection, session_ids: set[str]) -> set[str]:
+def _refresh_normalized_sessions(
+    conn: sqlite3.Connection, session_ids: set[str], *, progress: Callable[[str], None] | None = None,
+) -> set[str]:
     """Finish session-wide maintenance once, including interrupted raw batches.
 
     Raw batches commit their dirty scope with canonical rows. Hold the writer
     while maintaining and acknowledging that scope; failures retain it for the
     next invocation even when no raw events remain pending.
     """
+    def report(action: str, count: int) -> None:
+        if progress:
+            progress(f"{action} for {count:,} session{'s' if count != 1 else ''}...")
+
     previous_row_factory = conn.row_factory
     conn.row_factory = sqlite3.Row
     try:
@@ -1197,6 +1205,7 @@ def _refresh_normalized_sessions(conn: sqlite3.Connection, session_ids: set[str]
             conn.commit()
             return set()
         timestamp = _now()
+        report("Linking steps", len(session_ids))
         _backfill_parent_step_ids(conn, session_ids)
         backfill_session_context(
             conn, timestamp=timestamp, changed_session_ids=session_ids, session_ids=session_ids,
@@ -1205,9 +1214,12 @@ def _refresh_normalized_sessions(conn: sqlite3.Connection, session_ids: set[str]
         # transaction. Only explicit broad repairs need historical JSON again.
         full_fact_sessions = {sid for sid, steps in captured.step_scope("canonical").items() if steps is None}
         if full_fact_sessions:
+            report("Rebuilding hook facts", len(full_fact_sessions))
             backfill_hook_facts(conn, session_ids=full_fact_sessions, timestamp=timestamp)
+        report("Reconciling status and usage", len(session_ids))
         _refresh_session_statuses(conn, session_ids, timestamp)
         refresh_session_usage(conn, session_ids)
+        report("Reconciling tasks", len(session_ids))
         reconciler = TaskRunReconciler(conn)
         recovered_ids = reconciler.recover_identities(None if repair_identities else session_ids)
         pending.mark(recovered_ids)
@@ -1221,11 +1233,14 @@ def _refresh_normalized_sessions(conn: sqlite3.Connection, session_ids: set[str]
         from reflect.store.git_activity import refresh_git_activity
         from reflect.store.invocations import refresh_invocations
 
+        report("Rebuilding tool and skill invocations", len(session_ids))
         refresh_invocations(conn, session_ids)
         refresh_skill_invocation_names(conn, session_ids=session_ids)
         from reflect.context_evidence import ContextEvidenceProjector
 
+        report("Updating context evidence", len(session_ids))
         ContextEvidenceProjector(conn).refresh(session_ids)
+        report("Updating Git activity", len(session_ids))
         refresh_git_activity(conn, session_ids=session_ids)
         # Context/identity repair can record additional revisions in this same
         # transaction. They are also maintained; no other writer can intervene.

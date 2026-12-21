@@ -165,3 +165,55 @@ def test_pipeline_overlaps_graph_but_keeps_usage_revision_and_lock_until_publica
                 "SELECT key,value,updated_at FROM store_metadata "
                 "WHERE key IN ('prepared_snapshot','prepared_usage') ORDER BY key"
             )]
+
+def test_report_cache_is_local_to_writer(sources, monkeypatch):
+    from reflect.store import normalize
+    from reflect.store.sqlite import connect_sqlite
+
+    db, spans, *_ = sources
+    original = normalize.normalize_pending_raw_events
+
+    def settings(conn):
+        return tuple(conn.execute(f"PRAGMA main.{key}").fetchone()[0] for key in (
+            "cache_size", "wal_autocheckpoint", "synchronous",
+        ))
+
+    with closing(connect_sqlite(db)) as conn:
+        baseline = settings(conn)
+    observed = []
+
+    def capture(conn, **kwargs):
+        observed.append(settings(conn))
+        return original(conn, **kwargs)
+
+    monkeypatch.setattr(normalize, "normalize_pending_raw_events", capture)
+    events = []
+    prepare_sql_report_db(db, otlp_traces=None, spans_dir=spans, progress=events.append)
+    messages = [event.message for event in events if event.stage == PreparationStage.NORMALIZING]
+    assert messages.index("Updating context evidence for 2 sessions...") < messages.index(
+        "Updating Git activity for 2 sessions..."
+    )
+    assert observed == [(-65536, *baseline[1:])]
+    with closing(connect_sqlite(db)) as conn:
+        assert settings(conn) == baseline
+
+
+def test_utility_priority_is_scoped_to_large_mac_backlogs(monkeypatch):
+    from unittest.mock import Mock
+
+    from reflect import preparation
+
+    conn = Mock()
+    lib = Mock()
+    monkeypatch.setattr(preparation, "sys", Mock(platform="darwin"))
+    monkeypatch.setattr("ctypes.CDLL", lambda _: lib)
+    conn.execute.return_value.fetchone.return_value = None
+    with preparation.normalization_priority(conn):
+        pass
+    lib.pthread_override_qos_class_start_np.assert_not_called()
+
+    conn.execute.return_value.fetchone.return_value = (1,)
+    with pytest.raises(RuntimeError, match="interrupted"), preparation.normalization_priority(conn):
+        raise RuntimeError("interrupted")
+    lib.pthread_override_qos_class_start_np.assert_called_once_with(lib.pthread_self.return_value, 0x11, 0)
+    lib.pthread_override_qos_class_end_np.assert_called_once_with(lib.pthread_override_qos_class_start_np.return_value)

@@ -3,15 +3,48 @@ from __future__ import annotations
 import fcntl
 import os
 import sqlite3
+import sys
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, wait
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Protocol
+
+
+@contextmanager
+def normalization_priority(conn: sqlite3.Connection) -> Iterator[None]:
+    """Request utility QoS for large macOS backlogs without changing the service priority."""
+    if sys.platform != "darwin" or not conn.execute(
+        "SELECT 1 FROM raw_events WHERE normalized_status = 'pending' LIMIT 1 OFFSET 999"
+    ).fetchone():
+        yield
+        return
+
+    try:
+        import ctypes
+
+        lib = ctypes.CDLL(None)
+        current = lib.pthread_self
+        current.restype = ctypes.c_void_p
+        start = lib.pthread_override_qos_class_start_np
+        start.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int]
+        start.restype = ctypes.c_void_p
+        end = lib.pthread_override_qos_class_end_np
+        end.argtypes = [ctypes.c_void_p]
+        # QOS_CLASS_UTILITY from sys/qos.h. An override preserves higher priorities.
+        override = start(current(), 0x11, 0)
+    except (ImportError, OSError, AttributeError):
+        override = None
+    try:
+        yield
+    finally:
+        if override:
+            end(override)
 
 
 class PreparationState(StrEnum):

@@ -306,7 +306,12 @@ def prepare_sql_report_db(
     analysis_session_ids: set[str] | None = None,
     usage_ready: Callable[[dict[str, object]], Future[float] | None] | None = None,
 ) -> dict[str, object]:
-    from reflect.preparation import PreparationLock, PreparationStage, report_preparation_progress
+    from reflect.preparation import (
+        PreparationLock,
+        PreparationStage,
+        normalization_priority,
+        report_preparation_progress,
+    )
     from reflect.store.analysis_window import (
         AnalysisWindow,
         analysis_inputs_fingerprint,
@@ -355,6 +360,8 @@ def prepare_sql_report_db(
         closing(connect_sqlite(db_path)) as conn,
         ExitStack() as publication_cleanup,
     ):
+        # SQLite allocates this 64 MiB budget on demand for this report writer only.
+        conn.execute("PRAGMA main.cache_size = -65536")
         report_preparation_progress(
             progress,
             PreparationStage.OPENING_STORE,
@@ -510,14 +517,16 @@ def prepare_sql_report_db(
             PreparationStage.NORMALIZING,
             "Normalizing new telemetry...",
         )
-        normalize_result = (
-            normalize_pending_raw_events(
-                conn,
-                changed_session_ids=changed_session_ids,
-            )
-            if needs_normalize
-            else {"processed": 0, "failed": 0, "skipped": 0}
-        )
+        if needs_normalize:
+            def normalization_progress(message: str) -> None:
+                report_preparation_progress(progress, PreparationStage.NORMALIZING, message)
+
+            with normalization_priority(conn):
+                normalize_result = normalize_pending_raw_events(
+                    conn, changed_session_ids=changed_session_ids, progress=normalization_progress,
+                )
+        else:
+            normalize_result = {"processed": 0, "failed": 0, "skipped": 0}
         timings["normalize_seconds"] = perf_counter() - phase_started
         phase_started = perf_counter()
         report_preparation_progress(
