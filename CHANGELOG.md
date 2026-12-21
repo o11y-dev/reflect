@@ -74,6 +74,8 @@
 
 ### Changed
 
+- Speed up context evidence refresh by loading step timing only for potential skill reads and context replies.
+
 - Show which session maintenance step is running after raw telemetry processing, including the number of sessions in scope.
 
 - Give the report writer a 64 MiB SQLite page cache and request utility priority on macOS when normalizing at least 1,000 pending events.
