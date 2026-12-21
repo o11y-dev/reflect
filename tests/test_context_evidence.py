@@ -408,3 +408,32 @@ def test_recording_a_memory_artifact_does_not_prove_context_delivery(tmp_path):
     assert profile.other_counts=={'mentioned':1}
     assert profile.exposure=='unknown'
     db.close()
+
+
+@pytest.mark.parametrize("exit_code, expected", [(0, "observed"), (1, "attempted")])
+def test_context_refresh_limits_step_reads_and_removes_stale_evidence(conn, exit_code, expected):
+    from reflect.context_evidence import ContextEvidenceProjector
+
+    _tool(conn, "search", "Search", {"memories": [{"id": "irrelevant", "content": "example"}]})
+    _tool(conn, "ordinary", "Read", {})
+    _tool(conn, "command", "functions.exec_command", {})
+    conn.execute("UPDATE tool_calls SET input_preview_redacted=? WHERE id='ordinary'",
+                 (json.dumps({"path": "/project/README.md"}),))
+    attrs = {"reflect.tool.terminal": True, "process.exit.code": exit_code,
+             "gen_ai.client.command": "cat /project/SKILL.md"}
+    conn.execute("UPDATE tool_calls SET raw_attrs_json=? WHERE id='command'", (json.dumps(attrs),))
+    conn.execute("UPDATE steps SET ended_at=?, raw_attrs_json=? WHERE id='command'",
+                 (NOW, json.dumps({"reflect.tool.terminal": True})))
+
+    projector = ContextEvidenceProjector(conn)
+    statements = []
+    conn.set_trace_callback(statements.append)
+    projector.refresh({"s"})
+    conn.set_trace_callback(None)
+    lookups = [sql for sql in statements if "FROM steps WHERE id=" in sql]
+    assert len(lookups) == 1 and "'command'" in lookups[0]
+    assert conn.execute("SELECT state, time_provenance FROM context_exposures").fetchall() == [(expected, "observed")]
+
+    conn.execute("UPDATE tool_calls SET tool_name='Search' WHERE id='command'")
+    projector.refresh({"s"})
+    assert conn.execute("SELECT COUNT(*) FROM context_exposures").fetchone()[0] == 0

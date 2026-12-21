@@ -230,30 +230,63 @@ class ContextEvidenceProjector:
         if not session_ids:
             return
         params = sorted(session_ids)
-        cursor = self.conn.execute(f"""SELECT ti.*,st.started_at,st.ended_at,st.raw_attrs_json step_attrs,w.root_path
-            FROM tool_invocations ti JOIN steps st ON st.id=ti.step_id
+        cursor = self.conn.execute(f"""SELECT ti.id, ti.session_id, ti.step_id, ti.tool_name, ti.status,
+                ti.raw_attrs_json, ti.input_preview_redacted, ti.output_preview_redacted,
+                ti.output_hash, ti.created_at, w.root_path
+            FROM tool_invocations ti
             JOIN sessions s ON s.id=ti.session_id LEFT JOIN workspaces w ON w.id=s.workspace_id
             WHERE ti.session_id IN ({','.join('?' for _ in params)})""",params)
         names = [column[0] for column in cursor.description]
         seen = []
         for values in cursor:
             row = dict(zip(names,values,strict=True))
+            tool = str(row['tool_name'] or '').lower()
+            name = tool.rsplit('__', 1)[-1].rsplit('.', 1)[-1]
+            is_context = name in {'reflect_context', 'reflect_ask'}
+            is_read = name in {'read', 'read_file', 'readfile'}
+            is_shell = name in {'exec', 'exec_command', 'bash', 'shell'}
+            resource_read = re.search(r'(?:^|[._])skills(?:__|\.)read$', tool)
+            if not (is_context or is_read or is_shell or resource_read):
+                continue
+
             attrs = attrs_dict(row['raw_attrs_json'])
-            name = str(row['tool_name'] or '').lower().rsplit('__',1)[-1].rsplit('.',1)[-1]
-            terminal = observed_tool_result(attrs)
-            step_attrs = attrs_dict(row['step_attrs'])
+            success = observed_tool_result(attrs) and row['status'] in {'ok', 'success', 'completed'}
+            reads = skill_read_paths(attrs, name) if is_shell else []
+            if is_shell and not reads:
+                continue
+            payload = attrs_dict(attrs.get('gen_ai.client.tool.input') or row['input_preview_redacted'])
+            paths = []
+            if is_read:
+                path = payload.get('file_path') or payload.get('path') or attrs.get('gen_ai.client.file_path')
+                if isinstance(path, str) and PurePosixPath(path).name == 'SKILL.md':
+                    paths.append((path, success))
+            elif reads:
+                loaded = success and explicit_exit({**row, 'raw_attrs_json': attrs}) == 0
+                paths = [(path, loaded and single) for path, single in reads]
+
+            reply = {}
+            if success and (is_context or resource_read):
+                reply = _context_reply(attrs.get('gen_ai.client.tool.output') or row['output_preview_redacted'])
+            if not paths and not reply:
+                continue
+
+            # Only candidate deliveries need step timing or the terminal-event fallback.
+            step = self.conn.execute(
+                "SELECT started_at, ended_at, raw_attrs_json FROM steps WHERE id=?", (row['step_id'],)
+            ).fetchone()
+            if step is None:
+                continue
+            started_at, ended_at, step_attrs = step
             result_at = attrs.get('reflect.tool.result_at')
-            if not result_at and observed_tool_result(step_attrs):
-                result_at = row['ended_at']
+            if not result_at and observed_tool_result(attrs_dict(step_attrs)):
+                result_at = ended_at
             parsed_time = event_time(result_at)
             known_time = bool(parsed_time and parsed_time.year>=2000 and attrs.get('reflect.tool.result_time_provenance',attrs.get('reflect.time.provenance')) in {None,'observed'})
-            at = str(result_at if known_time else row['started_at'] or row['created_at'])
+            at = str(result_at if known_time else started_at or row['created_at'])
             common = {'session_id':row['session_id'],'source_key':'tool-context','step_id':row['step_id'],
                       'observed_at':at,'time_provenance':'observed' if known_time else 'unavailable'}
-            success = terminal and row['status'] in {'ok','success','completed'}
-            reply = _context_reply(attrs.get('gen_ai.client.tool.output') or row['output_preview_redacted'])
             truncated = any(attrs.get(key) is True for key in ('reflect.payload.truncated','gen_ai.client.tool.output.truncated','tool.output.truncated'))
-            if name in {'reflect_context','reflect_ask'} and success:
+            if is_context and success:
                 structured = any(isinstance(reply.get(key),list) for key in ('memories','selected_skills','guidance'))
                 if structured and all(isinstance(reply.get(key,[]),list) for key in ('memories','selected_skills','guidance')):
                     truncated = truncated or any(item.get('content_truncated') or item.get('instructions_truncated')
@@ -280,7 +313,7 @@ class ContextEvidenceProjector:
                         seen.append(self.store.record(**common,source='reflect_context',source_event_id=f"{row['id']}:workflow",
                             artifact_id=str(reply['workflow_id']),kind='workflow',content_hash=_identity(guidance),
                             capture_state='partial' if truncated else 'complete',task_run_id=reply.get('task_run_id')))
-            if re.search(r'(?:^|[._])skills(?:__|\.)read$',str(row['tool_name']).lower()):
+            if resource_read:
                 resource,content = reply.get('resource'),reply.get('contents')
                 if success and isinstance(resource,str) and resource.endswith('/SKILL.md') and isinstance(content,str) and content.strip():
                     seen.append(self.store.record(**common,source='skill_resource',source_event_id=f"{row['id']}:{resource}",
@@ -291,17 +324,7 @@ class ContextEvidenceProjector:
                         state='partial' if truncated or not known_time else 'complete_for_source',
                         started_at=str(result_at) if known_time else None,ended_at=str(result_at) if known_time else None,
                         reason='Captured terminal skill resource reply; installation alone is not delivery.'))
-            payload = attrs_dict(attrs.get('gen_ai.client.tool.input') or row['input_preview_redacted'])
-            paths = []
-            if name in {'read','read_file','readfile'}:
-                path = payload.get('file_path') or payload.get('path') or attrs.get('gen_ai.client.file_path')
-                if isinstance(path,str):
-                    paths.append((path,success))
-            elif name in {'exec','exec_command','bash','shell'}:
-                paths = [(path,success and single and explicit_exit(row)==0) for path,single in skill_read_paths(attrs,name)]
-            for path,loaded in paths:
-                if PurePosixPath(path).name != 'SKILL.md':
-                    continue
+            for path, loaded in paths:
                 resolved = resolve_skill_path(path,attrs,row['root_path'] or '')
                 seen.append(self.store.record(**common,source='tool_result',source_event_id=f"{row['id']}:{resolved}",
                     artifact_id=str(resolved or path),kind='skill',state='observed' if loaded else 'attempted',
