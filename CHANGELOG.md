@@ -74,6 +74,10 @@
 
 ### Changed
 
+- Show which session maintenance step is running after raw telemetry processing, including the number of sessions in scope.
+
+- Give the report writer a 64 MiB SQLite page cache and request utility priority on macOS when normalizing at least 1,000 pending events.
+
 - Record pilot measurements and current evaluation limits in repository documentation, preserving the unsuccessful memory result separately from implementation validation and native feasibility.
 
 - Use captured task intent to disambiguate subordinate validation in keyword execution groups. Rule version 3 preserves score and evidence gates, retains mixed requests, and rechecks acknowledged stores without replaying raw telemetry. Frozen cohort membership is retained while affected measurements revalidate.
