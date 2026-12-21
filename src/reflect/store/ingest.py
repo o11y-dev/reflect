@@ -1167,7 +1167,8 @@ def ingest_native_session_file(
             db_conn.execute(
                 "UPDATE raw_events SET normalized_status = 'pending' WHERE id IN ("
                 "SELECT COALESCE(MIN(CASE WHEN event_type = 'gen_ai.client.hook.SessionStart' THEN id END), MIN(id)) "
-                "FROM raw_events WHERE source_id = ? AND source_type = 'native_session' AND normalized_status = 'ok' "
+                "FROM raw_events INDEXED BY idx_raw_events_source_hash "
+                "WHERE source_id = ? AND source_type = 'native_session' AND normalized_status = 'ok' "
                 "GROUP BY session_id)", (source,),
             )
     else:

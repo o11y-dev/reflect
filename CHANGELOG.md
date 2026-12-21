@@ -114,7 +114,7 @@
 
 - Normalize large telemetry backlogs in timestamp order without sorting the remaining events for every batch.
 
-- Speed up Codex context replay by looking up coverage events by source file instead of scanning all normalized events for each file.
+- Speed up Codex context replay and removal of events from native session files by looking up events by source file instead of scanning all normalized events.
 
 - Reject unsafe caller-supplied authoring receipt IDs before file writes or budget reservation, preventing paths from escaping the private receipt directory.
 
