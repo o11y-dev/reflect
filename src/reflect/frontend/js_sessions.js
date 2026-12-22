@@ -72,6 +72,7 @@ class SessionConversationPlayhead {
     this.scroller = options.scroller || null;
     this.onSelectionChange = options.onSelectionChange || (() => {});
     this.onRequireConversation = options.onRequireConversation || (() => {});
+    this.restorePosition = options.restorePosition !== false;
     this.initialConversationIndex = Number.isInteger(options.initialConversationIndex)
       ? options.initialConversationIndex
       : null;
@@ -88,6 +89,7 @@ class SessionConversationPlayhead {
     this.rows = this.scroller
       ? [...this.scroller.querySelectorAll('[data-conversation-event-index]')]
       : [];
+    this.rowByIndex = new Map(this.rows.map(row => [Number(row.dataset.conversationEventIndex), row]));
     this.pointByConversationIndex = new Map(this.points.map((point, index) => [point.conversationIndex, index]));
     this.abortController = new AbortController();
     this.selectedPointIndex = 0;
@@ -113,6 +115,18 @@ class SessionConversationPlayhead {
       }, {signal});
     });
     if (this.scroller && this.rows.length) {
+      // Observe visibility once instead of measuring every event on each scroll frame.
+      if (typeof IntersectionObserver !== 'undefined') {
+        this.visibleRows = new Set();
+        this.observer = new IntersectionObserver(entries => {
+          if (signal.aborted) return;
+          for (const entry of entries) {
+            if (entry.isIntersecting) this.visibleRows.add(entry.target);
+            else this.visibleRows.delete(entry.target);
+          }
+        });
+        for (const row of this.rows) this.observer.observe(row);
+      }
       this.scroller.addEventListener('scroll', () => this.scheduleConversationSync(), {passive: true, signal});
       window.addEventListener('scroll', () => this.scheduleConversationSync(), {passive: true, signal});
     }
@@ -120,14 +134,16 @@ class SessionConversationPlayhead {
       ? 0
       : (this.pointByConversationIndex.get(this.initialConversationIndex) ?? 0);
     this.selectPoint(initialPoint, {scroll: false});
-    if (this.initialConversationIndex !== null && this.rows.length) {
-      requestAnimationFrame(() => this.selectPoint(initialPoint, {scroll: true, behavior: 'auto'}));
+    if (this.restorePosition && this.initialConversationIndex !== null && this.rows.length) {
+      this.initialFrame = requestAnimationFrame(() => this.selectPoint(initialPoint, {scroll: true, behavior: 'auto'}));
     }
     return true;
   }
 
   destroy() {
     this.abortController.abort();
+    this.observer?.disconnect();
+    if (this.initialFrame) cancelAnimationFrame(this.initialFrame);
     if (this.scrollFrame) cancelAnimationFrame(this.scrollFrame);
   }
 
@@ -200,6 +216,11 @@ class SessionConversationPlayhead {
   selectPoint(index, options = {}) {
     const point = this.points[index];
     if (!point) return;
+    const previous = this.points[this.selectedPointIndex];
+    previous?.element.classList.remove('is-active');
+    this.rowByIndex.get(previous?.conversationIndex)?.classList.remove('is-playhead-active');
+    point.element.classList.add('is-active');
+    this.rowByIndex.get(point.conversationIndex)?.classList.add('is-playhead-active');
     this.selectedPointIndex = index;
     this.playhead.style.setProperty('--playhead-left', `${point.position}%`);
     this.playhead.dataset.edge = point.position < 12 ? 'left' : (point.position > 88 ? 'right' : 'center');
@@ -210,11 +231,6 @@ class SessionConversationPlayhead {
     const summary = this.playhead.querySelector('.session-playhead-summary');
     summary.textContent = point.summary;
     summary.hidden = !point.summary;
-    this.points.forEach((item, itemIndex) => item.element.classList.toggle('is-active', itemIndex === index));
-    this.rows.forEach(row => row.classList.toggle(
-      'is-playhead-active',
-      Number(row.dataset.conversationEventIndex) === point.conversationIndex,
-    ));
     this.onSelectionChange(point.conversationIndex);
     if (options.scroll) this.scrollToConversationEvent(point.conversationIndex, options.behavior || 'auto');
   }
@@ -225,7 +241,7 @@ class SessionConversationPlayhead {
 
   scrollToConversationEvent(conversationIndex, behavior) {
     if (!this.scroller) return;
-    const row = this.rows.find(item => Number(item.dataset.conversationEventIndex) === conversationIndex);
+    const row = this.rowByIndex.get(conversationIndex);
     if (!row) return;
     const group = row.closest('details');
     if (group && !group.open) group.open = true;
@@ -260,7 +276,7 @@ class SessionConversationPlayhead {
     const center = scrollerBounds.top + scrollerBounds.height / 2;
     let nearestPoint = null;
     let nearestDistance = Number.POSITIVE_INFINITY;
-    this.rows.forEach(row => {
+    (this.visibleRows || this.rows).forEach(row => {
       const conversationIndex = Number(row.dataset.conversationEventIndex);
       const pointIndex = this.pointByConversationIndex.get(conversationIndex);
       if (pointIndex === undefined) return;
@@ -349,9 +365,19 @@ class SessionConversationPlayhead {
   function selectConversationEvent(session, conversationIndex, behavior = 'smooth'){
     if (!Number.isInteger(conversationIndex) || conversationIndex < 0) return;
     session._playheadEventIndex = conversationIndex;
+    const playhead = activeConversationPlayhead;
+    if (playhead?.rowByIndex.has(conversationIndex) && playhead.pointByConversationIndex.has(conversationIndex)) {
+      playhead.selectPoint(playhead.pointByConversationIndex.get(conversationIndex), {scroll:true, behavior});
+      const count = document.querySelector('#sb-detail .conversation-search-count');
+      const matches = conversationMatchIndexes(session.conversation, session._conversationQuery);
+      const match = matches.indexOf(conversationIndex);
+      if (count && match >= 0) count.textContent = `${match + 1} / ${matches.length}`;
+      return;
+    }
     session._detailTab = 'conversation';
     renderSessionDetail(session);
     requestAnimationFrame(() => {
+      if (sessions[selectedIdx] !== session) return;
       const pointIndex = activeConversationPlayhead?.pointByConversationIndex?.get(conversationIndex);
       if (pointIndex !== undefined) {
         activeConversationPlayhead.selectPoint(pointIndex, {scroll:true, behavior});
@@ -408,7 +434,7 @@ class SessionConversationPlayhead {
       return;
     }
     const session = selectedIdx === null ? null : sessions[selectedIdx];
-    if (detailView.hidden || !document.getElementById('tab-sessions').classList.contains('active') || !session || session._detailTab !== 'conversation') return;
+    if (detailView.hidden || !document.getElementById('tab-sessions').classList.contains('active') || !session || (session._detailTab || 'conversation') !== 'conversation') return;
     const target = event.target;
     const isEditable = target instanceof HTMLInputElement
       || target instanceof HTMLTextAreaElement
@@ -424,7 +450,6 @@ class SessionConversationPlayhead {
   const agentTab = sqlTab('agents');
   const agentSet = new Set([
     ...filterState.agents,
-    ...sessions.map(s => s.agent).filter(Boolean),
     ...(agentTab.agent_comparison || []).map(a => a.name).filter(Boolean),
     ...Object.keys(agentTab.agents || {}),
   ]);
@@ -438,26 +463,34 @@ class SessionConversationPlayhead {
   const rangeSelect = document.getElementById('filter-range');
   const sortSelect = document.getElementById('filter-sort');
   let reloadTimer = null;
-  const agentNames = [...agentSet].sort((a,b) => a.localeCompare(b));
-  const modelNames = [...new Set([
+  const knownAgents = new Set();
+  const knownModels = new Set();
+  function addSessionFilters(rows, agents = [], models = []){
+    const availableModels = new Set([...models, ...rows.map(row => row.primary_model).filter(Boolean)]);
+    const availableAgents = new Set([...agents, ...rows.map(row => row.agent).filter(Boolean)]);
+    for (const model of [...availableModels].sort()) {
+      if (knownModels.has(model)) continue;
+      knownModels.add(model);
+      const opt = document.createElement('option');
+      opt.value = model;
+      opt.textContent = model;
+      modelSelect.appendChild(opt);
+    }
+    for (const agent of [...availableAgents].sort()) {
+      if (knownAgents.has(agent)) continue;
+      knownAgents.add(agent);
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'sb-pill';
+      pill.dataset.agent = agent;
+      pill.innerHTML = `<span class="sb-agent-icon">${agentIconSvg(agent)}</span><span>${escHtml(formatAgentLabel(agent))}</span>`;
+      pillContainer.appendChild(pill);
+    }
+  }
+  addSessionFilters(sessions, agentSet, [
     ...(filterState.model === 'all' ? [] : [filterState.model]),
-    ...sessions.map(s => s.primary_model).filter(Boolean),
     ...Object.keys(sqlTab('models').models_by_count || {}),
-  ])].sort((a,b) => a.localeCompare(b));
-  modelNames.forEach(model => {
-    const opt = document.createElement('option');
-    opt.value = model;
-    opt.textContent = model;
-    modelSelect.appendChild(opt);
-  });
-  agentNames.forEach(a => {
-    const pill = document.createElement('button');
-    pill.type = 'button';
-    pill.className = 'sb-pill';
-    pill.dataset.agent = a;
-    pill.innerHTML = `<span class="sb-agent-icon">${agentIconSvg(a)}</span><span>${escHtml(formatAgentLabel(a))}</span>`;
-    pillContainer.appendChild(pill);
-  });
+  ]);
 
   function sessionTimeMs(session){
     const value = Date.parse(session.last_active_at || session.ended_at || session.created_at || '');
@@ -537,8 +570,10 @@ class SessionConversationPlayhead {
     const url = navigationUrl();
     const revision = D._sessionScopeRevision || 0;
     if (sessionNavigationFlight?.url === url && sessionNavigationFlight.revision === revision) return;
-    const request = {url, revision};
-    const signal = AbortSignal.timeout(30000);
+    sessionNavigationFlight?.controller.abort();
+    const controller = new AbortController();
+    const request = {url, revision, controller};
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
     sessionNavigationFlight = request;
     const current = () => dashboardDocumentActive && sessionNavigationFlight === request
       && revision === (D._sessionScopeRevision || 0) && url === navigationUrl();
@@ -548,7 +583,8 @@ class SessionConversationPlayhead {
     try {
       const response = await reportReadResponse(url, {headers:{Accept:'application/json'}, cache:'no-store', signal});
       if (!current()) return;
-      if (response.status === 503 && (await response.json()).state === 'preparing') {
+      const unavailable = response.status === 503 ? await response.json() : null;
+      if (unavailable?.state === 'preparing' || unavailable?.state === 'busy') {
         if (!current()) return;
         D._navigationRefreshPending = true;
         presentNavigationStatus('loading', 'The session list is preparing. It will update automatically.');
@@ -557,7 +593,9 @@ class SessionConversationPlayhead {
       if (!response.ok) throw new Error('Could not load matching sessions.');
       const payload = await response.json();
       if (!current()) return;
+      addSessionFilters(payload.sessions || []);
       const selected = selectedIdx === null ? null : sessions[selectedIdx];
+      const missingSummary = selected?._navigationOnly;
       const retained = new Map(sessions.map(item => [item.full_id || item.id, item]));
       const detailKeys = ['conversation','telemetry','tool_inventory','measurements','git_activity',
         'pricing_coverage','cost_scope','total_cost_usd','insights','assessments','derived_state','usage_state'];
@@ -594,6 +632,7 @@ class SessionConversationPlayhead {
       presentNavigationStatus(pending ? 'stale' : '', pending ? `Showing retained sessions · ${navigationSnapshotLabel()}` : '');
       if (document.getElementById('tab-sessions').classList.contains('active')) updateDashboardHeaderRange(publishedDates);
       renderSessionList();
+      if (missingSummary && !selected._navigationOnly && selected._activityLoaded) renderLoadedSession(index);
     } catch (error) {
       if (current()) presentNavigationStatus('error', error.name === 'TimeoutError'
         ? 'The session list took too long to load.' : error.message || 'Could not load matching sessions.');
@@ -644,6 +683,7 @@ class SessionConversationPlayhead {
     dashboardSelectedSessionId = id;
     const filters = readFilters(route);
     Object.assign(filterState, filters);
+    addSessionFilters([], filters.agents, filters.model && filters.model !== 'all' ? [filters.model] : []);
     searchInput.value = filters.q;
     modelSelect.value = filters.model;
     statusSelect.value = filters.status;
@@ -708,7 +748,7 @@ class SessionConversationPlayhead {
       values.set('range', filterState.range);
       values.set('session', focusedSessionId);
       values.delete('evidence');
-    }, {mode:'push', state:{sessionOpenedFromList:fromList}});
+    }, fromList ? {mode:'push', state:{sessionOpenedFromList:true}} : {mode:'replace'});
     updateDashboardViewScope('sessions');
     syncSessionRoute();
     detailView.scrollIntoView({block:'start', behavior:'instant'});
@@ -755,7 +795,7 @@ class SessionConversationPlayhead {
     if (scheduleDashboardReload()) return;
     renderSessionList();
   });
-  modelSelect.value = modelNames.includes(filterState.model) ? filterState.model : 'all';
+  modelSelect.value = knownModels.has(filterState.model) ? filterState.model : 'all';
   statusSelect.value = filterState.status;
   if (![...rangeSelect.options].some(option => option.value === filterState.range)) {
     const option = document.createElement('option');
@@ -914,13 +954,14 @@ class SessionConversationPlayhead {
     document.dispatchEvent(new CustomEvent('dashboard-filters-changed', {
       detail: { sessions: filteredDashboardSessions.slice(), hasFilters, selectedSessionId: dashboardSelectedSessionId, filters: {...filterState, agents:[...filterState.agents]} }
     }));
-    renderSessionTable(filtered, hasFilters);
-    renderSessionNavigation(filtered);
+    if (!listView.hidden) renderSessionTable(filtered, hasFilters);
+    if (!detailView.hidden) renderSessionNavigation(filtered);
   }
 
   function renderSessionNavigation(filtered){
     const list = document.getElementById('session-navigation-list');
     if (!list) return;
+    const activeId = document.activeElement?.dataset?.sessionNavId;
     document.getElementById('session-navigation-count').textContent = listHead.textContent;
     const byId = new Map(filtered.map(session => [session.full_id || session.id, session]));
     const ancestors = new Set();
@@ -951,7 +992,9 @@ class SessionConversationPlayhead {
         </button>
         ${childCount ? `<button type="button" class="session-branch-toggle" data-session-branch="${escHtml(id)}" aria-expanded="${expanded}" aria-label="${expanded ? 'Hide' : 'Show'} ${childCount} child sessions for ${escHtml(title)}">${childCount} child session${childCount === 1 ? '' : 's'}</button>` : ''}
       </div>`;
-    }).join('') || '<p class="session-ledger-empty">No matching conversations are loaded.</p>';
+    }).join('') || (D._unpublishedNavigation ? '' : '<p class="session-ledger-empty">No matching conversations are loaded.</p>');
+    if (activeId) [...list.querySelectorAll('[data-session-nav-id]')]
+      .find(item => item.dataset.sessionNavId === activeId)?.focus({preventScroll:true});
   }
 
   function renderSessionTable(filtered, hasFilters){
@@ -1004,7 +1047,7 @@ class SessionConversationPlayhead {
 
   document.getElementById('sb-detail')?.addEventListener('toggle', onInvocationToggle, true);
 
-  function renderSessionDetail(session){
+  function renderSessionDetail(session, {keepPosition = false} = {}){
     const detailEl = document.getElementById('sb-detail');
     activeConversationPlayhead?.destroy();
     activeConversationPlayhead = null;
@@ -1042,7 +1085,7 @@ class SessionConversationPlayhead {
 
     let headerHtml = `<div class="sb-detail-header">
       <div class="sb-detail-header-row">
-        <h3 class="sb-detail-title">${escHtml(sessionListIdentity(session).title)}</h3>
+        <h3 class="sb-detail-title" title="${escHtml(sessionListIdentity(session).title)}">${escHtml(sessionListIdentity(session).title)}</h3>
         <div class="sb-detail-agent-badge" style="background:${agentColor}">${escHtml(agentName)}</div>
         ${session.primary_model ? `<div class="sb-detail-model">${escHtml(session.primary_model)}</div>` : ''}
       </div>
@@ -1061,7 +1104,7 @@ class SessionConversationPlayhead {
       ${D._navigationFromCache && !session._navigationOnly ? `<p class="inbox-copy">Summary from ${escHtml(navigationSnapshotLabel())}.</p>` : ''}
       ${session._retainedUsage ? `<p class="inbox-copy" role="status">Showing observed usage from ${escHtml(new Date(session._usageLoadedAt).toLocaleString())}. Updated usage is pending.</p>` : ''}
       </div>
-      ${session._navigationOnly ? '<p class="inbox-copy">Session summary unavailable. Captured activity is loaded separately.</p>' : ''}
+      ${session._navigationOnly && session._activityLoaded ? '<p class="inbox-copy">Session summary unavailable in the current list. Showing captured activity.</p>' : ''}
       ${session.derived_state === 'preparing' ? '<p class="inbox-copy" role="status">Captured activity available; analysis is refreshing. <button type="button" class="ledger-button" data-session-retry>Retry analysis</button></p>' : ''}
       ${session.derived_state === 'historical_pending' ? `<p class="inbox-copy" role="status">${escHtml(session.analysis_pending_reason || 'Historical analysis is pending. Run reflect refresh --session with this session ID.')}</p>` : ''}
       ${activeDetailTab === 'summary' ? `<div class="feedback-row" aria-label="Record session outcome">
@@ -1085,7 +1128,6 @@ class SessionConversationPlayhead {
     const loadBtnHtml = ''; // sessions auto-load on selection — see auto-load below
 
     const isActivityType = t => ['tool_call','tool_result','mcp_call','mcp_result'].includes(t);
-    const timelineHtml = renderConversationThread(session, conversation, sessionStartTs, isActivityType);
 
     const detailTabsHtml = `<div class="sb-detail-tabs">
       <button type="button" class="sb-detail-tab${activeDetailTab === 'conversation' ? ' active' : ''}" data-tab="conversation" aria-pressed="${activeDetailTab === 'conversation'}">Conversation</button>
@@ -1094,8 +1136,12 @@ class SessionConversationPlayhead {
       <button type="button" class="sb-detail-tab${activeDetailTab === 'changes' ? ' active' : ''}" data-tab="changes">Changes</button>
       <button type="button" class="sb-detail-tab${activeDetailTab === 'evidence' ? ' active' : ''}" data-tab="evidence">Evidence</button>
     </div>`;
+    const waitingForActivity = session.full_id && !conversation.length && !session._activityLoaded
+      && !session._fullLoaded && !session._detailLoadError;
     const sessionTimelineHtml = renderSessionTimelinePanel(session, conversation);
-    const bodyHtml = activeDetailTab === 'evidence'
+    const bodyHtml = waitingForActivity
+      ? '<div class="chat-loading" role="status"><div class="chat-loading-dot"></div>Loading session activity…</div>'
+      : activeDetailTab === 'evidence'
       ? renderFocusedSessionEvidence(session) + renderTelemetryCockpit(session)
       : activeDetailTab === 'summary'
         ? renderQualityPanel(session)
@@ -1103,7 +1149,8 @@ class SessionConversationPlayhead {
           ? renderSessionToolsPanel(session)
           : activeDetailTab === 'changes'
             ? renderSessionChangesPanel(session)
-            : renderConversationCasefile(session, conversation, loadBtnHtml, timelineHtml);
+            : renderConversationCasefile(session, conversation,
+              renderConversationThread(session, conversation, sessionStartTs, isActivityType));
 
     detailEl.innerHTML = headerHtml
       + sessionTimelineHtml
@@ -1116,8 +1163,10 @@ class SessionConversationPlayhead {
 
     detailEl.querySelectorAll('.sb-detail-tab').forEach(tab => {
       tab.addEventListener('click', () => {
+        if (activeDetailTab === tab.dataset.tab) return;
         session._detailTab = tab.dataset.tab || 'summary';
         renderSessionDetail(session);
+        detailEl.querySelector('.sb-detail-tab.active')?.focus({preventScroll:true});
       });
     });
 
@@ -1138,23 +1187,23 @@ class SessionConversationPlayhead {
 
     const conversationSearch = detailEl.querySelector('.conversation-search');
     if (conversationSearch) {
-      conversationSearch.addEventListener('input', () => {
+      let searchTimer;
+      conversationSearch.addEventListener('input', event => {
+        window.clearTimeout(searchTimer);
         session._conversationQuery = conversationSearch.value;
         session._conversationMatchCursor = 0;
-        const cursor = conversationSearch.selectionStart ?? conversationSearch.value.length;
-        renderSessionDetail(session);
-        requestAnimationFrame(() => {
-          const nextInput = detailEl.querySelector('.conversation-search');
-          nextInput?.focus({preventScroll:true});
-          nextInput?.setSelectionRange(cursor, cursor);
-        });
+        if (event.isComposing) return;
+        searchTimer = window.setTimeout(() => {
+          if (conversationSearch.isConnected && sessions[selectedIdx] === session) renderLoadedSession(selectedIdx);
+        }, 180);
       });
       conversationSearch.addEventListener('keydown', event => {
+        if (event.isComposing) return;
         if (event.key === 'Escape' && session._conversationQuery) {
           event.preventDefault();
           session._conversationQuery = '';
           session._conversationMatchCursor = 0;
-          renderSessionDetail(session);
+          renderLoadedSession(selectedIdx);
           return;
         }
         if (event.key !== 'Enter') return;
@@ -1277,6 +1326,7 @@ class SessionConversationPlayhead {
     if (timelinePanel?.querySelector('.session-timeline-playhead')) {
       activeConversationPlayhead = new SessionConversationPlayhead(timelinePanel, {
         scroller: detailEl.querySelector('.sb-detail-body'),
+        restorePosition: !keepPosition,
         initialConversationIndex: Number.isInteger(session._playheadEventIndex)
           ? session._playheadEventIndex
           : null,
@@ -1484,7 +1534,9 @@ class SessionConversationPlayhead {
       ? `<span class="chip-fail">${escHtml(failureSummaries[0])}${failureSummaries.length > 1 ? ` +${failureSummaries.length - 1} more` : ''}</span>`
       : '';
     const failedLabel = failures ? `<span class="chip-fail">${fmt(failures)} failed</span>` : '';
-    const openAttr = failures || session._conversationMode === 'full' || session._conversationQuery ? ' open' : '';
+    const query = String(session._conversationQuery || '').trim().toLocaleLowerCase();
+    const showMatches = query && events.some(event => conversationSearchText(event).toLocaleLowerCase().includes(query));
+    const openAttr = failures || session._conversationMode === 'full' || showMatches ? ' open' : '';
     return `<details class="chat-activity-group"${openAttr}>
       <summary class="chat-activity-summary">
         <span>Turn activity</span>
@@ -1502,9 +1554,6 @@ class SessionConversationPlayhead {
   function renderConversationThread(session, conversation, sessionStartTs, isActivityType){
     if (!conversation.length) {
       if (session._detailLoadError) return ''; // The header already offers a retry.
-      if (session.full_id && !session._activityLoaded && !session._fullLoaded && !session._detailLoadError) {
-        return `<div class="chat-loading"><div class="chat-loading-dot"></div><div class="chat-loading-dot"></div><div class="chat-loading-dot"></div><span>Loading conversation…</span></div>`;
-      }
       return '<div style="color:var(--text-3);text-align:center;padding:40px">No conversation data for this session</div>';
     }
     const turns = [];
@@ -1727,7 +1776,7 @@ class SessionConversationPlayhead {
     return gitHtml + `<div class="tool-inventory-shell"><section class="tool-inventory-section"><h4>Confirmed changes</h4>${confirmed.length ? table(confirmed) : '<p class="inbox-copy">No confirmed mutation is present in this captured evidence. Uncaptured changes remain unknown.</p>'}</section><section class="tool-inventory-section"><h4>Captured file activity</h4>${rows.length ? table(rows) : `<p class="inbox-copy">${page ? 'No file operation is present in the available capture.' : 'File activity evidence is unavailable.'}</p>`}${page?.truncated ? '<p class="inbox-copy">Partial file activity · capture and display limits apply.</p>' : ''}</section></div>`;
   }
 
-  function renderConversationCasefile(session, conversation, loadBtnHtml, timelineHtml){
+  function renderConversationCasefile(session, conversation, timelineHtml){
     const promptCount = conversation.filter(ev => ev.type === 'prompt').length;
     const responseCount = conversation.filter(ev => ev.type === 'response').length;
     const toolCallCount = conversation.filter(isConversationCall).length;
@@ -1783,8 +1832,8 @@ class SessionConversationPlayhead {
       Number(session.prompt_count || 0) + Number(session.tool_calls || session.tool_call_count || 0)
     );
     if (!events.length) {
-      const copy = session._detailLoadError ? 'Session timeline is currently unavailable.'
-        : session.full_id && !session._activityLoaded && !session._fullLoaded ? 'Loading session timeline...' : 'No timeline events available for this session.';
+      if (session._detailLoadError || (session.full_id && !session._activityLoaded && !session._fullLoaded)) return '';
+      const copy = 'No timeline events available for this session.';
       return `<div class="session-timeline-panel"><div class="session-timeline-head"><div class="session-timeline-title">Session Timeline</div></div><div class="session-timeline-empty">${copy}</div></div>`;
     }
     const sequenceMode = events.some(ev => conversationObservedTime(ev) == null);
@@ -1829,7 +1878,7 @@ class SessionConversationPlayhead {
       const summary = String(ev.preview || '').replace(/\s+/g, ' ').trim().slice(0, 96);
       const safeTip = tooltipAttr(title);
       const failureClass = ev.type === 'tool_result' && ev.success === false ? ' is-failure' : '';
-      return `<button type="button" class="session-timeline-span${failureClass}" data-timeline-event-index="${ev._conversationIndex}" data-timeline-position="${left.toFixed(3)}" data-timeline-time="${timeLabel}" data-timeline-label="${tooltipAttr(label)}" data-timeline-summary="${tooltipAttr(summary)}" data-tip-align="${tooltipAlign(left)}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;--span-color:${getEventNodeColor(ev)}" data-tip="${safeTip}" aria-label="${safeTip}"></button>`;
+      return `<button type="button" class="session-timeline-span${failureClass}" tabindex="-1" data-timeline-event-index="${ev._conversationIndex}" data-timeline-position="${left.toFixed(3)}" data-timeline-time="${timeLabel}" data-timeline-label="${tooltipAttr(label)}" data-timeline-summary="${tooltipAttr(summary)}" data-tip-align="${tooltipAlign(left)}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;--span-color:${getEventNodeColor(ev)}" data-tip="${safeTip}" aria-label="${safeTip}"></button>`;
     }).join('');
     const gaps = gapMarkers.map(gap => {
       const left = Math.max(0, Math.min(100, (Number(gap.rel || 0) / maxRel) * 100));
@@ -2376,15 +2425,26 @@ class SessionConversationPlayhead {
     const evidenceId = currentParams().get('session') === sessionId ? currentParams().get('evidence') : '';
     const initialDetail = idx >= 0 && !evidenceId ? sessions[idx]._initialDetail : null;
     if (idx >= 0) delete sessions[idx]._initialDetail;
-    const request = initialDetail
-      ? Promise.resolve({ok:true, status:200, json:async () => initialDetail})
-      : reportReadResponse('/api/session/' + encodeURIComponent(sessionId)
-        + (evidenceId ? '?evidence=' + encodeURIComponent(evidenceId) : ''), {signal: controller.signal, cache:'no-store'});
-    return request
+    const url = '/api/session/' + encodeURIComponent(sessionId)
+      + (evidenceId ? '?evidence=' + encodeURIComponent(evidenceId) : '');
+    async function readDetail(){
+      if (initialDetail) return {ok:true, status:200, json:async () => initialDetail};
+      for (let attempt = 0; ; attempt++) {
+        const response = await reportReadResponse(url, {signal:controller.signal, cache:'no-store'});
+        if (response.status !== 503) return response;
+        const state = await response.json();
+        if (state.state === 'preparing') throw new Error('Session details are refreshing. Retry after refresh completes.');
+        if (state.state !== 'busy') throw new Error('Session details could not be loaded. Please retry.');
+        if (attempt >= 3) throw new Error('Reflect is busy loading other sessions. Please retry.');
+        await new Promise(resolve => window.setTimeout(resolve, 2000));
+        if (controller.signal.aborted) throw new DOMException('Timed out', 'AbortError');
+        if (!dashboardDocumentActive || resolveIndex() !== selectedIdx
+            || requestRevision !== (D._sessionScopeRevision || 0)) return null;
+      }
+    }
+    return readDetail()
       .then(async r => {
-        if (r.status === 503 && (await r.json()).state === 'preparing') {
-          throw new Error('Session details are refreshing. Showing the last completed summary. Retry after refresh completes.');
-        }
+        if (!r) return null;
         if (r.status === 404) {
           const error = new Error('Session not found in captured telemetry.');
           error.name = 'SessionNotFound';
@@ -2394,6 +2454,7 @@ class SessionConversationPlayhead {
         return r.json();
       })
       .then(data => {
+        if (!data) return;
         const idx = resolveIndex();
         if (!dashboardDocumentActive || idx < 0 || requestRevision !== (D._sessionScopeRevision || 0)) return;
         const events = data.events || data.conversation || [];
@@ -2469,7 +2530,14 @@ class SessionConversationPlayhead {
     if (!dashboardDocumentActive || idx !== selectedIdx) return;
     const detail = document.getElementById('sb-detail');
     const scrollTop = detail?.querySelector('.sb-detail-body')?.scrollTop || 0;
-    renderSessionDetail(sessions[idx]);
+    const search = detail?.querySelector('.conversation-search');
+    const selection = search && document.activeElement === search ? [search.selectionStart, search.selectionEnd] : null;
+    renderSessionDetail(sessions[idx], {keepPosition:true});
+    if (selection) {
+      const input = detail.querySelector('.conversation-search');
+      input?.focus({preventScroll:true});
+      input?.setSelectionRange(...selection);
+    }
     const scroller = detail?.querySelector('.sb-detail-body');
     if (scroller) scroller.scrollTop = scrollTop;
   }
@@ -2482,6 +2550,9 @@ class SessionConversationPlayhead {
 
   document.addEventListener('reflect-snapshot-published', event => {
     if (!dashboardDocumentActive) return;
+    // The first status poll establishes the baseline for an already loading link.
+    if (event.detail?.initial && selectedIdx !== null && sessions[selectedIdx]?._loadingDetail
+        && !D._navigationFromCache) return;
     D._sessionScopeRevision = (D._sessionScopeRevision || 0) + 1;
     if (document.getElementById('tab-sessions')?.classList.contains('active')) refreshSessionNavigation();
     if (!document.getElementById('tab-sessions')?.classList.contains('active') || selectedIdx === null) return;

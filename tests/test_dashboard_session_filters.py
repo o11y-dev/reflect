@@ -164,3 +164,14 @@ def test_default_seven_day_sql_scope_counts_activity_before_navigation_paginatio
     explicit = client.get("/api/data?session=cold&range=all").json()
     assert explicit["focused_session_id"] == "cold"
     assert any(row["id"] == "cold" for row in explicit["sessions"])
+
+
+def test_late_navigation_rows_populate_filters_once():
+    _browser(r"""
+vm.runInContext(input.initialize+'globalThis.addFilters=addSessionFilters;})();',context);
+const rows=[{agent:'claude',primary_model:'a'},{agent:'cursor',primary_model:'b'}];
+context.addFilters(rows);
+context.addFilters(rows);
+assert.deepEqual(elements.get('sb-agent-pills').children.map(p=>p.dataset.agent),['claude','cursor']);
+assert.deepEqual(elements.get('filter-model').children.map(o=>o.value),['a','b']);
+""")

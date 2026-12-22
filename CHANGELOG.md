@@ -122,6 +122,8 @@
 
 - Recheck overlapping executions without rebuilding unchanged sessions when a source needs full repair. After a successful skills sync, defer an overdue automatic refresh by one interval while keeping manual jobs available.
 
+- Keep Sessions responsive during navigation, scrolling and search. Preserve the filtered list when switching conversations, retry busy reads, and keep background updates from moving the reader.
+
 - Open linked sessions while the filtered dashboard loads, use indexed timestamps to check overlapping activity, and distinguish slow or failed requests from empty conversations.
 
 - Avoid rereading merged tool calls during session-wide skill checks and skip shell parsing for commands that cannot read a skill file.

@@ -259,12 +259,14 @@
   overflow:hidden;
 }
 .sb-detail-header{
+  max-height:32%;
+  overflow:auto;
   padding:16px 18px;
   border-bottom:1px solid var(--glass-border);
   flex-shrink:0;
 }
 .sb-detail-header-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
-.sb-detail-title{margin:0;font-size:18px;overflow-wrap:anywhere}
+.sb-detail-title{margin:0;font-size:18px;overflow-wrap:anywhere;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .sb-detail-sid{
   margin-bottom:8px;
   font-family:'SF Mono',ui-monospace,monospace;
