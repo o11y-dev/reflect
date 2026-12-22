@@ -38,7 +38,7 @@ const params = new URLSearchParams('agents=cursor&session=one');
 const sessions = [{id:'short-one', full_id:'one'}, {id:'short-two', full_id:'two'}];
 const response = (status, body) => ({status, ok:status === 200, json:async () => body});
 const context = {
-  refreshSessionNavigation:async()=>{},
+  refreshSessionNavigation:async()=>{},addSessionFilters:()=>{},
   sessions, selectedIdx:0, dashboardSelectedSessionId:'one', AbortController,AbortSignal,URL,dashboardDocumentActive:true,
   currentParams:()=>params,listEl,listView:{hidden:false,setAttribute:()=>{}},detailView,returnButton:defaultElement,listHead:{},
   initialSessionId:'one',readFilters:()=>({range:'7d'}),sessionIndex:id=>sessions.findIndex(item=>item.full_id===id || item.id===id),
@@ -488,7 +488,7 @@ assert.equal(Object.hasOwn(events[2],'invocation'),false);
 const group = context.renderActivityGroup({},events,0,0);
 assert.match(group,/2 calls · 3 events · lookup, historical/);
 assert.match(group,/companion/);
-assert.match(context.renderConversationCasefile({},events,'',''),/>2<\/span> tool calls/);
+assert.match(context.renderConversationCasefile({},events,''),/>2<\/span> tool calls/);
 """, renderer=renderer)
 
 
@@ -683,3 +683,76 @@ assert.equal(sessions[0]._fullLoaded, true);
 assert.equal(sessions[0].conversation.length, 1);
 assert.ok(timers.some(t => t.ms <= 90000), 'slow requests still need a deadline');
 """)
+
+
+def test_first_status_poll_keeps_active_link_and_busy_read_recovers():
+    _run_browser_contract(r"""
+let calls = 0, resume;
+context.window.setTimeout = (fn, ms) => {if (ms === 2000) resume=fn; return 42;};
+context.fetch = async () => ++calls === 1
+  ? response(503,{state:'busy',reason:'reading'})
+  : response(200,{conversation:[{type:'response',preview:'Ready'}]});
+const request = context.tryLoadFullDetail('one',null);
+listeners.get('reflect-snapshot-published')({detail:{initial:true},preventDefault:()=>{}});
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(calls,1);
+assert.ok(!sessions[0]._refreshDetailAfterLoad);
+resume();
+await request;
+assert.equal(calls,2);
+assert.equal(sessions[0].conversation[0].preview,'Ready');
+assert.equal(rendered.length,1);
+""")
+
+
+def test_switching_from_sidebar_keeps_one_history_entry_for_the_reader():
+    _run_browser_contract(r"""
+context.publishedNavigationUrl='same';
+context.navigationUrl=()=> 'same';
+context.navigationState='';
+const history=[];
+context.updateUrlParams=(fn,options)=>{fn(params);history.push(options.mode);};
+context.window.matchMedia=()=>({matches:false});
+context.document.querySelector=()=>null;
+context.openSession('one');
+context.openSession('two');
+assert.deepEqual(history,['push','replace']);
+assert.equal(params.get('agents'),'cursor');
+assert.equal(params.get('session'),'two');
+assert.equal(params.get('range'),'7d');
+""")
+
+
+def test_playhead_scroll_work_is_bounded_to_visible_rows():
+    source = Path('src/reflect/frontend/js_sessions.js').read_text()
+    playhead = source[source.index('class SessionConversationPlayhead'):source.index('(function initSessionBrowser')]
+    _run_browser_contract(r"""
+let observe, disconnected=false, measured=0, changed=0;
+context.IntersectionObserver=class{
+  constructor(callback){observe=callback;}
+  observe(){}
+  disconnect(){disconnected=true;}
+};
+const classes={add(){changed++;},remove(){changed++;}};
+const rows=Array.from({length:1400},(_,i)=>({
+  dataset:{conversationEventIndex:String(i)},classList:classes,
+  getBoundingClientRect(){measured++;return {top:i-700,bottom:i-699,height:1};},
+}));
+const points=rows.map(row=>({dataset:{timelineEventIndex:row.dataset.conversationEventIndex},
+  classList:classes,addEventListener(){}}));
+const slider={style:{setProperty(){}},dataset:{},setAttribute(){},querySelector:()=>({}),addEventListener(){}};
+const track={querySelectorAll:()=>points,addEventListener(){}};
+context.panel={querySelector:key=>key.endsWith('track')?track:slider};
+context.scroller={querySelectorAll:()=>rows,addEventListener(){},
+  getBoundingClientRect:()=>({top:0,bottom:8,height:8})};
+vm.runInContext(input.playhead+'; globalThis.reader=new SessionConversationPlayhead(panel,{scroller});',context);
+assert.equal(context.reader.mount(),true);
+observe(rows.slice(700,708).map(target=>({target,isIntersecting:true})));
+changed=0;
+context.reader.syncFromConversation();
+assert.equal(measured,8);
+assert.equal(changed,4);
+assert.equal(context.reader.selectedPointIndex,703);
+context.reader.destroy();
+assert.equal(disconnected,true);
+""", playhead=playhead)

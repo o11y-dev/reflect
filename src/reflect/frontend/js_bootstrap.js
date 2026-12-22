@@ -267,9 +267,10 @@ async function pollPreparationStatus(){
     const revision = payload.publication
       ? `${payload.publication.generation}:${payload.user_state_revision || 0}` : null;
     if (revision && revision !== lastPublishedRevision) {
+      const initial = lastPublishedRevision === null;
       lastPublishedRevision = revision;
       document.dispatchEvent(new CustomEvent('reflect-snapshot-published', {
-        cancelable:true, detail:{completion:payload.publication.completed_at, profile:'snapshot', revision},
+        cancelable:true, detail:{completion:payload.publication.completed_at, profile:'snapshot', revision, initial},
       }));
     }
     document.dispatchEvent(new CustomEvent('reflect-status-polled', {detail:payload}));

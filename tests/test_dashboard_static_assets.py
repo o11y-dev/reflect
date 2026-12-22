@@ -214,7 +214,8 @@ def test_dashboard_session_filters_use_server_scoped_sql_payloads(path: Path):
 def test_dashboard_html_builds_agent_filters_from_data_without_allowlist(path: Path):
     text = path.read_text(encoding="utf-8")
 
-    assert "const agentNames = [...agentSet].sort((a,b) => a.localeCompare(b));" in text
+    assert "addSessionFilters(payload.sessions || [])" in text
+    assert "for (const agent of [...availableAgents].sort())" in text
     assert "preferredAgents" not in text
     assert "AGENT_COLORS" not in text
     assert "function colorForAgent(agent)" in text
