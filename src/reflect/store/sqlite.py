@@ -12,6 +12,11 @@ from functools import wraps
 from pathlib import Path
 from uuid import uuid4
 
+# Match the scalar expression in idx_steps_measurement_times (migration 073).
+STEP_METADATA_SQL = """CAST(json_object('gen_ai.client.turn_id',json_extract(st.raw_attrs_json, '$."gen_ai.client.turn_id"'),
+              'gen_ai.client.generation_id',json_extract(st.raw_attrs_json, '$."gen_ai.client.generation_id"'),
+              'gen_ai.client.hook.event',json_extract(st.raw_attrs_json, '$."gen_ai.client.hook.event"')) AS TEXT)"""
+
 DEFAULT_BUSY_TIMEOUT_MS = 30000
 DEFAULT_WAL_AUTOCHECKPOINT = 1000
 DEFAULT_BACKUP_PAGES_PER_STEP = 2048

@@ -26,6 +26,7 @@ USER_TABLES = frozenset({
 REVIEW_CONTEXT_TABLES = frozenset({'rule_definitions', 'task_archetypes', 'observations', 'workflow_candidates', 'improvement_events',
                                    'observation_evidence', 'observation_sessions'})
 CUTOVER_KEY = 'user_state_cutover_v1'
+CONTEXT_SCHEMA_VERSION = 71
 
 
 def _quoted(name: str) -> str:
@@ -83,6 +84,18 @@ class UserStateMigration:
     def __init__(self, db_path: Path, state: UserStateStore):
         self.db_path = Path(db_path)
         self.state = state
+
+    @classmethod
+    def upgrade_attached(cls, source: sqlite3.Connection) -> None:
+        """Upgrade an existing action store while the report owns the preparation lock."""
+        paths = {row[1]: row[2] for row in source.execute('PRAGMA database_list')}
+        if 'user_state' not in paths:
+            return  # Initial cutover still requires a completed report.
+        version = source.execute(
+            "SELECT value FROM user_state.user_state_metadata WHERE key='context_schema_version'"
+        ).fetchone()
+        if version is None or version[0] < CONTEXT_SCHEMA_VERSION:
+            cls(Path(paths['main']), UserStateStore(Path(paths['user_state'])))._mark_ready(source)
 
     def run(self) -> bool:
         with PreparationLock(self.db_path), closing(connect_sqlite(self.db_path, strict_durability=True, attach_user_state=False)) as source:

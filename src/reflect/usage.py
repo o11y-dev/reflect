@@ -10,7 +10,7 @@ from reflect.native_session_titles import read_native_session_titles
 from reflect.schema.base import ReflectModel
 from reflect.session_quality import SessionQualityEvidence, read_session_quality
 from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
-from reflect.store.sqlite import snapshot_incomplete
+from reflect.store.sqlite import STEP_METADATA_SQL, snapshot_incomplete
 from reflect.usage_facts import UsageCounts
 from reflect.views.measurements import MeasurementView, build_measurements
 from reflect.views.sessions import session_first_prompts
@@ -350,9 +350,7 @@ class UsageService:
           WHERE {where_sql}
         ), scoped_steps AS {materialized}(
           SELECT st.id, st.session_id, st.started_at, st.type, st.summary,
-            CAST(json_object('gen_ai.client.turn_id',json_extract(st.raw_attrs_json, '$."gen_ai.client.turn_id"'),
-              'gen_ai.client.generation_id',json_extract(st.raw_attrs_json, '$."gen_ai.client.generation_id"'),
-              'gen_ai.client.hook.event',json_extract(st.raw_attrs_json, '$."gen_ai.client.hook.event"')) AS TEXT) AS raw_attrs_json
+            {STEP_METADATA_SQL} AS raw_attrs_json
           FROM {step_source}
           WHERE 1=1 {step_filter}
         )

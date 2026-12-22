@@ -421,6 +421,28 @@ def test_composed_read_pins_evidence_and_user_state(prepared_actions):
         assert contract in context.review_state.dismissed_contracts
 
 
+def test_report_refresh_upgrades_existing_review_context_before_skill_sync(prepared_actions, monkeypatch):
+    from reflect.preparation_pipeline import prepare_sql_report_db
+    from reflect.store.sqlite import connect_sqlite
+
+    path, state, *_ = prepared_actions
+    monkeypatch.setattr("reflect.pricing._fetch_json_url", lambda *args, **kwargs: {})
+    state.dismiss("saved-contract")
+    with closing(connect_sqlite(state.path)) as conn:
+        for table in ("observations", "workflow_candidates"):
+            conn.execute(f"ALTER TABLE {table} RENAME COLUMN rule_score TO confidence")
+        conn.execute("DELETE FROM user_state_metadata WHERE key='context_schema_version'")
+        conn.commit()
+
+    # A failed refresh may already have committed the main schema migration.
+    prepare_sql_report_db(path, otlp_traces=None)
+    with closing(connect_sqlite(state.path)) as conn:
+        assert conn.execute("SELECT rule_score FROM observations WHERE rule_id='test_rule'").fetchone() == (0.8,)
+        assert conn.execute("SELECT rule_score FROM workflow_candidates").fetchone() is not None
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+    assert state.is_dismissed("saved-contract")
+
+
 def test_registry_sync_writes_state_separately_from_analysis(prepared_actions):
     from reflect.improvements.skills import SkillRegistryService
     from reflect.store.sqlite import connect_sqlite

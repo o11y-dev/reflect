@@ -73,8 +73,8 @@ class ImprovementService:
         self.workflows = WorkflowService(conn)
         self.measurements = MeasurementService(conn)
         self.loops = LoopService(conn, initialize_schema=False)
-        self.skills = SkillRegistryService(conn, initialize_schema=False)
-        self.execution_units = ExecutionUnitService(conn)
+        self.skills = SkillRegistryService(conn, initialize_schema=False, progress=progress)
+        self.execution_units = ExecutionUnitService(conn, progress=progress)
         self.archetypes = TaskArchetypeService(conn)
         self.adherence = WorkflowAdherenceService(conn)
         self.timings: dict[str, float] = {}
