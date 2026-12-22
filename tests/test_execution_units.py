@@ -597,3 +597,25 @@ def test_boundary_detection_decodes_each_step_once(monkeypatch):
         assert decoded == [raw, synthetic]
     finally:
         conn.close()
+
+
+def test_repeat_refresh_skips_unchanged_assignments_and_reports_progress(tmp_path):
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        migrate(conn)
+        _base(conn)
+        _step(conn, "work", 1, NOW, "Work")
+        messages = []
+        service = ImprovementService(conn, progress=messages.append)
+        service.prepare_workflow_evidence()
+        before = conn.execute("SELECT * FROM execution_unit_steps").fetchall()
+        messages.clear()
+        conn.execute("""CREATE TEMP TRIGGER reject_replay BEFORE INSERT ON execution_unit_steps
+            BEGIN SELECT RAISE(ABORT, 'redundant assignment'); END""")
+        result = service.prepare_workflow_evidence(session_ids={"session"})
+        assert result["assigned_steps"] == 1
+        assert conn.execute("SELECT * FROM execution_unit_steps").fetchall() == before
+        assert any("0/1" in message for message in messages)
+        assert any("1 assigned steps" in message for message in messages)
+    finally:
+        conn.close()

@@ -285,3 +285,19 @@ def test_non_skill_commands_do_not_parse_large_results_for_skill_usage(usage, mo
     projector = SkillUsageProjector(usage[0])
     for name, args in [('exec_command', {'cmd':'git status'}), ('exec', 'text(await tools.exec_command({cmd:"git status"}));')]:
         assert projector.occurrences({'gen_ai.client.tool.input':args}, name, 'ok', '') == []
+
+
+def test_only_skill_evidence_reads_execution_membership(usage):
+    conn, registry, skill, path = usage
+    add_read(conn, path, 1)
+    add_read(conn, path.parent / "notes.txt", 2)
+    queries = []
+    conn.set_trace_callback(queries.append)
+    try:
+        assert registry.sync_usage() == 1
+    finally:
+        conn.set_trace_callback(None)
+    lookups = [sql for sql in queries if "execution_unit_steps" in sql]
+    assert len(lookups) == 1
+    assert "step-codex-1" in lookups[0]
+    assert registry.show(skill.id).usage_occurrences[0].execution_unit_id == "execution-codex-1"

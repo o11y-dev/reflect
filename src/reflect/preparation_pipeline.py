@@ -344,6 +344,7 @@ def prepare_sql_report_db(
     from reflect.store.refresh_plan import RefreshMode, plan_derived_refresh, session_batches
     from reflect.store.rollups import rebuild_rollups, refresh_rollups, rollup_rebuild_pending
     from reflect.store.sqlite import connect_sqlite, mark_snapshot, snapshot_incomplete
+    from reflect.store.user_state_migration import UserStateMigration
     from reflect.store.workspaces import backfill_session_context
     from reflect.task_runs import TaskReportRefreshState
     from reflect.utils import _json_dumps
@@ -376,6 +377,8 @@ def prepare_sql_report_db(
         from reflect.store.evidence_revision import install_evidence_revision_tracking
         install_evidence_revision_tracking(conn)
         conn.commit()  # Inbox drain owns its receipt/projection transaction.
+        # Skill sync writes review context before the backend publishes this report.
+        UserStateMigration.upgrade_attached(conn)
         pending_state = PendingRefreshState(conn)
         checkpoint_initialized = pending_state.initialized()
         window = AnalysisWindow.capture(analysis_days)

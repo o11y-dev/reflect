@@ -5,11 +5,14 @@ import json
 import sqlite3
 from bisect import bisect_right
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any
 
 from reflect.execution_assessment import EditObservation, assess_execution, attrs_dict, edit_paths
+from reflect.store.sqlite import STEP_METADATA_SQL
 from reflect.telemetry_facts import event_time, observed_turn_terminal
 
 # A captured edit without an observed completion can affect later executions.
@@ -263,9 +266,11 @@ class ExecutionUnitService:
         conn: sqlite3.Connection,
         *,
         repository: ExecutionUnitRepository | None = None,
+        progress: Callable[[str], None] = lambda _: None,
     ):
         self.conn = conn
         self.repository = repository or ExecutionUnitRepository(conn)
+        self._progress = progress
         self._workspace_edits: dict[tuple[str, str], _EditIntervalIndex] = {}
         self._workspace_edit_starts: dict[tuple[str, str], str] = {}
 
@@ -540,8 +545,9 @@ class ExecutionUnitService:
         if session[1] or session[2]:
             scope = ('workspace_id', str(session[1])) if session[1] else ('repo_id', str(session[2]))
             earliest = min(boundary.started_at for boundary, _ in boundaries)
-            self._workspace_edit_starts[scope] = earliest
-            self._workspace_edits.pop(scope, None)
+            if scope not in self._workspace_edit_starts or earliest < self._workspace_edit_starts[scope]:
+                self._workspace_edit_starts[scope] = earliest
+                self._workspace_edits.pop(scope, None)
         desired = {}
         for boundary, members in boundaries:
             self.repository.upsert(boundary, session, now=now)
@@ -625,12 +631,12 @@ class ExecutionUnitService:
             "WHERE session_id IN (SELECT session_id FROM reflect_execution_session_scope)"
             if scoped_ids is not None else ""
         )
-        self.changed_unit_ids.update(str(row[0]) for row in self.conn.execute(
+        previous_units = {str(row[0]) for row in self.conn.execute(
             f"SELECT id FROM execution_units {previous_scope}"
-        ))
+        )}
+        self.changed_unit_ids.update(previous_units)
         self.conn.execute(
-            "CREATE TEMP TABLE reflect_previous_execution_steps AS "
-            f"SELECT execution_unit_id, step_id FROM execution_unit_steps {previous_scope}"
+            "CREATE TEMP TABLE reflect_previous_execution_steps(execution_unit_id TEXT, step_id TEXT)"
         )
 
         if scoped_ids is None:
@@ -648,7 +654,12 @@ class ExecutionUnitService:
         explicit_count = 0
         inferred_count = 0
         assigned_steps = 0
-        for session in sessions:
+        next_update = 0.0
+        for completed, session in enumerate(sessions):
+            if monotonic() >= next_update:
+                self._progress(f"Preparing execution evidence · {completed:,}/{len(sessions):,} full sessions "
+                               f"complete · {assigned_steps:,} steps assigned")
+                next_update = monotonic() + 5
             session_id = str(session[0])
             steps = self.conn.execute(
                 """
@@ -668,10 +679,25 @@ class ExecutionUnitService:
                 (session_id,),
             ).fetchall()
             previous_owners = dict(previous_membership)
-            self.changed_membership_step_ids.update(
+            changed = [
                 step for step in previous_owners.keys() | desired_membership.keys()
                 if previous_owners.get(step) != desired_membership.get(step)
-            )
+            ]
+            self.changed_membership_step_ids.update(changed)
+            # Capture only displaced owners. Look up additions too, since a
+            # moved step can reach its destination before its source is visited.
+            if previous_units and changed:
+                owner_scope = (
+                    "AND member.session_id IN (SELECT session_id FROM reflect_execution_session_scope)"
+                    if scoped_ids is not None else ""
+                )
+                self.conn.execute(
+                    f"""INSERT INTO reflect_previous_execution_steps
+                        SELECT member.execution_unit_id, member.step_id
+                        FROM json_each(?) changed CROSS JOIN execution_unit_steps member
+                          ON member.step_id = changed.value
+                        WHERE 1=1 {owner_scope}""", (json.dumps(changed),),
+                )
             # Assessments below must never read stale ownership from an earlier
             # boundary. Retain unchanged rows, including their original timestamp.
             self.conn.executemany(
@@ -688,13 +714,18 @@ class ExecutionUnitService:
             for boundary, step_ids in boundaries:
                 self.changed_unit_ids.add(boundary.id)
                 self.repository.upsert(boundary, session, now=now)
-                self.repository.assign_steps(boundary.id, session_id, step_ids, now=now)
+                additions = [step for step in step_ids if previous_owners.get(step) != boundary.id]
+                if additions:
+                    self.repository.assign_steps(boundary.id, session_id, additions, now=now)
                 assigned_steps += len(step_ids)
                 explicit_count += int(boundary.source == "native_turn")
                 inferred_count += int(boundary.source != "native_turn")
                 self._assess(boundary, session)
             self._link_reports(session_id, boundaries, now=now)
 
+        if sessions:
+            self._progress(f"Finalizing execution evidence for {len(sessions):,} full sessions "
+                           f"and {assigned_steps:,} assigned steps...")
         eligibility_scope = (
             "WHERE session_id IN (SELECT session_id FROM reflect_execution_session_scope)"
             if scoped_ids is not None
@@ -860,7 +891,7 @@ class ExecutionUnitService:
                          ON st.session_id = s.id
                        WHERE s.{scope[0]} = ?
                          AND COALESCE(st.ended_at, st.started_at) >= ?
-                         AND lower(json_extract(st.raw_attrs_json, '$."gen_ai.client.hook.event"'))
+                         AND lower(json_extract({STEP_METADATA_SQL}, '$."gen_ai.client.hook.event"'))
                              IN ('afterfileedit', 'after_file_edit', 'postfileedit')""", (scope[1], earliest),
                 )
                 for raw, at, step_id in file_events:

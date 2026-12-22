@@ -5,9 +5,10 @@ import hashlib
 import json
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from time import monotonic
 
 from reflect.store.sqlite import id_scope
 from reflect.telemetry_facts import extract_skill_names_from_text, first_attr
@@ -74,7 +75,8 @@ def unresolved_skill_invocations(
 class SkillUsageProjector:
     """Resolve captured identities using one refresh-local registry inventory."""
 
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, *, progress: Callable[[str], None] = lambda _: None):
+        self._progress = progress
         self.conn = conn
         self.skills = {str(row[0]): str(row[1]) for row in conn.execute("SELECT id,slug FROM skills")}
         self.names: dict[str, set[str]] = defaultdict(set)
@@ -179,24 +181,30 @@ class SkillUsageProjector:
         rows = self.conn.execute(f"""
             SELECT st.id, st.session_id, COALESCE(st.started_at,st.created_at), st.raw_attrs_json,
                    tc.id, tc.tool_name, tc.status, tc.raw_attrs_json, tc.input_preview_redacted,
-                   w.root_path, eus.execution_unit_id, tc.output_preview_redacted
+                   w.root_path, tc.output_preview_redacted
             FROM steps st
             JOIN sessions s ON s.id=st.session_id
             LEFT JOIN workspaces w ON w.id=s.workspace_id
             LEFT JOIN tool_calls tc INDEXED BY idx_tool_calls_step
               ON tc.step_id=st.id AND tc.session_id=st.session_id
-            LEFT JOIN execution_unit_steps eus ON eus.step_id=st.id AND eus.session_id=st.session_id
             {where}
         """, params)
         seen: set[str] = set()
+        # Only a precise replay needs individual IDs for retraction. Session
+        # replay reconciles by session even if the source step was deleted.
         reconciled_steps = set(step_ids or ())
         count = 0
-        for step_id, session_id, at, raw, tool_id, name, status, tool_raw, preview, workspace, execution_id, output in rows:
-            reconciled_steps.add(step_id)
+        next_update = monotonic() + 5
+        for scanned, row in enumerate(rows, 1):
+            if scanned % 1000 == 0 and monotonic() >= next_update:
+                self._progress(f"Checking skill usage · {scanned:,} records scanned · {count:,} references found")
+                next_update = monotonic() + 5
+            step_id, session_id, at, raw, tool_id, name, status, tool_raw, preview, workspace, output = row
+            attrs = _dict(raw)
             if tool_id is None:
                 from reflect.store.normalize import _logical_tool_call_id
 
-                logical_id = _logical_tool_call_id(_dict(raw), '')
+                logical_id = _logical_tool_call_id(attrs, '')
                 if logical_id:
                     # A result and its dispatch may have distinct canonical
                     # steps. Read their one merged call through the identity
@@ -204,21 +212,32 @@ class SkillUsageProjector:
                     canonical = self.conn.execute("""
                         SELECT owner.id,COALESCE(owner.started_at,owner.created_at),owner.raw_attrs_json,
                                tc.id,tc.tool_name,tc.status,tc.raw_attrs_json,tc.input_preview_redacted,
-                               eus.execution_unit_id,tc.output_preview_redacted
+                               tc.output_preview_redacted
                         FROM tool_calls tc JOIN steps owner ON owner.id=tc.step_id
-                        LEFT JOIN execution_unit_steps eus ON eus.step_id=owner.id AND eus.session_id=tc.session_id
                         WHERE tc.session_id=? AND tc.logical_call_id=?
                           AND tc.logical_call_id IS NOT NULL AND tc.logical_call_id<>''
                     """, (session_id, logical_id)).fetchone()
                     if canonical:
-                        step_id, at, raw, tool_id, name, status, tool_raw, preview, execution_id, output = canonical
-                        reconciled_steps.add(step_id)
-            attrs = {**_dict(raw), **_dict(tool_raw)}
+                        step_id, at, raw, tool_id, name, status, tool_raw, preview, output = canonical
+                        attrs = _dict(raw)
+                        if step_ids is not None:
+                            reconciled_steps.add(step_id)
+            if tool_raw:
+                attrs.update(_dict(tool_raw))
             if preview and not attrs.get("gen_ai.client.tool.input"):
                 attrs["gen_ai.client.tool.input"] = preview
             if output and not attrs.get("gen_ai.client.tool.output"):
                 attrs["gen_ai.client.tool.output"] = output
-            for occurrence in self.occurrences(attrs, name or "", status or "unknown", workspace or ""):
+            occurrences = self.occurrences(attrs, name or "", status or "unknown", workspace or "")
+            if not occurrences:
+                continue
+            # Only rows that produce evidence need a membership lookup.
+            owner = self.conn.execute(
+                "SELECT execution_unit_id FROM execution_unit_steps WHERE step_id=? AND session_id=?",
+                (step_id, session_id),
+            ).fetchone()
+            execution_id = owner[0] if owner else None
+            for occurrence in occurrences:
                 source_id = f"{step_id}:{tool_id or 'step'}:{occurrence.relationship}"
                 if occurrence.invocation_index is not None:
                     source_id += f":invocation:{occurrence.invocation_index}"

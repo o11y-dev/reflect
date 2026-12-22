@@ -120,6 +120,12 @@
 
 ### Fixed
 
+- Report progress while checking skill usage and look up execution ownership only for records that produce skill evidence. Avoid retaining every step ID during session-wide refreshes.
+
+- Show session and step counts during execution evidence refresh. Skip unchanged step assignments and reuse indexed hook metadata when checking workspace edits.
+
+- Upgrade saved review data before syncing skills so refresh can finish after the rename from `confidence` to `rule_score`.
+
 - Allow the pending event index migration to run again when the index already exists.
 
 - Normalize large telemetry backlogs in timestamp order without sorting the remaining events for every batch.

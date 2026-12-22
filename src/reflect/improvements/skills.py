@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
@@ -60,7 +60,9 @@ def _normalize_slug(value: str) -> str:
 class SkillRegistryService:
     """Durable skill identity, version, evidence, installation, and usage registry."""
 
-    def __init__(self, conn: sqlite3.Connection, *, initialize_schema: bool = True):
+    def __init__(self, conn: sqlite3.Connection, *, initialize_schema: bool = True,
+                 progress: Callable[[str], None] = lambda _: None):
+        self._progress = progress
         self.conn = conn
         self._registry_connection = None
         attached = {row[1]: row[2] for row in conn.execute('PRAGMA database_list')}
@@ -134,10 +136,13 @@ class SkillRegistryService:
         usage_step_ids: set[str] | None = None,
     ) -> dict[str, int]:
         workflow_result = self.sync_workflow_candidates()
+        self._progress("Finding skill files referenced by captured calls...")
         captured_paths = self._captured_skill_paths(
             scope=usage_scope if usage_scope is not None else scope, step_ids=usage_step_ids)
         filesystem_result = self.sync_paths([*scan_paths, *captured_paths])
+        self._progress("Checking skill usage...")
         usage = self.sync_usage(scope=usage_scope if usage_scope is not None else scope, step_ids=usage_step_ids)
+        self._progress("Updating skill impact measurements...")
         measurements = self.sync_measurements()
         if commit:
             self.conn.commit()
@@ -343,7 +348,7 @@ class SkillRegistryService:
         from reflect.improvements.skill_usage import SkillUsageProjector
 
         scope = scope or AnalysisScope()
-        return SkillUsageProjector(self.conn).refresh(
+        return SkillUsageProjector(self.conn, progress=self._progress).refresh(
             session_ids=scope.session_ids, step_ids=step_ids, now=utc_now(),
         )
 
