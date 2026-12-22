@@ -182,8 +182,9 @@ def test_report_before_telemetry_does_not_rebuild_existing_history(report):
         assert observed_usage(conn) == (30, 3)
 
 
+@pytest.mark.parametrize("broad", [False, True])
 @pytest.mark.parametrize("already_pending", [False, True])
-def test_consumer_reassessment_is_checkpointed_and_retry_repairs_full_peer(report, monkeypatch, already_pending):
+def test_consumer_reassessment_is_checkpointed_and_retry_repairs_full_peer(report, monkeypatch, already_pending, broad):
     from reflect.store.pending_refresh import PendingRefreshState
 
     db, spans = report
@@ -194,7 +195,10 @@ def test_consumer_reassessment_is_checkpointed_and_retry_repairs_full_peer(repor
         source = conn.execute("SELECT id FROM steps WHERE session_id='a'").fetchone()[0]
         consumer = conn.execute("SELECT id FROM execution_units WHERE session_id='b' AND eligible=1").fetchone()[0]
         pending = PendingRefreshState(conn)
-        pending.mark_steps("a", {source}, phases=("improvements",))
+        if broad:
+            pending.mark({"a"}, phases=("improvements",))
+        else:
+            pending.mark_steps("a", {source}, phases=("improvements",))
         if already_pending:
             pending.mark({"b"}, phases=("improvements",))
         conn.commit()

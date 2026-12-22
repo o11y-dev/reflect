@@ -284,7 +284,8 @@ class ExecutionUnitService:
         Precise changes use their observed intervals and prior owner intervals.
         Missing ownership or broad repairs fall back to the selected session's
         complete bounds. The optional collector contains only bounded consumer
-        units outside the requested sessions; broad scopes leave it empty.
+        units outside the requested sessions. A broad source interval can
+        overlap more consumers without changing their step ownership.
         Detector cohorts remain a separate caller-owned scope.
         """
         if consumer_unit_ids is not None:
@@ -384,7 +385,7 @@ class ExecutionUnitService:
                     (value, end, start),
                 ):
                     affected.add(str(peer_session))
-                    if consumer_unit_ids is not None and not full_sessions and peer_session not in selected:
+                    if consumer_unit_ids is not None and peer_session not in selected:
                         consumer_unit_ids.setdefault(str(peer_session), set()).add(str(unit_id))
         return affected
 
@@ -422,6 +423,10 @@ class ExecutionUnitService:
                     continue
                 consumers.extend((row, session) for row in rows)
                 derived_sessions.remove(session_id)
+        # Source and consumer assessments read the same canonical edits.
+        # Include earlier consumer starts before any workspace is scanned.
+        for row, session in consumers:
+            self._include_edit_window(session[1], session[2], str(row[4]))
         self.rederived_session_ids = derived_sessions
         totals = {"execution_units": 0, "explicit": 0, "inferred": 0, "assigned_steps": 0}
         if derived_sessions is None or step_scope is None:
@@ -445,23 +450,26 @@ class ExecutionUnitService:
                 for key in totals:
                     totals[key] += repaired[key]
         self._reassess_consumers(consumers)
+        self._workspace_edits.clear()
         if reassess_unit_ids is not None:
             totals["reassessed_execution_units"] = len(self.reassessed_unit_ids)
         self.conn.commit()
         return totals
 
+    def _include_edit_window(self, workspace_id: str | None, repo_id: str | None, start: str) -> None:
+        if not (workspace_id or repo_id):
+            return
+        scope = ("workspace_id", str(workspace_id)) if workspace_id else ("repo_id", str(repo_id))
+        if scope not in self._workspace_edit_starts or start < self._workspace_edit_starts[scope]:
+            self._workspace_edit_starts[scope] = start
+            self._workspace_edits.pop(scope, None)
+
     def _reassess_consumers(self, consumers) -> None:
-        # Source repair may have cached edits from a later start. Seed all stable
-        # consumer intervals before any assessment and read fresh canonical edits.
-        self._workspace_edits.clear()
-        self._workspace_edit_starts.clear()
-        for row, session in consumers:
-            if session[1] or session[2]:
-                scope = ("workspace_id", str(session[1])) if session[1] else ("repo_id", str(session[2]))
-                self._workspace_edit_starts[scope] = min(
-                    self._workspace_edit_starts.get(scope, str(row[4])), str(row[4]),
-                )
-        for row, session in consumers:
+        next_update = 0.0
+        for completed, (row, session) in enumerate(consumers):
+            if monotonic() >= next_update:
+                self._progress(f"Checking overlapping executions · {completed:,}/{len(consumers):,} complete")
+                next_update = monotonic() + 5
             metadata = attrs_dict(row[7])
             boundary = ExecutionBoundary(
                 id=str(row[0]), session_id=str(row[1]), source=str(row[2]), rule_score=float(row[3]),
@@ -542,12 +550,8 @@ class ExecutionUnitService:
         for unit in affected:
             self.conn.execute('DELETE FROM execution_unit_steps WHERE execution_unit_id=?', (unit,))
             self.conn.execute('UPDATE execution_units SET eligible=0,updated_at=? WHERE id=?', (now, unit))
-        if session[1] or session[2]:
-            scope = ('workspace_id', str(session[1])) if session[1] else ('repo_id', str(session[2]))
-            earliest = min(boundary.started_at for boundary, _ in boundaries)
-            if scope not in self._workspace_edit_starts or earliest < self._workspace_edit_starts[scope]:
-                self._workspace_edit_starts[scope] = earliest
-                self._workspace_edits.pop(scope, None)
+        if boundaries:
+            self._include_edit_window(session[1], session[2], min(boundary.started_at for boundary, _ in boundaries))
         desired = {}
         for boundary, members in boundaries:
             self.repository.upsert(boundary, session, now=now)
@@ -592,8 +596,6 @@ class ExecutionUnitService:
                 "assigned_steps": 0,
             }
         now = datetime.now(UTC).isoformat()
-        self._workspace_edits.clear()
-        self._workspace_edit_starts.clear()
         self._prepare_scope(scoped_ids)
         scope_join = (
             "JOIN reflect_execution_session_scope scope "
@@ -620,10 +622,7 @@ class ExecutionUnitService:
                   ON st.session_id = sessions.id
                 GROUP BY sessions.workspace_id, sessions.repo_id"""
         ):
-            scope = ("workspace_id", str(workspace_id)) if workspace_id else ("repo_id", str(repo_id))
-            if workspace_id or repo_id:
-                previous = self._workspace_edit_starts.get(scope, str(started_at))
-                self._workspace_edit_starts[scope] = min(previous, str(started_at))
+            self._include_edit_window(workspace_id, repo_id, str(started_at))
         prompt_steps = self._prompt_steps(scoped=scoped_ids is not None)
 
         self.conn.execute("DROP TABLE IF EXISTS temp.reflect_previous_execution_steps")
