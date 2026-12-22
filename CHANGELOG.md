@@ -120,6 +120,8 @@
 
 ### Fixed
 
+- Avoid rereading merged tool calls during session-wide skill checks and skip shell parsing for commands that cannot read a skill file.
+
 - Report progress while checking skill usage and look up execution ownership only for records that produce skill evidence. Avoid retaining every step ID during session-wide refreshes.
 
 - Show session and step counts during execution evidence refresh. Skip unchanged step assignments and reuse indexed hook metadata when checking workspace edits.

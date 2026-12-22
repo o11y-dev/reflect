@@ -301,3 +301,17 @@ def test_only_skill_evidence_reads_execution_membership(usage):
     assert len(lookups) == 1
     assert "step-codex-1" in lookups[0]
     assert registry.show(skill.id).usage_occurrences[0].execution_unit_id == "execution-codex-1"
+
+
+def test_full_scan_keeps_standalone_evidence_but_skips_merged_results(usage):
+    conn, registry, skill, path = usage
+    add_read(conn, path, 1)
+    conn.execute("UPDATE tool_calls SET logical_call_id='merged'")
+    for seq, identity in enumerate(("merged", "standalone"), 2):
+        conn.execute("""INSERT INTO steps(id,session_id,seq,type,started_at,status,raw_attrs_json,created_at,updated_at)
+            VALUES (?,'s-codex',?,'tool_call',?,'ok',?,?,?)""",
+            (identity, seq, NOW, json.dumps({"tool.call_id": identity, "skill.id": skill.id}), NOW, NOW))
+    assert registry.sync_usage() == 2
+    assert {item.evidence["step_id"] for item in registry.show(skill.id).usage_occurrences} == {
+        "step-codex-1", "standalone",
+    }

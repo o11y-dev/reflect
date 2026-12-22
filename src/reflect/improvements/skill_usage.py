@@ -164,6 +164,8 @@ class SkillUsageProjector:
                                 "inferred" if relationship == "mentioned" else "observed", path or None)]
 
     def refresh(self, *, session_ids: set[str] | None, step_ids: set[str] | None, now: str) -> int:
+        from reflect.store.normalize import _logical_tool_call_id
+
         if session_ids == set() or step_ids == set():
             return 0
         clauses, params = [], []
@@ -201,9 +203,7 @@ class SkillUsageProjector:
                 next_update = monotonic() + 5
             step_id, session_id, at, raw, tool_id, name, status, tool_raw, preview, workspace, output = row
             attrs = _dict(raw)
-            if tool_id is None:
-                from reflect.store.normalize import _logical_tool_call_id
-
+            if tool_id is None and step_ids is not None:
                 logical_id = _logical_tool_call_id(attrs, '')
                 if logical_id:
                     # A result and its dispatch may have distinct canonical
@@ -220,8 +220,7 @@ class SkillUsageProjector:
                     if canonical:
                         step_id, at, raw, tool_id, name, status, tool_raw, preview, output = canonical
                         attrs = _dict(raw)
-                        if step_ids is not None:
-                            reconciled_steps.add(step_id)
+                        reconciled_steps.add(step_id)
             if tool_raw:
                 attrs.update(_dict(tool_raw))
             if preview and not attrs.get("gen_ai.client.tool.input"):
@@ -231,6 +230,15 @@ class SkillUsageProjector:
             occurrences = self.occurrences(attrs, name or "", status or "unknown", workspace or "")
             if not occurrences:
                 continue
+            if tool_id is None and step_ids is None:
+                # The session scan already visits every merged call. Only
+                # standalone evidence needs checking for a duplicate result.
+                logical_id = _logical_tool_call_id(attrs, '')
+                if logical_id and self.conn.execute("""
+                    SELECT 1 FROM tool_calls WHERE session_id=? AND logical_call_id=?
+                      AND logical_call_id IS NOT NULL AND logical_call_id<>''
+                """, (session_id, logical_id)).fetchone():
+                    continue
             # Only rows that produce evidence need a membership lookup.
             owner = self.conn.execute(
                 "SELECT execution_unit_id FROM execution_unit_steps WHERE step_id=? AND session_id=?",

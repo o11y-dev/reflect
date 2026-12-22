@@ -221,6 +221,9 @@ def skill_read_paths(attrs: dict, tool_name: str) -> list[tuple[str, bool]]:
     command = attrs.get('gen_ai.client.command') or attrs.get('command') or attrs.get('shell.command') or payload.get('cmd') or payload.get('command')
     if name not in {'exec', 'exec_command', 'bash', 'shell'} or not isinstance(command, str) or len(command) > 32768 or any(t in command for t in ('<', '>', '$', '`')):
         return []
+    # Shell quoting can split SKILL.md but cannot introduce missing letters.
+    if "SKILL.md" not in command and any(char not in command for char in "SKIL.md"):
+        return []
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n')
         lexer.whitespace = ' \t\r'
