@@ -200,7 +200,7 @@ vm.createContext(context);vm.runInContext(input.loader,context);
     assert result.returncode == 0, result.stderr or result.stdout
 
 
-@pytest.mark.parametrize("case", ["cached", "absent", "filtered", "explore", "explore_filtered"])
+@pytest.mark.parametrize("case", ["cached", "absent", "filtered", "explore", "explore_filtered", "reading"])
 def test_session_link_can_navigate_completed_cache_without_claiming_scoped_totals(case):
     node = shutil.which("node")
     if node is None:
@@ -215,16 +215,14 @@ const params = new URLSearchParams('report=/api/data&tab=sessions&session=select
 if (input.case === 'filtered') params.set('agents', 'codex');
 if (input.case.startsWith('explore')) params.set('tab', 'explore');
 if (input.case === 'explore_filtered') params.set('agents', 'cursor');
-const usesCache = true;
+const reading = input.case === 'reading';
+if (reading) params.set('range', '7d');
 const calls = [];
 const response = (status, body) => ({status, ok:status === 200, json:async () => body});
 const cached = {focused_session_id:'', sessions:[{full_id:input.case === 'absent' ? 'other' : 'selected'}],
   measurements:{totals:{input_tokens:500}}};
-const scoped = {focused_session_id:'selected', sessions:[{full_id:'selected'}],
-  measurements:{totals:{input_tokens:7}}};
-const queue = [response(503, {state:'preparing'})];
-if (usesCache || input.case === 'absent') queue.push(response(200, cached));
-if (!usesCache) queue.push(response(200, {preparation:{state:'running'}}), response(200, scoped));
+const queue = [response(503, {state:'preparing', reason:reading ? 'reading' : ''})];
+if (!reading) queue.push(response(200, cached));
 const context = {
   URL, URLSearchParams, AbortController, dashboardDocumentActive:true,
   window:{location:{search:'?'+params, href:'http://localhost/?'+params},
@@ -237,7 +235,13 @@ const context = {
 vm.createContext(context); vm.runInContext(input.loader, context);
 (async()=>{
   const result = await context.loadDashboardData();
-  if (usesCache) {
+  if (reading) {
+    assert.equal(result._unpublishedNavigation, true);
+    assert.equal(result.sessions.length, 0);
+    assert.equal(params.get('session'), 'selected');
+    assert.equal(params.get('range'), '7d');
+    assert.deepEqual(calls, ['/api/data?session=selected']);
+  } else {
     assert.equal(result, cached);
     assert.equal(result.focused_session_id, '');
     assert.equal(params.get('tab'), input.case.startsWith('explore') ? 'explore' : 'sessions');
@@ -245,10 +249,6 @@ vm.createContext(context); vm.runInContext(input.loader, context);
     assert.equal(result._unfilteredNavigation, true);
     assert.equal(params.get('session'), 'selected');
     assert.deepEqual(calls, ['/api/data?session=selected', 'http://localhost/api/data']);
-  } else {
-    assert.equal(result, scoped);
-    assert.equal(result.measurements.totals.input_tokens, 7);
-    if (input.case !== 'absent') assert.ok(!calls.includes('http://localhost/api/data'));
   }
   assert.equal(queue.length, 0);
 })().catch(error=>{console.error(error);process.exitCode=1;});

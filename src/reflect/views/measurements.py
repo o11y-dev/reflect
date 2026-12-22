@@ -364,8 +364,8 @@ def build_measurements(
     durations = conn.execute(f"""
         WITH timed AS (
           SELECT session_id,julianday(started_at) AS a,julianday(ended_at) AS b
-          FROM steps WHERE {clause}
-            AND COALESCE(json_extract(raw_attrs_json,'$.\"reflect.time.provenance\"'),'observed') NOT IN ('synthetic','inferred')
+          FROM steps INDEXED BY idx_steps_measurement_times WHERE {clause}
+            AND CAST(COALESCE(json_extract(raw_attrs_json,'$.\"reflect.time.provenance\"'),'observed') AS TEXT) NOT IN ('synthetic','inferred')
         ), event_times AS (
           SELECT session_id,a AS at FROM timed UNION ALL SELECT session_id,b FROM timed
         ) SELECT session_id,MIN(at),MAX(at) FROM event_times
@@ -434,6 +434,29 @@ def build_measurements(
                 remaining.append((begin, stop, turn))
         return remaining
 
+    # A single observed event inside a gap disproves idle time. Probe the
+    # time index first for detail reads. Verify exact timestamps in Python
+    # because julianday rounds sub-millisecond boundaries. A miss still needs
+    # the full overlap check for work that began before the gap.
+    if len(ids) == 1 and 0 < len(idle_gaps) <= 500:
+        def has_activity(begin: datetime, stop: datetime) -> bool:
+            rows = conn.execute("""
+                SELECT started_at, ended_at FROM steps INDEXED BY idx_steps_analysis_start
+                WHERE COALESCE(json_extract(raw_attrs_json,'$."reflect.time.provenance"'),'observed')
+                      NOT IN ('synthetic','inferred')
+                  AND CASE WHEN started_at GLOB '[0-9][0-9][0-9][0-9]-*' THEN julianday(started_at) END
+                      BETWEEN julianday(?) AND julianday(?)
+                  AND julianday(COALESCE(ended_at, started_at)) >= julianday(?)
+                LIMIT 8
+            """, (begin.isoformat(), stop.isoformat(), begin.isoformat()))
+            for began, ended in rows:
+                start_at, end_at = event_time(began), event_time(ended or began)
+                if start_at and end_at and start_at < stop and end_at > begin and end_at >= start_at:
+                    return True
+            return False
+
+        idle_gaps = [gap for gap in idle_gaps if not has_activity(gap[0], gap[1])]
+
     if idle_gaps:
         intervals = paired_intervals()
         bounds = min(a for a, _, _ in idle_gaps), max(b for _, b, _ in idle_gaps)
@@ -441,7 +464,7 @@ def build_measurements(
         # establish activity without loading other sessions' boundary payloads.
         activity = conn.execute("""
             SELECT started_at, ended_at FROM steps INDEXED BY idx_steps_measurement_times
-            WHERE COALESCE(json_extract(raw_attrs_json,'$."reflect.time.provenance"'),'observed')
+            WHERE CAST(COALESCE(json_extract(raw_attrs_json,'$."reflect.time.provenance"'),'observed') AS TEXT)
                   NOT IN ('synthetic','inferred')
               AND julianday(started_at) <= julianday(?)
               AND julianday(COALESCE(ended_at,started_at)) >= julianday(?)
@@ -461,7 +484,7 @@ def build_measurements(
         context_ids = {row[0] for row in conn.execute(f"""
             SELECT session_id FROM steps INDEXED BY idx_steps_measurement_times
             WHERE NOT ({clause}) AND type IN ('conversation_event','lifecycle','llm_call')
-              AND COALESCE(json_extract(raw_attrs_json,'$."reflect.time.provenance"'),'observed')
+              AND CAST(COALESCE(json_extract(raw_attrs_json,'$."reflect.time.provenance"'),'observed') AS TEXT)
                   NOT IN ('synthetic','inferred')
             GROUP BY session_id
             HAVING (MIN(julianday(started_at)) <= julianday(?)

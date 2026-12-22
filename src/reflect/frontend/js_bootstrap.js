@@ -358,6 +358,13 @@ async function loadDashboardData(){
           // A session link can navigate the completed card cache while its
           // richer details refresh. Never reuse global totals as scoped data.
           const sessionId = params.get('session');
+          // A cold report can use the entire startup timeout. Let the sessions
+          // route load the linked conversation and filtered list independently.
+          if (sessionId && params.get('tab') === 'sessions' && pending.reason === 'reading'
+              && reportSupportsServerFiltering()) {
+            return {sql_backed:true, _unpublishedNavigation:true, snapshot_completed_at:null,
+              sessions:[], sqlite:{tabs:{}}};
+          }
           if ((params.get('tab') === 'explore' || sessionId) && reportSupportsServerFiltering()) {
             const cacheUrl = new URL(report, window.location.href);
             cacheUrl.search = '';

@@ -648,3 +648,38 @@ def test_measurement_metadata_avoids_decoding_retained_payloads(conn, table, ali
     # metadata must not silently reopen every retained command/output blob.
     assert not any(row[1] in {"Function", "PureFunc"} and str(row[5]).startswith("json_extract")
                    for row in code), plan
+
+
+def test_idle_queries_use_indexed_time_provenance(conn):
+    main_turns(conn)
+    session(conn, "other")
+    step(conn, "other", "inferred", "2026-11-01T10:05:00Z", "PreToolUse",
+         **{"reflect.time.provenance": "inferred"})
+    queries = []
+    conn.set_trace_callback(queries.append)
+    try:
+        view = build_measurements(conn, session_ids={"s1"})
+    finally:
+        conn.set_trace_callback(None)
+    assert view.metrics["idle_total_ms"] == 600_000
+    scans = [sql for sql in queries if "INDEXED BY idx_steps_measurement_times" in sql]
+    assert len(scans) == 3
+    for sql in scans:
+        assert "CAST(COALESCE(json_extract(raw_attrs_json," in sql
+
+
+def test_detail_checks_observed_gap_activity_without_scanning_history(conn):
+    main_turns(conn)
+    session(conn, "peer")
+    step(conn, "peer", "work", "2026-11-01T10:06:00Z", "PreToolUse")
+    queries = []
+    conn.set_trace_callback(queries.append)
+    try:
+        detail = build_measurements(conn, session_ids={"s1"}, include_turns=True)
+    finally:
+        conn.set_trace_callback(None)
+    assert detail.turns[1].idle_before_ms is None
+    assert any("idx_steps_analysis_start" in sql for sql in queries)
+    assert not any("SELECT started_at, ended_at FROM steps INDEXED BY idx_steps_measurement_times" in sql
+                   for sql in queries)
+    assert build_measurements(conn).metrics["idle_total_ms"] == detail.metrics["idle_total_ms"]

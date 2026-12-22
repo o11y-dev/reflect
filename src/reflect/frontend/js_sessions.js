@@ -1501,6 +1501,7 @@ class SessionConversationPlayhead {
 
   function renderConversationThread(session, conversation, sessionStartTs, isActivityType){
     if (!conversation.length) {
+      if (session._detailLoadError) return ''; // The header already offers a retry.
       if (session.full_id && !session._activityLoaded && !session._fullLoaded && !session._detailLoadError) {
         return `<div class="chat-loading"><div class="chat-loading-dot"></div><div class="chat-loading-dot"></div><div class="chat-loading-dot"></div><span>Loading conversation…</span></div>`;
       }
@@ -2369,7 +2370,9 @@ class SessionConversationPlayhead {
       btn.textContent = 'Loading…';
     }
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 30000);
+    // Cold session reads can exceed 30 seconds while the report worker starts.
+    // Keep the request bounded without discarding a successful slow response.
+    const timeout = window.setTimeout(() => controller.abort(), 90000);
     const evidenceId = currentParams().get('session') === sessionId ? currentParams().get('evidence') : '';
     const initialDetail = idx >= 0 && !evidenceId ? sessions[idx]._initialDetail : null;
     if (idx >= 0) delete sessions[idx]._initialDetail;
