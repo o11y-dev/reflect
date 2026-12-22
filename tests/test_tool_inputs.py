@@ -61,3 +61,7 @@ def test_parallel_and_assigned_wrappers_preserve_individual_results():
     row.update(input_preview_redacted='const response = await tools.new_tool({}); text(response);',
                output_preview_redacted='{"isError":false}')
     assert tool_invocations(row)[0]['tool_name'] == 'new_tool'
+
+
+def test_split_skill_filename_still_counts_as_a_read():
+    assert skill_read_paths({"command": "cat /tmp/SKI'LL'.md"}, "bash") == [("/tmp/SKILL.md", True)]

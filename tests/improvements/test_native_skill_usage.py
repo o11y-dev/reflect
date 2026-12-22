@@ -263,3 +263,20 @@ def test_upgrade_repairs_retained_skill_evidence_without_touching_reports_or_tok
     assert tools['skill_attempts_by_count'] == {}
     assert build_report_tab(conn, 'tools', session_ids={named_sid})['skill_unresolved_invocations_by_count'] == {'verify-first':1}
     assert migrate(conn) == []
+
+
+def test_session_replay_uses_merged_call_without_reloading_dispatch(native_skills):
+    conn, registry, path = native_skills
+    _, _tools = ingest(native_skills, 'codex', [
+        ('exec_command', {'cmd': f'cat {path}'}, path.read_text(), False),
+        ('exec_command', {'cmd': 'git status'}, 'clean', False),
+    ])
+    before = conn.execute('SELECT * FROM skill_usage ORDER BY id').fetchall()
+    queries = []
+    conn.set_trace_callback(queries.append)
+    try:
+        assert registry.sync_usage() == 1
+    finally:
+        conn.set_trace_callback(None)
+    assert not any('JOIN steps owner' in query for query in queries)
+    assert conn.execute('SELECT * FROM skill_usage ORDER BY id').fetchall() == before
