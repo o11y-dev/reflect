@@ -120,6 +120,8 @@
 
 ### Fixed
 
+- Open linked sessions while the filtered dashboard loads, use indexed timestamps to check overlapping activity, and distinguish slow or failed requests from empty conversations.
+
 - Avoid rereading merged tool calls during session-wide skill checks and skip shell parsing for commands that cannot read a skill file.
 
 - Report progress while checking skill usage and look up execution ownership only for records that produce skill evidence. Avoid retaining every step ID during session-wide refreshes.

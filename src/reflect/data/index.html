@@ -4022,6 +4022,13 @@ async function loadDashboardData(){
           // A session link can navigate the completed card cache while its
           // richer details refresh. Never reuse global totals as scoped data.
           const sessionId = params.get('session');
+          // A cold report can use the entire startup timeout. Let the sessions
+          // route load the linked conversation and filtered list independently.
+          if (sessionId && params.get('tab') === 'sessions' && pending.reason === 'reading'
+              && reportSupportsServerFiltering()) {
+            return {sql_backed:true, _unpublishedNavigation:true, snapshot_completed_at:null,
+              sessions:[], sqlite:{tabs:{}}};
+          }
           if ((params.get('tab') === 'explore' || sessionId) && reportSupportsServerFiltering()) {
             const cacheUrl = new URL(report, window.location.href);
             cacheUrl.search = '';
@@ -8118,6 +8125,7 @@ class SessionConversationPlayhead {
 
   function renderConversationThread(session, conversation, sessionStartTs, isActivityType){
     if (!conversation.length) {
+      if (session._detailLoadError) return ''; // The header already offers a retry.
       if (session.full_id && !session._activityLoaded && !session._fullLoaded && !session._detailLoadError) {
         return `<div class="chat-loading"><div class="chat-loading-dot"></div><div class="chat-loading-dot"></div><div class="chat-loading-dot"></div><span>Loading conversation…</span></div>`;
       }
@@ -8986,7 +8994,9 @@ class SessionConversationPlayhead {
       btn.textContent = 'Loading…';
     }
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 30000);
+    // Cold session reads can exceed 30 seconds while the report worker starts.
+    // Keep the request bounded without discarding a successful slow response.
+    const timeout = window.setTimeout(() => controller.abort(), 90000);
     const evidenceId = currentParams().get('session') === sessionId ? currentParams().get('evidence') : '';
     const initialDetail = idx >= 0 && !evidenceId ? sessions[idx]._initialDetail : null;
     if (idx >= 0) delete sessions[idx]._initialDetail;

@@ -667,3 +667,19 @@ assert.equal(sessions[0]._activityLoaded,true);assert.equal(sessions[0]._fullLoa
 listeners.get('reflect-status-polled')({});
 await Promise.resolve();assert.equal(calls,2,'completed navigation no longer retries');
 ''', refresh=refresh, first_state=first_state)
+
+
+def test_cold_session_detail_can_finish_after_thirty_seconds():
+    _run_browser_contract(r"""
+const timers = [];
+context.window.setTimeout = (fn, ms) => { timers.push({fn, ms}); return 42; };
+context.fetch = async (_url, options) => {
+  for (const timer of timers) if (timer.ms <= 32086) timer.fn();
+  assert.equal(options.signal.aborted, false);
+  return response(200, {conversation:[{type:'prompt',text:'hello'}], derived_state:'ready'});
+};
+await context.tryLoadFullDetail('one', null);
+assert.equal(sessions[0]._fullLoaded, true);
+assert.equal(sessions[0].conversation.length, 1);
+assert.ok(timers.some(t => t.ms <= 90000), 'slow requests still need a deadline');
+""")
