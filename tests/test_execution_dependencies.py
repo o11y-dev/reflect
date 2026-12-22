@@ -159,8 +159,9 @@ def test_late_prompt_relinks_skill_usage_after_full_boundary_fallback(tmp_path):
         assert actual == expected
 
 
+@pytest.mark.parametrize("broad", [False, True])
 @pytest.mark.parametrize("correction", ["edit", "retract"])
-def test_stable_consumer_reassessment_keeps_peer_membership_and_history(tmp_path, correction):
+def test_stable_consumer_reassessment_keeps_peer_membership_and_history(tmp_path, correction, broad):
     with connect_sqlite(tmp_path / "reflect.db") as conn:
         migrate(conn)
         _base(conn)
@@ -187,7 +188,7 @@ def test_stable_consumer_reassessment_keeps_peer_membership_and_history(tmp_path
             conn.execute("DELETE FROM steps WHERE id='late-edit'")
             conn.execute("UPDATE sessions SET workspace_id=NULL,repo_id=NULL WHERE id='changed'")
         collector = {}
-        scope = {"changed": {"late-edit"}}
+        scope = {"changed": None if broad else {"late-edit"}}
         affected = service.execution_units.affected_session_ids({"changed"}, step_scope=scope, consumer_unit_ids=collector)
         consumer = conn.execute("SELECT execution_unit_id FROM execution_unit_steps WHERE step_id='check'").fetchone()[0]
         assert collector == {"session": {consumer}}
@@ -197,8 +198,14 @@ def test_stable_consumer_reassessment_keeps_peer_membership_and_history(tmp_path
                         WHEN OLD.session_id='session' BEGIN SELECT RAISE(ABORT,'consumer membership rebuilt'); END""")
         PendingRefreshState(conn).mark(collector, phases=("improvements",))
         conn.commit()
+        statements = []
+        conn.set_trace_callback(statements.append)
         result = service.refresh(session_ids=affected, dependencies_expanded=True, step_scope=scope,
                                  reassess_unit_ids=collector)
+        conn.set_trace_callback(None)
+        if broad and correction == "edit":
+            assert sum("SELECT tc.tool_name, tc.input_preview_redacted, tc.raw_attrs_json, st.started_at" in sql
+                       for sql in statements) == 1
         assert result["reassessed_execution_units"] == 1
         assert service.execution_units.rederived_session_ids == {"changed"}
         assert consumer in service.execution_units.changed_unit_ids

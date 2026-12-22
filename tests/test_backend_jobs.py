@@ -285,3 +285,42 @@ def test_dependent_submission_replay_has_no_new_dependency(tmp_path):
     with pytest.raises(JobConflict):
         jobs.submit('skill_discovery', {'agent': 'other'}, idempotency_key='stable', dependency=dependency)
     assert len(jobs.list()) == 2
+
+
+def test_only_successful_sync_defers_overdue_auto_refresh_once(tmp_path, monkeypatch):
+    import asyncio
+
+    from reflect import backend_runtime
+
+    runner = backend_runtime.BackendJobRunner(tmp_path / 'reflect.db', refresh_arguments={}, refresh_interval=60)
+    runner.jobs.initialize()
+
+    async def run_one(kind, state):
+        job = runner.jobs.submit(kind, {})
+        def complete(db_path, state_path, job_id, owner):
+            assert job_id == job.job_id
+            runner.jobs.update(job_id, owner=owner, state=state)
+            runner._stopping = True
+        monkeypatch.setattr(backend_runtime, '_execute_job', complete)
+        runner._stopping = False
+        async with asyncio.timeout(5):
+            await runner._run()
+        assert runner.jobs.get(job.job_id).state == state
+
+    async def exercise():
+        await run_one('skills_sync', JobState.FAILED)
+        assert runner.next_refresh == 0
+        before = asyncio.get_running_loop().time()
+        await run_one('skills_sync', JobState.SUCCEEDED)
+        assert runner.next_refresh >= before + 60
+        runner.next_refresh = 0
+        await run_one('skills_sync', JobState.SUCCEEDED)
+        assert runner.next_refresh == 0
+        runner.next_refresh = float('inf')
+        await run_one('refresh', JobState.SUCCEEDED)
+        assert runner.next_refresh < float('inf')
+        runner.next_refresh = 0
+        await run_one('skills_sync', JobState.SUCCEEDED)
+        assert runner.next_refresh > before
+
+    asyncio.run(exercise())

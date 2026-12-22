@@ -203,6 +203,7 @@ class BackendJobRunner:
         self.refresh_arguments = refresh_arguments
         self.refresh_interval = refresh_interval
         self.next_refresh = 0.0
+        self._sync_deferred_refresh = False
         self._scoped_native = False
         self._pool = None
         self._task = None
@@ -292,8 +293,18 @@ class BackendJobRunner:
                                             state=JobState.INTERRUPTED, error=str(exc))
             finally:
                 if not agent and job.kind in {"refresh", "publish"}:
+                    self._sync_deferred_refresh = False
                     self.next_refresh = (float("inf") if self._scoped_native else
                                          asyncio.get_running_loop().time() + self.refresh_interval)
+                elif (not agent and job.kind == "skills_sync" and self.refresh_arguments is not None
+                      and not self._sync_deferred_refresh and asyncio.get_running_loop().time() >= self.next_refresh):
+                    # Sync already prepared and published the report. Give interactive
+                    # reads one interval before automatic ingestion. Further syncs
+                    # cannot postpone it again, and queued manual jobs run normally.
+                    finished = await asyncio.to_thread(self.jobs.get, job.job_id)
+                    if finished and finished.state == JobState.SUCCEEDED:
+                        self.next_refresh = asyncio.get_running_loop().time() + self.refresh_interval
+                        self._sync_deferred_refresh = True
 
     async def close(self) -> None:
         self._stopping = True
