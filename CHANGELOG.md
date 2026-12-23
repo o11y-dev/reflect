@@ -130,6 +130,8 @@
 
 ### Fixed
 
+- Bound Gemini scalar/object reads before materialization, preserve expiry across replay, reject stale workspace settings and verify coherent OpenCode native revisions. Only Gemini/OpenCode decoder checkpoints replay for these projection changes; canonical evidence remains separate.
+
 - Expire untimed History content using a separate indexing clock, apply shorter retention immediately, retry failed sources automatically and bound redaction of adversarial text. Manual refresh now resumes a deferred analytics backend through its single canonical route.
 
 - Keep History readers responsive during backfill with smaller publication batches, preserve clipping provenance, reject old message revisions after tool-consent revocation, and prioritize incremental active-session appends.

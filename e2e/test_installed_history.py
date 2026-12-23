@@ -70,6 +70,9 @@ def test_history_cold_search_citations_consent_and_refresh_stability(tmp_path, c
                     time.sleep(0.1)
                 response = client.post("/api/history/configure", json={"workspace": str(project), "include_content": True, "retention_days": 3650})
                 assert response.status_code == 200, response.text
+                other_project = tmp_path / 'other-project'
+                other_project.mkdir()
+                assert client.post('/api/history/configure', json={'workspace': str(other_project), 'retention_days': 3}).status_code == 200
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     result = client.get("/api/history/search", params={"workspace": str(project), "query": "parser"}).json()
@@ -91,9 +94,24 @@ def test_history_cold_search_citations_consent_and_refresh_stability(tmp_path, c
                     page.get_by_role('tab', name='Explore', exact=True).click()
                     expect(page.get_by_label('History scope and settings')).not_to_be_visible()
                     page.get_by_role('tab', name='Sessions', exact=True).click()
+                    page.locator('.history-controls summary').click()
+                    page.get_by_label('History workspace', exact=True).select_option(str(other_project))
+                    expect(page.locator('#history-settings input[name=content]')).not_to_be_checked()
+                    expect(page.locator('#history-settings input[name=retention]')).to_have_value('3')
+                    page.locator('#history-settings input[name=retention]').fill('2')
+                    page.get_by_role('button', name='Save History settings', exact=True).click()
+                    expect(page.get_by_role('button', name='Save History settings', exact=True)).to_be_enabled()
+                    other_policy = client.get('/api/history/status', params={'workspace': str(other_project)}).json()['policy']
+                    assert not other_policy['include_content'] and not other_policy['include_tools']
+                    assert other_policy['retention_days'] == 2
+                    page.get_by_label('History workspace', exact=True).select_option(str(project))
+                    expect(page.locator('#history-settings input[name=content]')).to_be_checked()
+                    expect(page.locator('#history-settings input[name=retention]')).to_have_value('3650')
                     expect(page.locator('#sb-list [data-history-session="codex:history-one"]')).to_be_visible()
                     page.locator('#sb-list [data-history-session="codex:history-one"]').click()
                     expect(page.locator("#sb-detail .history-message")).to_have_count(100)
+                    page.get_by_role('button', name='Save History settings', exact=True).click()
+                    expect(page.get_by_role('button', name='Save History settings', exact=True)).to_be_enabled()
                     page.get_by_role("button", name="Next messages", exact=True).click()
                     expect(page.locator("#sb-detail .history-message")).to_have_count(25)
                     page.go_back()

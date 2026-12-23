@@ -6835,6 +6835,10 @@ class HistoryBrowser {
   constructor(status, initial) {
     this.status = status;
     this.workspace = status.workspace;
+    this.initialWorkspace = status.workspace;
+    this.settingsScope = null;
+    this.settingsLoading = false;
+    this.settingsSaving = false;
     this.rows = initial.sessions || [];
     this.nextOffset = initial.next_offset;
     this.selected = '';
@@ -6881,26 +6885,45 @@ class HistoryBrowser {
       <details><summary>History settings</summary><form id="history-settings"><label><input name="content" type="checkbox" ${this.status.policy.include_content ? 'checked' : ''}>Index redacted conversation text</label><label><input name="tools" type="checkbox" ${this.status.policy.include_tools ? 'checked' : ''}>Include redacted tool excerpts</label><label>Keep content for <input name="retention" type="number" min="1" max="3650" value="${this.status.policy.retention_days}" style="width:70px"> days</label><p class="history-meta">Content stays on this machine. Turning content off removes its History index.</p><button class="ledger-button" type="submit">Save History settings</button></form></details>`;
     document.getElementById('tab-sessions').prepend(controls);
     this.controls = controls;
+    this.syncSettings();
     controls.querySelector('#history-workspace').addEventListener('change', async event => {
       this.workspace = event.target.value;
       this.selected = '';
       this.page = null;
+      this.rows = []; this.nextOffset = null; this.generation++;
+      this.flights.get('detail')?.abort(); this.flights.get('list')?.abort();
+      this.detail.innerHTML = '';
+      this.settingsScope = null; this.settingsLoading = true;
+      this.updateSettingsDisabled();
+      const form = this.controls.querySelector('form');
+      form.elements.content.checked = false; form.elements.tools.checked = false; form.elements.retention.value = '';
       this.analysis.clear(); this.analysisGeneration++;
       updateUrlParams(params => {params.set('history_workspace', this.workspace); params.delete('history_session'); params.delete('history_ordinal'); params.delete('history_revision');});
-      await this.refreshStatus();
       this.route();
-      this.reload();
+      this.renderStatus();
+      try {await this.refreshStatus(); await this.reload();}
+      catch (error) {if (error.name !== 'AbortError') this.notice('Unable to load this workspace policy. Saving remains disabled.');}
     });
     controls.querySelector('form').addEventListener('submit', async event => {
       event.preventDefault();
       const form = event.target;
+      const displayed = this.settingsScope;
+      if (!displayed || displayed.workspace !== this.workspace || this.settingsLoading || this.settingsSaving) return;
+      const body = {workspace:displayed.workspace, expected_epoch:displayed.epoch,
+        include_content:form.elements.content.checked, include_tools:form.elements.tools.checked,
+        retention_days:Number(form.elements.retention.value)};
+      this.settingsSaving = true; this.updateSettingsDisabled();
       try {
-        await this.api('configure', {}, {method:'POST', body:{workspace:this.workspace, include_content:form.elements.content.checked,
-          include_tools:form.elements.tools.checked, retention_days:Number(form.elements.retention.value)}});
-        this.page = null;
+        await this.api('configure', {}, {method:'POST', body});
+        if (displayed.workspace !== this.workspace) return;
         await this.refreshStatus();
         await this.reload();
-      } catch (error) { this.notice(error.message); }
+      } catch (error) {
+        if (displayed.workspace === this.workspace) {
+          try {await this.refreshStatus();} catch {this.settingsLoading = true;}
+          this.notice(error.message);
+        }
+      } finally {this.settingsSaving = false; this.updateSettingsDisabled();}
     });
     this.list.addEventListener('click', event => {
       const match = event.target.closest('[data-history-session]');
@@ -6966,7 +6989,10 @@ class HistoryBrowser {
         event.preventDefault(); this.search.focus(); this.search.select();
       }
     });
-    window.addEventListener('popstate', () => {this.search.value = currentParams().get('q') || ''; this.route(); this.reload();});
+    window.addEventListener('popstate', () => {
+      if ((currentParams().get('history_workspace') || this.initialWorkspace) !== this.workspace) {window.location.reload(); return;}
+      this.search.value = currentParams().get('q') || ''; this.route(); this.reload();
+    });
     document.addEventListener('reflect-snapshot-published', () => {
       this.analysis.clear(); this.analysisGeneration++;
       if (this.page) this.page.canonical_session_id = null;
@@ -7127,11 +7153,27 @@ class HistoryBrowser {
     const target = document.getElementById('session-list-status'); target.hidden = false; target.textContent = message;
   }
   renderStatus() {
-    document.getElementById('history-status').textContent = `History · ${this.status.last_scan_at ? 'checked ' + new Date(this.status.last_scan_at).toLocaleTimeString() : 'discovering sources'}${this.status.backlog ? ' · ' + this.status.backlog + ' pending' : ''}${this.status.indexing_failures ? ' · some sources unavailable' : ''}`;
+    document.getElementById('history-status').textContent = this.settingsLoading ? 'History · loading workspace…' : `History · ${this.status.last_scan_at ? 'checked ' + new Date(this.status.last_scan_at).toLocaleTimeString() : 'discovering sources'}${this.status.backlog ? ' · ' + this.status.backlog + ' pending' : ''}${this.status.indexing_failures ? ' · some sources unavailable' : ''}`;
+  }
+  updateSettingsDisabled() {
+    const disabled = this.settingsLoading || this.settingsSaving || this.settingsScope?.workspace !== this.workspace;
+    this.controls?.querySelectorAll('form input, form button').forEach(input => {input.disabled = disabled;});
+  }
+  syncSettings() {
+    const form = this.controls.querySelector('form'), policy = this.status.policy;
+    form.elements.content.checked = policy.include_content;
+    form.elements.tools.checked = policy.include_tools;
+    form.elements.retention.value = policy.retention_days;
+    this.settingsScope = {workspace:this.status.workspace, epoch:policy.epoch};
+    this.settingsLoading = false;
+    this.updateSettingsDisabled();
   }
   async refreshStatus() {
-    const previous = this.status.policy.epoch;
-    this.status = await this.api('status');
+    const previous = this.status.policy.epoch, workspace = this.workspace;
+    const status = await this.api('status');
+    if (workspace !== this.workspace) return;
+    this.status = status;
+    if (this.settingsScope?.workspace !== workspace || this.settingsScope?.epoch !== status.policy.epoch) this.syncSettings();
     this.renderStatus();
     if (previous !== this.status.policy.epoch) {
       this.page = null;
