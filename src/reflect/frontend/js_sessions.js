@@ -627,7 +627,8 @@ class SessionConversationPlayhead {
         _unpublishedNavigation:false, _unfilteredNavigation:false,
         _navigationFromCache:pending, _navigationRefreshPending:pending,
         _navigationCompletedAt:payload.snapshot_completed_at || '',
-        _navigationLoadedAt:new Date().toISOString(),
+        _navigationLoadedAt:background && pending && D._navigationFromCache && D._navigationLoadedAt
+          ? D._navigationLoadedAt : new Date().toISOString(),
       });
       listEl.hidden = false;
       // The session count already includes the cached snapshot timestamp.
@@ -948,7 +949,7 @@ class SessionConversationPlayhead {
     listHead.textContent = D._unpublishedNavigation
       ? 'Session list is preparing'
       : D._navigationFromCache
-      ? `${fmt(matchingCount)} cached sessions · ${navigationSnapshotLabel()}`
+      ? `${fmt(matchingCount)} cached session${matchingCount === 1 ? '' : 's'} · ${navigationSnapshotLabel()}`
       : matchingCount < totalSessions && reportSupportsServerFiltering()
       ? `Showing ${fmt(matchingCount)} of ${fmt(totalSessions)} sessions`
       : `${fmt(matchingCount)} session${matchingCount === 1 ? '' : 's'} in view`;

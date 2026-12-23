@@ -72,6 +72,7 @@ function updateDashboardViewScope(tabName){
     workflows: ['Workflow filters', 'Review project changes before enabling a workflow.'],
     skills: ['Registry filters', 'Skill references cover all captured history.'],
     impact: ['Comparison scope', 'Each check uses its recorded task cohorts.'],
+    delivery: ['Delivery scope', 'Choose a checkout and time window in Delivery.'],
     explore: ['Explore views', ''],
   }[tabName];
   sectionTitle.textContent = title;
@@ -80,7 +81,7 @@ function updateDashboardViewScope(tabName){
   if (sectionExploreNav) sectionExploreNav.hidden = tabName !== 'explore';
   const sectionSidebar = document.getElementById('section-sidebar');
   sectionSidebar.dataset.view = tabName;
-  sectionSidebar.hidden = sessionsVisible || tabName === 'skills';
+  sectionSidebar.hidden = sessionsVisible || tabName === 'skills' || tabName === 'delivery';
   const shell = document.getElementById('report-shell');
   if (shell) {
     shell.dataset.view = tabName;
