@@ -16,7 +16,7 @@ def run_rendering(scenario):
     normalization = source[source.index('  function parseEventTs('):source.index('  function telemetryMatchBeat(')]
     demo = Path('src/reflect/frontend/js_demo.js').read_text().split('function setupDemoNavigation(')[0]
     normalization += '\n' + demo
-    for name in ('roughTokenCount', 'getEstimatedSessionTokens'):
+    for name in ('roughTokenCount', 'getEstimatedSessionTokens', 'wantsReader'):
         start = source.find(f'  function {name}(')
         if start >= 0:
             normalization += source[start:source.index('\n  function ', start + 10)]

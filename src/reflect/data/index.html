@@ -4045,7 +4045,7 @@ async function loadDashboardData(){
             }
             if (sessionId && cachedResponse.status === 503 && (await cachedResponse.json()).state === 'preparing') {
               if (!dashboardDocumentActive) return null;
-              const detailResponse = await fetch('/api/session/' + encodeURIComponent(sessionId), options);
+              const detailResponse = await fetch('/api/session/' + encodeURIComponent(sessionId) + '?reader_offset=0', options);
               if (detailResponse.status === 404) {
                 return {sql_backed:true, _unpublishedNavigation:true, sessions:[], sqlite:{tabs:{}}};
               }
@@ -7032,7 +7032,7 @@ class SessionConversationPlayhead {
         <button type="button" class="conversation-mode-button${mode === 'full' ? ' is-active' : ''}" data-conversation-mode="full" aria-pressed="${mode === 'full'}">Full activity</button>
       </div>
       <div class="conversation-search-wrap">
-        <input class="conversation-search" type="search" value="${escHtml(query)}" placeholder="Search prompts, responses, tools…" aria-label="Search this conversation" aria-keyshortcuts="Meta+f Control+f /" autocomplete="off" spellcheck="false">
+        <input class="conversation-search" type="search" value="${escHtml(query)}" placeholder="${mode === 'focused' && session._readerPage ? 'Search these messages…' : 'Search prompts, responses, tools…'}" aria-label="Search this conversation" aria-keyshortcuts="Meta+f Control+f /" autocomplete="off" spellcheck="false">
         <span class="conversation-search-count" aria-live="polite">${resultLabel}</span>
         <button type="button" class="conversation-nav-button" data-conversation-search-nav="previous" aria-label="Previous conversation match" ${matches.length ? '' : 'disabled'}>↑</button>
         <button type="button" class="conversation-nav-button" data-conversation-search-nav="next" aria-label="Next conversation match" ${matches.length ? '' : 'disabled'}>↓</button>
@@ -7745,11 +7745,16 @@ class SessionConversationPlayhead {
       ${tokenNote ? `<div class="sb-detail-model" style="margin-top:8px">${escHtml(tokenNote)}</div>` : ''}
     </div>`;
 
-    if (activeDetailTab === 'summary') headerHtml += renderObservedMeasurements(session);
+    if (activeDetailTab === 'summary' && session._evidenceConversation) headerHtml += renderObservedMeasurements(session);
     if (session._detailLoadError) {
       headerHtml += `<div class="inbox-copy" role="status">${escHtml(session._detailLoadError)} <button type="button" class="ledger-button" data-session-retry>Retry details</button></div>`;
     }
-    const conversation = session.conversation || [];
+    const readable = wantsReader(session);
+    const page = readable && session._readerPage;
+    const needsDetail = readable ? !page : !session._evidenceConversation;
+    if (page) session.conversation = page.events;
+    else if (session._evidenceConversation) session.conversation = session._evidenceConversation;
+    const conversation = needsDetail && session.full_id ? [] : (session.conversation || []);
     const sessionStartTs = conversation.length > 0 ? conversationObservedTime(conversation[0]) : null;
 
     const loadBtnHtml = ''; // sessions auto-load on selection — see auto-load below
@@ -7763,8 +7768,7 @@ class SessionConversationPlayhead {
       <button type="button" class="sb-detail-tab${activeDetailTab === 'changes' ? ' active' : ''}" data-tab="changes">Changes</button>
       <button type="button" class="sb-detail-tab${activeDetailTab === 'evidence' ? ' active' : ''}" data-tab="evidence">Evidence</button>
     </div>`;
-    const waitingForActivity = session.full_id && !conversation.length && !session._activityLoaded
-      && !session._fullLoaded && !session._detailLoadError;
+    const waitingForActivity = session.full_id && needsDetail && !session._detailLoadError;
     const sessionTimelineHtml = renderSessionTimelinePanel(session, conversation);
     const bodyHtml = waitingForActivity
       ? '<div class="chat-loading" role="status"><div class="chat-loading-dot"></div>Loading session activity…</div>'
@@ -7805,8 +7809,19 @@ class SessionConversationPlayhead {
       ));
     });
 
+    detailEl.querySelectorAll('[data-reader-offset]').forEach(button => {
+      button.addEventListener('click', () => {
+        if (session._loadingDetail) return;
+        session._readerOffset = Number(button.dataset.readerOffset);
+        delete session._playheadEventIndex;
+        session._conversationMatchCursor = 0;
+        tryLoadFullDetail(session.full_id || session.id, button);
+      });
+    });
+
     detailEl.querySelectorAll('[data-conversation-mode]').forEach(button => {
       button.addEventListener('click', () => {
+        delete session._playheadEventIndex;
         session._conversationMode = button.dataset.conversationMode === 'full' ? 'full' : 'focused';
         renderSessionDetail(session);
       });
@@ -7962,7 +7977,8 @@ class SessionConversationPlayhead {
         },
         onRequireConversation: conversationIndex => {
           session._playheadEventIndex = conversationIndex;
-          if (session._detailTab === 'conversation') return;
+          if (activeDetailTab === 'conversation') return;
+          session._conversationMode = 'full';
           session._detailTab = 'conversation';
           renderSessionDetail(session);
           requestAnimationFrame(() => activeConversationPlayhead?.playhead?.focus({preventScroll: true}));
@@ -7971,8 +7987,7 @@ class SessionConversationPlayhead {
       activeConversationPlayhead.mount();
     }
 
-    // Auto-load full detail silently on selection — no button required
-    if (session.full_id && !session._activityLoaded && !session._fullLoaded && !session._loadingDetail && !session._detailLoadError) {
+    if (session.full_id && needsDetail && !session._loadingDetail && !session._detailLoadError) {
       tryLoadFullDetail(session.full_id || session.id, null);
     }
   }
@@ -8195,7 +8210,8 @@ class SessionConversationPlayhead {
       else current.events.push(event);
     });
     if (current.events.length || current.activity.length) turns.push(current);
-    const showFull = session._conversationMode === 'full' || Boolean(String(session._conversationQuery || '').trim());
+    const page = session._conversationMode !== 'full' && session._readerPage;
+    const showFull = session._conversationMode === 'full' || Boolean(page || String(session._conversationQuery || '').trim());
     return `<div class="chat-thread">${turns.map((turn, turnIndex) => {
       const lastResponseIndex = turn.events.findLastIndex(ev => ev.type === 'response');
       const visibleEvents = showFull
@@ -8206,7 +8222,7 @@ class SessionConversationPlayhead {
       return `
       <section class="chat-turn" data-turn-index="${turnIndex}">
         ${visibleEvents.map(ev => {
-          if (ev.type === 'prompt' || ev.type === 'response') return renderConversationMessage(session, ev, ev._conversationIndex, sessionStartTs, turnIndex);
+          if (ev.type === 'prompt' || ev.type === 'response') return renderConversationMessage(session, ev, ev._conversationIndex, sessionStartTs, turnIndex + (page?.turn_offset || 0));
           return renderConversationDivider(ev, sessionStartTs);
         }).join('')}
         ${renderActivityGroup(session, turn.activity, sessionStartTs, turnIndex, hiddenResponses)}
@@ -8404,6 +8420,16 @@ class SessionConversationPlayhead {
   }
 
   function renderConversationCasefile(session, conversation, timelineHtml){
+    const page = session._conversationMode !== 'full' && session._readerPage;
+    if (page) {
+      const end = page.offset + conversation.length;
+      const navigation = `<div class="conv-stats-bar">
+        ${page.offset ? `<button type="button" class="conversation-nav-button" data-reader-offset="${Math.max(0, page.offset - page.size)}">Previous</button>` : ''}
+        <span role="status">Messages ${fmt(page.offset + 1)}–${fmt(end)} of ${fmt(page.total)}</span>
+        ${end < page.total ? `<button type="button" class="conversation-nav-button" data-reader-offset="${end}">Next</button>` : ''}
+      </div>`;
+      return `<div class="conversation-shell">${renderConversationReaderToolbar(session, conversation)}${navigation}${timelineHtml}</div>`;
+    }
     const promptCount = conversation.filter(ev => ev.type === 'prompt').length;
     const responseCount = conversation.filter(ev => ev.type === 'response').length;
     const toolCallCount = conversation.filter(isConversationCall).length;
@@ -8454,7 +8480,7 @@ class SessionConversationPlayhead {
         ['prompt','response','tool_call','tool_result','mcp_call','mcp_result','subagent_start','subagent_stop'].includes(ev.type)
       );
     const totalShown = events.length;
-    const totalKnown = Math.max(
+    const totalKnown = wantsReader(session) && session._readerPage ? session._readerPage.total : Math.max(
       totalShown,
       Number(session.prompt_count || 0) + Number(session.tool_calls || session.tool_call_count || 0)
     );
@@ -9049,11 +9075,13 @@ class SessionConversationPlayhead {
     // Cold session reads can exceed 30 seconds while the report worker starts.
     // Keep the request bounded without discarding a successful slow response.
     const timeout = window.setTimeout(() => controller.abort(), 90000);
-    const evidenceId = currentParams().get('session') === sessionId ? currentParams().get('evidence') : '';
+    const evidenceId = requestedSession?._detailTab !== 'conversation' && currentParams().get('session') === sessionId ? currentParams().get('evidence') : '';
     const initialDetail = idx >= 0 && !evidenceId ? sessions[idx]._initialDetail : null;
     if (idx >= 0) delete sessions[idx]._initialDetail;
+    const reader = !evidenceId && requestedSession && wantsReader(requestedSession);
     const url = '/api/session/' + encodeURIComponent(sessionId)
-      + (evidenceId ? '?evidence=' + encodeURIComponent(evidenceId) : '');
+      + (evidenceId ? '?evidence=' + encodeURIComponent(evidenceId)
+        : reader ? '?reader_offset=' + (requestedSession._readerOffset || 0) : '');
     async function readDetail(){
       if (initialDetail) return {ok:true, status:200, json:async () => initialDetail};
       for (let attempt = 0; ; attempt++) {
@@ -9092,6 +9120,23 @@ class SessionConversationPlayhead {
             if (data.session?.[key]) sessions[idx][key] = data.session[key];
           }
           const conv = normalizeLoadedConversation(events);
+          const target = sessions[idx];
+          if (data.reader) {
+            const moved = target._readerPage && target._readerPage.offset !== data.reader.offset;
+            target._readerPage = {...data.reader, events:conv};
+            target._readerOffset = data.reader.offset;
+            target.conversation = conv;
+            target._activityLoaded = true;
+            target._loadingDetail = false;
+            if (moved && idx === selectedIdx) renderSessionDetail(target);
+            else renderLoadedSession(idx);
+            return;
+          }
+          if (reader) {
+            target._readerUnavailable = true;
+            delete target._readerPage;
+          }
+          target._evidenceConversation = conv;
           sessions[idx].conversation = conv;
           if (telemetry) sessions[idx].telemetry = telemetry;
           if (evidenceId) sessions[idx].focused_evidence = data.focused_evidence || null;
@@ -9153,6 +9198,11 @@ class SessionConversationPlayhead {
       });
   }
 
+  function wantsReader(session){
+    return !session._readerUnavailable && (session._detailTab || 'conversation') === 'conversation'
+      && session._conversationMode !== 'full';
+  }
+
   function renderLoadedSession(idx){
     if (!dashboardDocumentActive || idx !== selectedIdx) return;
     const detail = document.getElementById('sb-detail');
@@ -9186,6 +9236,9 @@ class SessionConversationPlayhead {
     event.preventDefault();
     markNavigationCached();
     for (const session of sessions) {
+      delete session._readerUnavailable;
+      delete session._readerPage;
+      delete session._evidenceConversation;
       session._activityLoaded = false;
       session._fullLoaded = false;
       session._detailLoadError = '';

@@ -609,8 +609,11 @@ def build_dashboard_app(
             _perf_finish("api.explore", perf_start, view=view_name, session=bool(session_id))
 
     @app.get("/api/session/{session_id:path}")
-    async def api_session(session_id: str, evidence: str = ""):
-        detail = await read_query("conversation", session_id, evidence_id=evidence)
+    async def api_session(session_id: str, evidence: str = "", reader_offset: int | None = None):
+        if reader_offset is not None and reader_offset < 0:
+            raise HTTPException(status_code=422, detail="Invalid message offset")
+        options = {"reader_offset": reader_offset} if reader_offset is not None and not evidence else {}
+        detail = await read_query("conversation", session_id, evidence_id=evidence, **options)
         if detail is None:
             return JSONResponse({"error": f"Session {session_id} not found"}, status_code=404)
         return JSONResponse(detail)

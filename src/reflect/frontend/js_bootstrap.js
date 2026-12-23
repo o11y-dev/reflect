@@ -379,7 +379,7 @@ async function loadDashboardData(){
             }
             if (sessionId && cachedResponse.status === 503 && (await cachedResponse.json()).state === 'preparing') {
               if (!dashboardDocumentActive) return null;
-              const detailResponse = await fetch('/api/session/' + encodeURIComponent(sessionId), options);
+              const detailResponse = await fetch('/api/session/' + encodeURIComponent(sessionId) + '?reader_offset=0', options);
               if (detailResponse.status === 404) {
                 return {sql_backed:true, _unpublishedNavigation:true, sessions:[], sqlite:{tabs:{}}};
               }

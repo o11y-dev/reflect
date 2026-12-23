@@ -428,7 +428,10 @@ const context={URL,URLSearchParams,AbortController,AbortSignal,console,navigator
   fetch:async url=>{const path=new URL(url,location.href).pathname;requests.push(path);
     if(sample){assert.equal(path,'/reports/showcase.json','static report must not fetch an API');return response(200,input.demo);}
     if(independent && ['/api/skills','/api/workflows','/api/impact','/api/findings','/api/loops'].includes(path))return response(200,{skills:[],workflows:[],impact_checks:[],findings:[],loops:[]});
-    if(path==='/api/session/first')return response(200,captured);
+    if(path==='/api/session/first'){
+      assert.equal(new URL(url,location.href).searchParams.get('reader_offset'),'0');
+      return response(200,captured);
+    }
     if(path==='/api/status')return response(200,{preparation:{state:'running',stage:'refreshing_improvements'}});
     return response(503,{state:'preparing'});}};
 vm.createContext(context);vm.runInContext(bundle,context);

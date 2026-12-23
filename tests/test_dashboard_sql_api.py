@@ -2027,3 +2027,51 @@ def test_packaged_dashboard_serves_social_image(tmp_path):
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/png"
     assert response.content == expected
+
+
+def test_reader_uses_native_dialogue_pages_and_revalidates_the_file(tmp_path, monkeypatch):
+    import json
+
+    from reflect.conversation_adapters import DEFAULT_CONVERSATION_ADAPTERS
+
+    db = tmp_path / "reflect.db"
+    _seed_sql_report_db(db)
+    path = tmp_path / "session.jsonl"
+
+    def message(role, text):
+        return json.dumps({"type": "response_item", "payload": {"type": "message", "role": role, "content": text}}) + "\n"
+
+    path.write_text(
+        message("user", "# AGENTS.md instructions for repo\n<INSTRUCTIONS>rules</INSTRUCTIONS>")
+        + message("user", "Start")
+        + "".join(message("assistant", str(i)) for i in range(102))
+    )
+    conn = connect_sqlite(db)
+    try:
+        conn.execute(
+            "UPDATE raw_events SET source_type='native_session', source_id=? WHERE id='raw-trace-prompt-sql'",
+            (f"native_session:codex:{path}",),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _publish_report(db)
+    client = TestClient(build_dashboard_app(docs_dir=tmp_path, db_path=db))
+    url = "/api/session/sess-sql?reader_offset="
+    assert client.get(url + "-1").status_code == 422
+    first = client.get(url + "0").json()
+    assert first["reader"] == {"offset": 0, "size": 100, "total": 103, "turn_offset": 0}
+    assert first["conversation"][0]["content"] == "Start"
+    assert len(first["conversation"]) == 100
+    assert "telemetry" not in first and "assessments" not in first
+    with monkeypatch.context() as patch:
+        patch.setattr(DEFAULT_CONVERSATION_ADAPTERS, "load", lambda *args: pytest.fail("reparsed unchanged file"))
+        second = client.get(url + "100").json()
+        assert second["reader"]["turn_offset"] == 0
+        assert [event["content"] for event in second["conversation"]] == ["99", "100", "101"]
+    with path.open("a") as handle:
+        handle.write(message("user", "More"))
+    assert client.get(url + "100").json()["reader"]["total"] == 104
+    path.unlink()
+    fallback = client.get(url + "0").json()
+    assert "reader" not in fallback and "telemetry" in fallback

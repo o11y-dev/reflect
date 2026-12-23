@@ -245,6 +245,7 @@ class CodexConversationAdapter(SessionConversationAdapter):
                     role == "user"
                     and text
                     and not text.lstrip().startswith("<environment_context>")
+                    and not (text.startswith("# AGENTS.md instructions for ") and "<INSTRUCTIONS>" in text)
                 ):
                     events.append(
                         ConversationEvent(type="prompt", timestamp=timestamp, content=text)
