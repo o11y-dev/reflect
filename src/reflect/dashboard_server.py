@@ -444,7 +444,7 @@ def build_dashboard_app(
     async def await_initial_snapshot(request, call_next):
         request.state.dashboard_read_order = response_cache.start_read()
         operational = request.url.path in {"/api/status", "/api/refresh", "/api/backend", "/api/database/health", "/api/capture/status",
-                                           "/api/discovery/harnesses", "/api/discovery/harnesses/preference"} or request.url.path.startswith("/api/jobs") or bool(re.fullmatch(r"/api/(?:evaluations|evaluation-pilots)(?:/[^/]+(?:/[^/]+)?)?", request.url.path))
+                                           "/api/discovery/harnesses", "/api/discovery/harnesses/preference"} or request.url.path.startswith(("/api/jobs", "/api/enrichment/")) or bool(re.fullmatch(r"/api/(?:evaluations|evaluation-pilots)(?:/[^/]+(?:/[^/]+)?)?", request.url.path))
         submission = request.method == 'POST' and bool(re.fullmatch(
             r'/api/(?:skills/(?:discover|sync)|maintenance(?:/[^/]+)+|database/[^/]+|memories/sync|loops/[^/]+/build)', request.url.path))
         if request.url.path.startswith("/api/") and not operational and not submission and PublishedSnapshotStore(db_path).current() is None:
@@ -624,6 +624,7 @@ def build_dashboard_app(
         try:
             return read_response(request,
                 improvement_adapter.findings(
+                    inbox=params.get("view") == "inbox",
                     status=(params.get("status") or "").strip() or None,
                     include_resolved=(params.get("include_resolved") or "").lower()
                     in {"1", "true", "yes"},

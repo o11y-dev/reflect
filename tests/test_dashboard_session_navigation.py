@@ -669,6 +669,33 @@ await Promise.resolve();assert.equal(calls,2,'completed navigation no longer ret
 ''', refresh=refresh, first_state=first_state)
 
 
+def test_cached_navigation_polls_without_flashing_status():
+    source = Path('src/reflect/frontend/js_sessions.js').read_text()
+    refresh = source[source.index('  function navigationUrl()'):source.index('  function updateAgentPills()')]
+    _run_browser_contract(r'''
+context.reportUrlWithCurrentFilters=()=> 'http://localhost/api/data?agents=cursor';
+const messages=[];
+Object.defineProperty(defaultElement,'textContent',{set:value=>messages.push(value)});
+const cached={sessions:[{id:'short-one',full_id:'one'}],publication:{state:'stale'}};
+const replies=[response(200,cached),response(503,{state:'busy'}),response(200,cached),
+  response(200,{...cached,publication:{state:'ready'}})];
+context.reportReadResponse=async()=>replies.shift();
+vm.runInContext(input.refresh,context);
+await context.refreshSessionNavigation();
+assert.equal(defaultElement.hidden,true);
+assert.equal(context.D._navigationFromCache,true);
+messages.length=0;
+while(replies.length){
+  assert.equal(context.D._navigationRefreshPending,true);
+  await context.refreshSessionNavigation();
+  assert.equal(listEl.hidden,false);
+}
+assert.deepEqual(messages,[],'background polls must leave the status region alone');
+assert.equal(context.D._navigationFromCache,false);
+assert.equal(context.D._navigationRefreshPending,false);
+''', refresh=refresh)
+
+
 def test_cold_session_detail_can_finish_after_thirty_seconds():
     _run_browser_contract(r"""
 const timers = [];

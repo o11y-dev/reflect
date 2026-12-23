@@ -491,20 +491,33 @@ class MeasurementService:
         measurement_id: str | None = None, recorded_only: bool = False,
     ) -> Iterator[dict[str, Any]]:
         """Read saved comparisons; recorded-only callers label validation pending."""
+        # Start candidate reads from intervention IDs so SQLite can seek directly
+        # into the intervention/time index instead of scanning all measurements.
+        filters = []
+        params: list[Any] = []
+        if candidate_id is not None:
+            filters.append("""m.intervention_id IN (
+                SELECT linked.id FROM interventions linked
+                JOIN workflow_versions version ON version.id = linked.workflow_version_id
+                WHERE version.candidate_id = ?
+            )""")
+            params.append(candidate_id)
+        if measurement_id is not None:
+            filters.append("m.id = ?")
+            params.append(measurement_id)
+        where = "WHERE " + " AND ".join(filters) if filters else ""
         rows = self.conn.execute(
-            """
+            f"""
             SELECT m.id, wv.candidate_id, m.metric_name, m.cohort_json,
                    m.before_value, m.after_value, m.before_count, m.after_count,
                    m.delta, m.verdict, m.measured_at, i.exposure_started_at, wv.id, wv.version, i.id
             FROM measurements m
             JOIN interventions i ON i.id = m.intervention_id
             JOIN workflow_versions wv ON wv.id = i.workflow_version_id
-            WHERE (? IS NULL OR wv.candidate_id = ?)
-              AND (? IS NULL OR m.id = ?)
-            ORDER BY m.measured_at DESC LIMIT ?
+            {where}
+            ORDER BY m.measured_at DESC, m.id DESC LIMIT ?
             """,
-            (candidate_id, candidate_id, measurement_id, measurement_id,
-             -1 if limit is None else max(1, min(limit, 500))),
+            (*params, -1 if limit is None else max(1, min(limit, 500))),
         )
         for row in rows:
             result = {

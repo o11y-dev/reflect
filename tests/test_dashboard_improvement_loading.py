@@ -236,6 +236,7 @@ context.fetch = (url, options) => new Promise((resolve,reject) => {
 });
 const loading = context.loadImprovementData(names, (partial,name)=>publications.push({partial:plain(partial),name}));
 assert.equal(pending.size,6,'all endpoints start independently');
+assert.deepEqual(plain(timer.calls.map(t=>t.ms)),[45000,45000,5000,5000,5000,5000]);
 assert.equal(new Set(signals.values()).size,6,'each endpoint owns its deadline');
 pending.get('impact')(response(200,bodies.impact));
 await new Promise(resolve=>setImmediate(resolve));

@@ -72,6 +72,7 @@ from reflect.cli.compare import compare as compare_commands
 from reflect.cli.database import db as database_commands
 from reflect.cli.database import ingest as ingest_command
 from reflect.cli.diagnostics import diagnose as diagnose_commands
+from reflect.cli.enrichment import delivery, intent
 from reflect.cli.evaluate import evaluate as evaluate_commands
 from reflect.cli.impact import impact as impact_command
 from reflect.cli.memory import memory as memory_commands
@@ -712,6 +713,8 @@ main.add_command(diagnose_commands)
 main.add_command(database_commands)
 main.add_command(ingest_command)
 main.add_command(impact_command)
+main.add_command(intent)
+main.add_command(delivery)
 main.add_command(memory_commands)
 main.add_command(schema_commands)
 from reflect.cli.backend import jobs as jobs_commands

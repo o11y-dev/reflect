@@ -44,6 +44,7 @@ class DashboardImprovementAdapter:
         status: str | None,
         include_resolved: bool,
         limit: int,
+        inbox: bool = False,
     ) -> dict[str, object]:
         with self._service() as service:
             findings = service.list_findings(
@@ -51,6 +52,15 @@ class DashboardImprovementAdapter:
                 status=status,
                 include_resolved=include_resolved,
             )
+            results = {
+                "findings": [item.model_dump(mode="json") for item in findings[:limit]],
+                "finding_total_count": len(findings),
+            }
+            if inbox:
+                # The Inbox displays grouped findings without the global impact rollup.
+                state, coverage, limitations = service.repository.analysis_readiness()
+                return {**results, "analysis_state": state, "analysis_coverage": coverage,
+                        "limitations": limitations}
             summary = service.repository.summary(limit=0)
             if status:
                 observation_record_count = summary.counts_by_status.get(status, 0)
@@ -70,8 +80,7 @@ class DashboardImprovementAdapter:
                 )
             return {
                 "generated_at": summary.generated_at,
-                "findings": [item.model_dump(mode="json") for item in findings[:limit]],
-                "finding_total_count": len(findings),
+                **results,
                 "observation_record_count": observation_record_count,
                 "counts_by_status": summary.counts_by_status,
                 "pending_workflows": summary.pending_workflows,
@@ -123,10 +132,7 @@ class DashboardImprovementAdapter:
             for candidate in candidates:
                 item = candidate.model_dump(mode="json")
                 item["suggestion_assessment"] = service.workflows.suggestion_assessment(candidate)
-                try:
-                    item["skill_id"] = service.skills.skill_for_candidate(candidate.id).id
-                except KeyError:
-                    item["skill_id"] = None
+                item["skill_id"] = service.skills.skill_id_for_candidate(candidate.id)
                 serialized.append(item)
         payload = {"workflows": serialized}
         return _recorded_evidence(payload) if pending else payload

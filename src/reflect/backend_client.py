@@ -9,7 +9,7 @@ import httpx
 
 from reflect.jobs import Job, JobState
 
-API_VERSION = 12
+API_VERSION = 13
 
 
 class BackendError(RuntimeError):

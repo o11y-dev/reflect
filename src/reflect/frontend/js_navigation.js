@@ -1,6 +1,6 @@
 /* ── Tabs ── */
 const tabButtons = Array.from(document.querySelectorAll('.tab'));
-const PRODUCT_TABS = new Set(['sessions','inbox','workflows','skills','impact','explore']);
+const PRODUCT_TABS = new Set(['sessions','inbox','workflows','skills','impact','delivery','explore']);
 const EXPLORE_VIEWS = new Set(['usage','tools','graph','context']);
 let activeExploreView = 'usage';
 

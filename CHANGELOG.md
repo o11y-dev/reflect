@@ -14,6 +14,8 @@
 
 ### Added
 
+- Add opt-in, budgeted task interpretation, separate exploratory Impact comparisons and a Delivery view for local Git, GitHub and GitLab evidence.
+
 - Read Cursor skill-authoring output as bounded native streams. Require a matching session and successful terminal record, extract the final assistant body, and support an explicit catalog-checked model route through discovery job arguments. Draft evidence and review gates still apply; native usage remains unverified.
 
 - Add explicit per-execution OpenAI-key authentication for native Codex evaluations. Freeze the endpoint and credential source, keep keys out of plans/arguments, and expose the configured mode separately from authentication success. Backend API 12 requires restarting older daemons.
@@ -119,6 +121,10 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Keep the Sessions sidebar stable during background refreshes and show the cached report timestamp once.
+
+- Give Inbox and Workflows time to load large reports without repeatedly cancelling requests. Skip the global impact calculation in Inbox and avoid loading skill histories for workflow links.
 
 - Open native session dialogue in pages of 100 messages. Fetch full activity and analysis on demand, and exclude generated Codex AGENTS.md instructions from user turns.
 

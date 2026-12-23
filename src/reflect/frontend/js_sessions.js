@@ -578,8 +578,9 @@ class SessionConversationPlayhead {
     const current = () => dashboardDocumentActive && sessionNavigationFlight === request
       && revision === (D._sessionScopeRevision || 0) && url === navigationUrl();
     D._navigationRefreshPending = false;
-    presentNavigationStatus('loading', 'Loading matching sessions…');
-    listEl.hidden = publishedNavigationUrl !== url && !D._unfilteredNavigation;
+    const background = publishedNavigationUrl === url && !D._unpublishedNavigation;
+    if (!background) presentNavigationStatus('loading', 'Loading matching sessions…');
+    listEl.hidden = !background && !D._unfilteredNavigation;
     try {
       const response = await reportReadResponse(url, {headers:{Accept:'application/json'}, cache:'no-store', signal});
       if (!current()) return;
@@ -587,7 +588,7 @@ class SessionConversationPlayhead {
       if (unavailable?.state === 'preparing' || unavailable?.state === 'busy') {
         if (!current()) return;
         D._navigationRefreshPending = true;
-        presentNavigationStatus('loading', 'The session list is preparing. It will update automatically.');
+        if (!background) presentNavigationStatus('loading', 'The session list is preparing. It will update automatically.');
         return;
       }
       if (!response.ok) throw new Error('Could not load matching sessions.');
@@ -629,7 +630,8 @@ class SessionConversationPlayhead {
         _navigationLoadedAt:new Date().toISOString(),
       });
       listEl.hidden = false;
-      presentNavigationStatus(pending ? 'stale' : '', pending ? `Showing retained sessions · ${navigationSnapshotLabel()}` : '');
+      // The session count already includes the cached snapshot timestamp.
+      if (navigationState) presentNavigationStatus('');
       if (document.getElementById('tab-sessions').classList.contains('active')) updateDashboardHeaderRange(publishedDates);
       renderSessionList();
       if (missingSummary && !selected._navigationOnly && selected._activityLoaded) renderLoadedSession(index);
@@ -958,11 +960,13 @@ class SessionConversationPlayhead {
     if (!detailView.hidden) renderSessionNavigation(filtered);
   }
 
+  let previousNavigationMarkup;
   function renderSessionNavigation(filtered){
     const list = document.getElementById('session-navigation-list');
     if (!list) return;
     const activeId = document.activeElement?.dataset?.sessionNavId;
-    document.getElementById('session-navigation-count').textContent = listHead.textContent;
+    const count = document.getElementById('session-navigation-count');
+    if (count.textContent !== listHead.textContent) count.textContent = listHead.textContent;
     const byId = new Map(filtered.map(session => [session.full_id || session.id, session]));
     const ancestors = new Set();
     let parent = byId.get(dashboardSelectedSessionId)?.parent_session_id;
@@ -977,7 +981,7 @@ class SessionConversationPlayhead {
       const name = navigationName(session);
       nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
     }
-    list.innerHTML = rows.filter(row => !row.session.runtime_only).map(({session, depth, childCount, expanded}) => {
+    const markup = rows.filter(row => !row.session.runtime_only).map(({session, depth, childCount, expanded}) => {
       const id = session.full_id || session.id;
       const title = sessionListIdentity(session).title;
       const name = navigationName(session);
@@ -993,6 +997,9 @@ class SessionConversationPlayhead {
         ${childCount ? `<button type="button" class="session-branch-toggle" data-session-branch="${escHtml(id)}" aria-expanded="${expanded}" aria-label="${expanded ? 'Hide' : 'Show'} ${childCount} child sessions for ${escHtml(title)}">${childCount} child session${childCount === 1 ? '' : 's'}</button>` : ''}
       </div>`;
     }).join('') || (D._unpublishedNavigation ? '' : '<p class="session-ledger-empty">No matching conversations are loaded.</p>');
+    if (markup === previousNavigationMarkup) return;
+    list.innerHTML = markup;
+    previousNavigationMarkup = markup;
     if (activeId) [...list.querySelectorAll('[data-session-nav-id]')]
       .find(item => item.dataset.sessionNavId === activeId)?.focus({preventScroll:true});
   }
