@@ -533,17 +533,19 @@ def attribute(conn, root, changes, commits, since):
 
 def sync(store, project_root, period="month", progress=lambda stage: None):
     root = project_root
+    from reflect.enrichment import ProjectPolicy
+
+    try:
+        policy, enabled = store.policy(root)
+    except ValueError:
+        policy, enabled = ProjectPolicy(project_root=root), None
+    if enabled and policy.expired(enabled):
+        return {"paused": True}
     since = (
         datetime.now(UTC) - timedelta(days={"day": 1, "week": 7, "month": 30, "all": 36500}[period])
     ).isoformat()
     progress("Indexing local commits")
     commits = history(store, root, since)
-    from reflect.enrichment import ProjectPolicy
-
-    try:
-        policy, _ = store.policy(root)
-    except ValueError:
-        policy = ProjectPolicy(project_root=root)
     changes = (
         Provider(policy).sync(store, root, since, progress)
         if policy.provider and not policy.discover_hosts
@@ -598,6 +600,10 @@ def sync(store, project_root, period="month", progress=lambda stage: None):
             previous["retained_from"] = previous.get("retained_from", stamp)
             previous["last_attempt"] = coverage
             result = previous
+    if enabled:
+        current, current_enabled = store.policy(root)
+        if current != policy or current_enabled != enabled or current.expired(current_enabled):
+            return {"paused": True}
     store.save(root, "delivery", result)
     return {
         "commits": len(result["commits"]), "changes": len(result["changes"]),

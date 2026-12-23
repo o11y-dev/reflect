@@ -41,6 +41,10 @@ def test_session_browser_preserves_scope_history_and_mobile_access(dashboard):
         assert 'agents=codex' in page.url and 'range=all' in page.url
         assert len(reads) == original_reads
         page.go_back()
+        expect(page.locator('#session-table-view')).to_be_visible()
+        expect(page.locator('#session-detail-view')).to_be_hidden()
+        assert 'session=' not in page.url
+        page.locator('#sb-list [data-session-id="parent"]').click()
         expect(page.locator('#sb-detail .sb-detail-title')).to_have_text('Original investigation')
         expect(navigation.locator('[data-session-nav-id="parent"]')).to_have_attribute('aria-current', 'page')
         navigation.locator('[data-session-branch="parent"]').click()
@@ -48,6 +52,9 @@ def test_session_browser_preserves_scope_history_and_mobile_access(dashboard):
         navigation.locator('[data-session-nav-id="child"]').click()
         expect(page.locator('#sb-detail .sb-detail-title')).to_have_text('Reviewer · Finch')
         page.go_back()
+        expect(page.locator('#session-table-view')).to_be_visible()
+        expect(page.locator('#session-detail-view')).to_be_hidden()
+        page.locator('#sb-list [data-session-id="parent"]').click()
         expect(page.locator('#sb-detail .sb-detail-title')).to_have_text('Original investigation')
         if directory := os.environ.get('REFLECT_E2E_ARTIFACTS'):
             Path(directory).mkdir(parents=True, exist_ok=True)

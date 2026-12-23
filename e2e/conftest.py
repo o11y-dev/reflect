@@ -62,6 +62,16 @@ def seed_store(db_path, codex_home):
             rows,
         )
         conn.execute(
+            """INSERT INTO steps(id,session_id,seq,type,started_at,created_at,updated_at)
+               VALUES('resumed-prompt','resumed',1,'prompt',?1,?1,?1)""", (TODAY,),
+        )
+        conn.execute(
+            """INSERT INTO conversation_facts(id,step_id,session_id,kind,role,
+                      content_preview_redacted,created_at,updated_at)
+               VALUES('resumed-prompt','resumed-prompt','resumed','prompt','user',
+                      'Resume the synthetic investigation',?1,?1)""", (TODAY,),
+        )
+        conn.execute(
             """INSERT INTO steps(id,session_id,seq,type,summary,started_at,created_at,updated_at)
                         VALUES('span','transport-12345678',1,'runtime_span','code_mode.grpc.stream',?1,?1,?1)""",
             ("2026-02-02T08:00:00+00:00",),

@@ -66,7 +66,7 @@ print(json.dumps({"type":"turn.completed","usage":{"input_tokens":120,"cached_in
         step = f"fixture-step-{i}"
         conn.execute(
             "INSERT INTO steps(id,session_id,seq,type,status,started_at,created_at,updated_at) VALUES (?,'resumed',?,'tool_call','ok',?,?,?)",
-            (step, i, at, at, at),
+            (step, i + 2, at, at, at),
         )
         conn.execute(
             "INSERT INTO tool_calls(id,step_id,session_id,tool_name,status,input_hash,input_preview_redacted,output_preview_redacted,created_at,updated_at) VALUES (?,?,'resumed',?,'ok',?,?,?,?,?)",

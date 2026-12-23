@@ -543,10 +543,11 @@ def analyze(store, project_root, period="week", session=None, progress=lambda st
         from reflect.store.snapshots import active_publication
 
         publication = active_publication(svc.conn)
-        # The same analyzed task revisions require no signal rescans on idle refresh.
+        # Intent can stay cached while a new publication corrects numerical evidence.
         inputs = digest(
             [
                 generation,
+                publication.source_revision if publication else None,
                 [(t["unit"], current[t["unit"]]) for t in tasks],
                 list(
                     svc.conn.execute(
