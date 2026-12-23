@@ -253,7 +253,7 @@ async function pollPreparationStatus(){
   preparationStatusPollTimer = null;
   try {
     const response = await fetch('/api/status', {
-      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'13'},
+      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'14'},
       cache: 'no-store',
     });
     if (!response.ok) throw new Error('status-unavailable');
@@ -333,12 +333,33 @@ async function loadDashboardData(){
   }
   try {
     if (report) {
+      if (isLocalDashboard() && (params.get('tab') || 'sessions') === 'sessions'
+          && (!params.has('session') || params.has('history_session'))) {
+        const historyScope = params.get('history_workspace') || '';
+        const headers = {Accept:'application/json', 'X-Reflect-API-Version':'14'};
+        try {
+          const statusResponse = await fetch('/api/history/status?' + new URLSearchParams({workspace:historyScope}),
+            {headers, cache:'no-store', signal:AbortSignal.timeout(3000)});
+          if (statusResponse.ok) {
+            const status = await statusResponse.json();
+            const listResponse = await fetch('/api/history/sessions?' + new URLSearchParams({workspace:status.workspace}),
+              {headers, cache:'no-store', signal:AbortSignal.timeout(3000)});
+            if (listResponse.ok) {
+              const history = await listResponse.json();
+              if (history.sessions.length || !status.analytics_available || params.has('history_session') || params.has('history_workspace')) {
+                return {sql_backed:true, history_mode:true, history_status:status, history_sessions:history,
+                  _unpublishedNavigation:true, sessions:[], sqlite:{tabs:{}}};
+              }
+            }
+          }
+        } catch { /* Existing telemetry-only reports retain their bounded reader. */ }
+      }
       while (true) {
         if (!dashboardDocumentActive) return null;
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'13'}, signal: controller.signal, cache: 'no-store'};
+          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'14'}, signal: controller.signal, cache: 'no-store'};
           const response = await fetch(reportUrlWithCurrentFilters(), options);
           if (response.ok) return await response.json();
           const pending = response.status === 503 ? await response.json() : null;

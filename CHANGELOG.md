@@ -4,6 +4,8 @@
 
 ### Dependencies
 
+- Add ijson for bounded streaming of historical conversation documents.
+
 - Use the Zstandard backport for reading compressed sessions on Python 3.12 and 3.13.
 
 - Add PyYAML to read GitHub Copilot CLI workspace metadata.
@@ -13,6 +15,10 @@
 - Accept OpenTelemetry hooks 0.15 alongside 0.14; telemetry tests preserve source-specific capability and provenance differences.
 
 ### Added
+
+- Browse and search local conversation History independently of analytics through Sessions, `reflect history`, four read-only MCP tools and the bundled `reflect-history` reference skill. Native indexing uses private SQLite/FTS storage, incremental checkpoints, revision-bound message windows and explicit workspace content/tool consent. Backend API 14 requires restarting older daemons.
+
+- Load session Summary, Execution, Changes and Evidence on demand from bounded canonical queries without reloading the conversation.
 
 - Run time-limited background intent pilots with independent session sampling, redacted evidence, unverified patterns and repository discovery across trusted hosts.
 
@@ -123,6 +129,10 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Expire untimed History content using a separate indexing clock, apply shorter retention immediately, retry failed sources automatically and bound redaction of adversarial text. Manual refresh now resumes a deferred analytics backend through its single canonical route.
+
+- Keep History readers responsive during backfill with smaller publication batches, preserve clipping provenance, reject old message revisions after tool-consent revocation, and prioritize incremental active-session appends.
 
 - Refresh inferred Impact metrics after canonical evidence corrections while reusing unchanged task interpretations. Preserve saved Delivery reports when queued jobs expire or project settings change.
 

@@ -18,9 +18,10 @@ def prepare_scoped_evaluation(db_path: Path):
     BackendLocator(db_path).prepare_scoped_evaluation()
 
 
-def request(db_path: Path, method: str, resource: str, *, params=None, body=None):
+def request(db_path: Path, method: str, resource: str, *, params=None, body=None, history_only=False):
     async def send():
-        endpoint = await BackendLocator(db_path).ensure()
+        locator = BackendLocator(db_path)
+        endpoint = await locator.ensure(history_only=True) if history_only else await locator.ensure()
         return await BackendClient(endpoint).request(method, resource, params=params, body=body,
             idempotency_key=uuid4().hex if method != 'GET' else None)
     try:

@@ -223,12 +223,13 @@ class BackendJobRunner:
     """
 
     def __init__(self, db_path: Path, *, refresh_arguments: dict | None = None,
-                 refresh_interval: int = 300):
+                 refresh_interval: int = 300, analytics_deferred: bool = False):
         self.db_path = Path(db_path).expanduser().resolve()
         self.jobs = JobRegistry(action_store_path(self.db_path))
         self.owner = uuid4().hex
         self.refresh_arguments = refresh_arguments
         self.refresh_interval = refresh_interval
+        self.analytics_deferred = analytics_deferred
         self.next_refresh = 0.0
         self._sync_deferred_refresh = False
         self._scoped_native = False
@@ -237,6 +238,8 @@ class BackendJobRunner:
         self._stopping = False
         self._agent_pool = None
         self._agent_task = None
+        from reflect.history.service import HistoryService
+        self.history = HistoryService(self.db_path)
 
     def initialize_local_state(self) -> None:
         from reflect.store.user_state import UserStateStore
@@ -266,7 +269,9 @@ class BackendJobRunner:
         from reflect.workflow_journal import WorkflowFileJournal
         self.action_recovery_conflicts = await asyncio.to_thread(WorkflowFileJournal(self.jobs.path).recover)
         await asyncio.to_thread(self._recover_abandoned)
-        if self.refresh_arguments is not None:
+        if self.analytics_deferred:
+            self.next_refresh = float('inf')
+        elif self.refresh_arguments is not None:
             await asyncio.to_thread(self.jobs.submit, 'refresh', self.refresh_arguments)
         elif self.db_path.exists():
             from reflect.store.snapshots import PublishedSnapshotStore
@@ -276,6 +281,20 @@ class BackendJobRunner:
         self._task = asyncio.create_task(self._run())
         self._agent_pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
         self._agent_task = asyncio.create_task(self._run(agent=True))
+        if not self._scoped_native:
+            await self.history.start()
+
+    def activate_analytics(self):
+        """An explicit non-History client resumes the normal analytics lifecycle."""
+        if not self.analytics_deferred:
+            return None
+        self.analytics_deferred = False
+        if self.refresh_arguments is not None:
+            self.next_refresh = float('inf')
+            return self.jobs.submit('refresh', self.refresh_arguments)
+        if self.db_path.exists():
+            return self.jobs.submit('publish', {})
+        return None
 
     def _recover_abandoned(self) -> None:
         for owner in self.jobs.running_owners():
@@ -292,6 +311,11 @@ class BackendJobRunner:
     async def _run(self, *, agent: bool = False) -> None:
         owner = self.owner + '-agent' if agent else self.owner
         while not self._stopping:
+            if self.analytics_deferred:
+                # A retrieval-only startup must not drain old provider/analytics
+                # jobs. A normal client or explicit refresh resumes both queues.
+                await asyncio.sleep(0.25)
+                continue
             await asyncio.to_thread(self._recover_abandoned)
             job = await asyncio.to_thread(self.jobs.queued, agent=agent)
             if job is None:
@@ -340,6 +364,7 @@ class BackendJobRunner:
 
     async def close(self) -> None:
         self._stopping = True
+        await self.history.stop()
         if self._task:
             await self._task
         if self._agent_task:

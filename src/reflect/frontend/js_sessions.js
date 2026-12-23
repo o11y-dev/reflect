@@ -295,6 +295,11 @@ class SessionConversationPlayhead {
 }
 
 (function initSessionBrowser(){
+  if (D.history_mode) {
+    const browser = new HistoryBrowser(D.history_status, D.history_sessions);
+    browser.mount();
+    return;
+  }
   const sessions = D.sessions || (D.sessions = []);
   const params = currentParams();
   const initialSessionId = params.get('session');

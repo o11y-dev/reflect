@@ -81,23 +81,17 @@ def install_backend(app, runner: BackendJobRunner, *, token: str, port: int) -> 
 
     @app.get('/api/backend')
     async def backend_identity():
-        return {'api_version': API_VERSION, 'database': str(runner.db_path), 'instance_id': runner.owner}
+        return {'api_version': API_VERSION, 'database': str(runner.db_path), 'instance_id': runner.owner,
+                'analytics_deferred': runner.analytics_deferred}
 
-    # Replace the old in-process preparation endpoints, retaining canonical URLs.
+    @app.post('/api/backend/activate')
+    async def activate_analytics():
+        job = await asyncio.to_thread(runner.activate_analytics)
+        return JSONResponse(job.response() if job else {'state': 'active'}, status_code=202 if job else 200)
+
+    # Product resources install the single canonical refresh route below.
     app.router.routes[:] = [route for route in app.router.routes
-                            if getattr(route, 'path', None) not in {'/api/refresh', '/api/status'}]
-
-    @app.post('/api/refresh')
-    async def refresh(request: Request):
-        if runner.refresh_arguments is None:
-            return JSONResponse({'error': 'Refresh is disabled for this server'}, status_code=409)
-        from reflect.jobs import JobConflict
-        try:
-            job = await asyncio.to_thread(runner.jobs.submit, 'refresh', runner.refresh_arguments,
-                                          idempotency_key=request.headers.get('idempotency-key'))
-        except JobConflict as exc:
-            return JSONResponse({'error': str(exc)}, status_code=409)
-        return JSONResponse(job.response(), status_code=202)
+                            if getattr(route, 'path', None) != '/api/status']
 
     @app.get('/api/status')
     async def status():
@@ -149,13 +143,15 @@ def install_backend(app, runner: BackendJobRunner, *, token: str, port: int) -> 
                 'result': {'details': latest.result} if latest and latest.result else None,
             },
             'refresh_available': runner.refresh_arguments is not None,
-            'automatic_refresh': {'enabled': runner.refresh_arguments is not None,
+            'automatic_refresh': {'enabled': runner.refresh_arguments is not None and not runner.analytics_deferred,
                                   'interval_seconds': runner.refresh_interval,
                                   'next_run_at': next_run},
         }
 
     from reflect.backend_resources import install_product_resources
     install_product_resources(app, runner)
+    from reflect.history.api import install_history
+    install_history(app, runner, project_root=getattr(app.state, 'project_root', None))
 
     # Static catch-all must follow newly installed API resources.
     from starlette.routing import Mount
