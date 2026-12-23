@@ -243,3 +243,56 @@ def test_different_explicit_tasks_cannot_supply_shared_recurrence(conn):
         conn.execute('UPDATE steps SET raw_attrs_json=? WHERE id=?',
                      (json.dumps({'gen_ai.client.prompt.text':prompt}),f'execution-{index}-prompt'))
     assert not any(group['candidate_ready'] for group in ProcedureEvidenceRepository(conn).bundle()['procedures'])
+
+
+@pytest.mark.parametrize("state,expected", [("passed", 1), ("invalidated", 0), ("failed", 0)])
+def test_inferred_workflow_uses_ordered_tool_evidence_and_checked_sessions(
+    conn, tmp_path, monkeypatch, state, expected
+):
+    from reflect import intent_analysis as ia
+    from reflect.enrichment import Enrichment, ProjectPolicy
+    from tests.backend_helpers import publish_actions
+
+    root = str(tmp_path)
+    db = tmp_path / "procedures.db"
+    store = Enrichment(db)
+    conn.execute(
+        "INSERT INTO workspaces(id,root_path,path_hash,label,source_key,created_at,updated_at) VALUES('w',?,'h','label','test','t','t')",
+        (root,),
+    )
+    for idx, h in enumerate(["codex", "claude", "cursor"]):
+        seed_execution(conn, idx, harness=h, verification=state if idx == 2 else "passed")
+    conn.execute("UPDATE execution_units SET workspace_id='w',ended_at=?", (NOW,))
+    conn.execute("UPDATE sessions SET workspace_id='w',ended_at=?", (NOW,))
+    conn.commit()
+    publish_actions(db)
+    store.configure(ProjectPolicy(project_root=root, agent="codex", model="test", native=True))
+
+    def mock(policy, evidence):
+        assert [x[1] for x in evidence] == ["user", "tool", "tool", "tool"]
+        return ia.Interpretation(
+            family="implementation",
+            objective="Implement",
+            target="worker",
+            constraints=[],
+            decisions=[],
+            corrections=[],
+            success_criteria=[],
+            citations=[0, 3],
+            opportunity="Verify payments edits with focused tests",
+            dimension="workflow",
+        ), {}
+
+    monkeypatch.setattr(ia, "invoke", mock)
+    summary = ia.analyze(store, root, "all")
+    assert summary["classified"] == 3, summary
+
+    data = store.read(root, "inferred")
+    assert len(data["opportunities"]) == expected
+    for item in data["opportunities"]:
+        assert item["checked"] == 3
+        assert set(item["sessions"]) == {"session-0", "session-1", "session-2"}
+        for sid in item["sessions"]:
+            task = store.read(root, "intent", sid)["tasks"][0]
+            uid = task["unit"]
+            assert task["segments"][0]["citations"] == [uid + "-prompt", "tool-" + uid + "-2"]

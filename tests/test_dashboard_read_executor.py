@@ -70,9 +70,14 @@ def test_pool_is_lazy_bounded_and_normal_shutdown_cancels_queued_reads(monkeypat
     assert len(pools) == 1 and pools[0].capacity == 2
     with pytest.raises(DashboardReadBusyError):
         executor.submit("dashboard", tmp_path)
+    futures.extend(executor.submit("conversation", tmp_path, "s") for _ in range(2))
+    assert len(pools) == 2 and pools[1].capacity == 1
+    with pytest.raises(DashboardReadBusyError):
+        executor.submit("conversation", tmp_path, "s")
     with pytest.raises(ValueError, match="Unknown dashboard read"):
         executor.submit("apply", tmp_path)
     executor.close()
+    assert pools[1].shutdown_calls == [{"wait": True, "cancel_futures": True}]
     assert all(future.cancelled() for future in futures)
     assert pools[0].shutdown_calls == [{"wait": True, "cancel_futures": True}]
     executor.close()

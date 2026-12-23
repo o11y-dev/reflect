@@ -41,6 +41,13 @@ from reflect.utils import _json_dumps
 from reflect.views.measurements import build_measurements
 
 
+class SessionRuleScope(AnalysisScope):
+    def observation_predicate(self, alias: str = "observations") -> str:
+        # Scope independent session rules without replacing the repository cohort.
+        ids = _json_dumps(sorted(self.session_ids or ())).replace("'", "''")
+        return f"{alias}.scope_type='session' AND {alias}.scope_id IN (SELECT value FROM json_each('{ids}'))"
+
+
 class FindingWorkflowConflict(RuntimeError):
     def __init__(self, candidate_id: str):
         super().__init__("This finding already has a different workflow. Your instructions are kept; open the linked workflow to review or edit it.")
@@ -86,6 +93,7 @@ class ImprovementService:
         dependencies_expanded: bool = False,
         step_scope: dict[str, set[str] | None] | None = None,
         reassess_unit_ids: dict[str, set[str]] | None = None,
+        insight_session_ids: set[str] | None = None,
     ) -> dict[str, int]:
         """Refresh evidence and evaluate a complete selected analysis cohort.
 
@@ -145,7 +153,7 @@ class ImprovementService:
             return self._refresh_findings(
                 now, resolved, workflow_evidence, analysis_scope,
                 integrity_result, contract_inputs, contracts_changed, measure,
-                self.execution_units.rederived_session_ids, step_scope,
+                self.execution_units.rederived_session_ids, step_scope, insight_session_ids,
             )
 
     def _contract_inputs_fingerprint(self) -> str:
@@ -173,6 +181,7 @@ class ImprovementService:
         measure: bool,
         evidence_session_ids: set[str] | None,
         step_scope: dict[str, set[str] | None] | None,
+        insight_session_ids: set[str] | None,
     ) -> dict[str, int]:
         detected = candidates = 0
         evaluated_rules = self.rules if analysis_scope.session_ids != set() else ()
@@ -183,7 +192,9 @@ class ImprovementService:
             premium = next((rule.definition.detector_config["premium_model_patterns"] for rule in session_rules if rule.name == "premium_model"), ["opus", "fable"])
             if session_rules:
                 self._progress("Measuring session usage for workflow rules...")
-            insight_inputs = session_inputs(build_measurements(self.conn, session_ids=analysis_scope.session_ids, include_turns=True), premium_patterns=tuple(premium)) if session_rules else {}
+            insight_ids = analysis_scope.session_ids if insight_session_ids is None else insight_session_ids
+            insight_inputs = session_inputs(build_measurements(self.conn, session_ids=insight_ids, include_turns=True), premium_patterns=tuple(premium)) if session_rules and insight_ids != set() else {}
+            insight_scope = analysis_scope if insight_session_ids is None else SessionRuleScope(session_ids=insight_ids)
             for rule in evaluated_rules:
                 self._progress(f"Evaluating {rule.definition.title}")
                 seen_ids: set[str] = set()
@@ -214,7 +225,8 @@ class ImprovementService:
                         )
                     if self.conn.total_changes > before:
                         candidates += 1
-                resolved += self.repository.resolve_missing(rule.definition, seen_ids, now=now, scope=analysis_scope)
+                scope = insight_scope if isinstance(rule, SessionInsightRule) else analysis_scope
+                resolved += self.repository.resolve_missing(rule.definition, seen_ids, now=now, scope=scope)
             self.timings["detectors"] = perf_counter() - phase_started
             phase_started = perf_counter()
             self._progress("Checking workflow adherence...")

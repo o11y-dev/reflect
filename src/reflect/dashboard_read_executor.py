@@ -15,7 +15,7 @@ def read_revision(db_path: Path, operation: ReadOperation) -> tuple[str, ...]:
     with SnapshotReadContext(db_path) as context:
         revision = context.review_state.revision if context.review_state else 0
         revision_key = (context.snapshot.generation, str(revision))
-        return (*revision_key, "session-last-activity-v2") if operation == "dashboard" else revision_key
+        return (*revision_key, "session-recall-v3") if operation == "dashboard" else revision_key
 
 
 class DashboardReadBusyError(RuntimeError):
@@ -62,24 +62,30 @@ class DashboardReadExecutor:
         if max_workers < 1 or max_outstanding < max_workers:
             raise ValueError("read capacity must cover at least one worker")
         self._max_workers = max_workers
-        self._capacity = threading.BoundedSemaphore(max_outstanding)
+        # Reserve one lazy worker for drill-downs even during a cold aggregate rebuild.
+        self._capacity = {
+            False: threading.BoundedSemaphore(max_outstanding),
+            True: threading.BoundedSemaphore(2),
+        }
         self._lock = threading.Lock()
-        self._pool: ProcessPoolExecutor | None = None
+        self._pools: dict[bool, ProcessPoolExecutor] = {}
         self._futures: set[Future] = set()
         self._closed = False
 
     def submit(self, operation: ReadOperation, db_path: Path, *args: Any, **kwargs: Any) -> Future:
         if operation not in {"dashboard", "explore", "tools", "graph", "session", "conversation"}:
             raise ValueError(f"Unknown dashboard read: {operation}")
-        if not self._capacity.acquire(blocking=False):
+        detail = operation == "conversation"
+        capacity = self._capacity[detail]
+        if not capacity.acquire(blocking=False):
             raise DashboardReadBusyError("Dashboard reads are busy. Retain current data and retry.")
         try:
             with self._lock:
                 if self._closed:
                     raise RuntimeError("Dashboard read executor is closed")
-                if self._pool is None:
-                    self._pool = ProcessPoolExecutor(
-                        max_workers=self._max_workers,
+                if detail not in self._pools:
+                    self._pools[detail] = ProcessPoolExecutor(
+                        max_workers=1 if detail else self._max_workers,
                         mp_context=multiprocessing.get_context("spawn"),
                     )
                 from reflect.store.snapshots import PublishedSnapshotStore
@@ -87,16 +93,16 @@ class DashboardReadExecutor:
                 publication = lease.__enter__()
                 kwargs["publication"] = publication
                 try:
-                    future = self._pool.submit(_read_payload, operation, db_path, args, kwargs)
+                    future = self._pools[detail].submit(_read_payload, operation, db_path, args, kwargs)
                 except BaseException:
                     lease.__exit__(None, None, None)
                     raise
                 future.add_done_callback(lambda _: lease.__exit__(None, None, None))
                 self._futures.add(future)
         except BaseException:
-            self._capacity.release()
+            capacity.release()
             raise
-        future.add_done_callback(self._finished)
+        future.add_done_callback(lambda done: self._finished(done, capacity))
         return future
 
     async def read(self, operation: ReadOperation, db_path: Path, *args: Any, **kwargs: Any):
@@ -108,17 +114,17 @@ class DashboardReadExecutor:
             # its pinned snapshot, finishes safely, and releases its queue slot.
             future.cancel()
 
-    def _finished(self, future: Future) -> None:
+    def _finished(self, future: Future, capacity: threading.BoundedSemaphore) -> None:
         with self._lock:
             self._futures.discard(future)
-        self._capacity.release()
+        capacity.release()
 
     def close(self) -> None:
         with self._lock:
             self._closed = True
-            pool, self._pool = self._pool, None
+            pools, self._pools = self._pools, {}
             futures = tuple(self._futures)
         for future in futures:
             future.cancel()
-        if pool is not None:
+        for pool in pools.values():
             pool.shutdown(wait=True, cancel_futures=True)

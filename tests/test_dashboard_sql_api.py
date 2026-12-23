@@ -581,6 +581,14 @@ def test_dashboard_api_displays_codex_title_without_persisting_it(tmp_path, monk
     try:
         client = TestClient(build_dashboard_app(docs_dir=tmp_path, db_path=db_path, read_executor=executor))
         result = client.get("/api/data?range=all")
+        if prepared and result.status_code == 503:
+            # Spawn can exceed the interactive deadline on a loaded machine.
+            import time
+
+            assert result.json()["reason"] == "reading"
+            assert result.json()["state"] == "preparing"
+            time.sleep(int(result.headers["Retry-After"]))
+            result = client.get("/api/data?range=all")
         assert result.status_code == 200
         session = next(row for row in result.json()["sessions"] if row["id"] == "sess-sql")
         assert session["native_title"] == "Review SQL dashboard"

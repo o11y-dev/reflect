@@ -28,6 +28,8 @@ def delivery():
 @click.option("--model", default="")
 @click.option("--daily-budget", default=20)
 @click.option("--native", is_flag=True)
+@click.option("--pilot-days", type=click.IntRange(0,30), default=0)
+@click.option("--discover-host", "discover_hosts", multiple=True)
 @click.option("--provider", type=click.Choice(["github", "gitlab"]))
 @click.option("--repository", default="")
 def configure(db_path, project_root, **options):

@@ -788,8 +788,10 @@ def prepare_sql_report_db(
                 f"Refreshing the evidence graph for {len(graph_targets):,} session(s)...",
             )
             graph_result = {"nodes": 0, "edges": 0, "refreshed_sessions": 0}
-            for batch in session_batches(graph_targets):
-                scopes = pending_inputs.step_scope("graph")
+            scopes = pending_inputs.step_scope("graph")
+            precise_targets = {sid for sid in graph_targets if scopes.get(sid) is not None}
+            from itertools import chain
+            for batch in chain(session_batches(precise_targets), session_batches(graph_targets - precise_targets)):
                 precise = all(scopes.get(sid) is not None for sid in batch)
                 batch_result = refresh_graph(
                     conn, set(batch),
@@ -895,6 +897,11 @@ def prepare_sql_report_db(
             improvement_result = service.refresh(
                 session_ids=evidence_session_ids,
                 analysis_session_ids=(analysis_scope | evidence_session_ids) if analysis_changed else set(),
+                insight_session_ids=((changed_session_ids | evidence_session_ids) & (analysis_scope | evidence_session_ids)
+                    if analysis_changed and previous and previous[0] == fingerprint and not applied
+                    and not (cost_inputs and cost_inputs.requires_full_refresh)
+                    and not initial_report_inputs.requires_full_refresh and not report_inputs.requires_full_refresh
+                    else None),
                 measure=False, dependencies_expanded=True,
                 step_scope=evidence_inputs.step_scope("improvements"),
                 reassess_unit_ids=reassess_unit_ids,
@@ -916,7 +923,9 @@ def prepare_sql_report_db(
         timings['skill_completion_assessment_seconds'] = perf_counter() - learning_started
         conn.commit()
         workflow_progress("Measuring active workflows...")
+        measurement_started = perf_counter()
         measurement_result = service.measurements.measure_active()
+        timings["active_measurements_seconds"] = perf_counter()-measurement_started
         if measurement_result["created"]:
             service.skills.sync_measurements()
         improvement_result.update(

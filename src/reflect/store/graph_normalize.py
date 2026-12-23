@@ -1602,12 +1602,14 @@ def refresh_graph(
         _create_graph_stage(conn)
         _preserve_execution_graph(conn, scoped_ids)
         conn.execute("""CREATE TEMP TABLE reflect_graph_shared_candidates AS
-            SELECT node.id FROM main.graph_nodes node
-            WHERE node.session_id IS NULL AND EXISTS (
-                SELECT 1 FROM main.graph_edges edge
-                WHERE (edge.source_node_id=node.id OR edge.target_node_id=node.id)
-                  AND edge.session_id IN (SELECT session_id FROM reflect_changed_sessions)
-            )""")
+            SELECT node.id FROM (
+                SELECT source_node_id AS id FROM main.graph_edges
+                WHERE session_id IN (SELECT session_id FROM reflect_changed_sessions)
+                UNION
+                SELECT target_node_id FROM main.graph_edges
+                WHERE session_id IN (SELECT session_id FROM reflect_changed_sessions)
+            ) touched CROSS JOIN main.graph_nodes node ON node.id=touched.id
+            WHERE node.session_id IS NULL""")
         # Preserve existing first-writer metadata for shared nodes still owned
         # by other histories, plus complete parent/exposure Session references.
         conn.execute("""

@@ -511,7 +511,7 @@ def test_measurement_policy_fills_provisional_baseline_then_freezes_real_members
         frozen = second["cohort"]["before_execution_unit_ids"]
         _insert_contract_execution(conn, "pre-later", started_at="2026-07-09T10:00:00+00:00", sequence_base=260)
         third = service.measurements.measure(candidate_id, skip_unchanged=True)
-        assert third["created"] is True  # New diagnostics, unchanged frozen members.
+        assert third["created"] is False  # Live diagnostics do not change the frozen result.
         assert third["cohort"]["before_execution_unit_ids"] == frozen
         assert service.measurements.measure(candidate_id, skip_unchanged=True)["created"] is False
         conn.execute("UPDATE execution_units SET eligible=0 WHERE id='pre-late'")
@@ -2467,8 +2467,8 @@ def test_measurement_keeps_completed_fixed_size_cohort_stable(tmp_path, mutation
         second_sessions = service.measurements.sessions(second["id"])
 
         assert first["after_count"] == second["after_count"] == candidate.measurement_window
-        assert second["created"] is True  # Candidate count changed outside the frozen cohort.
-        assert second["id"] != first["id"]
+        assert second["created"] is False  # Candidate count changed outside the frozen cohort.
+        assert second["id"] == first["id"]
         assert service.measurements.measure(candidate.id, skip_unchanged=True)["created"] is False
         assert second["after_value"] == first["after_value"]
         assert "after-newest" not in {
@@ -3325,5 +3325,29 @@ def test_post_cutover_finding_retains_project_scope(tmp_path):
             assert not preview['checks']['apply_allowed']
             assert current.conn.execute('SELECT count(*) FROM main.observation_sessions WHERE observation_id=?', (finding,)).fetchone()[0] == 1
             assert current.conn.execute('SELECT count(*) FROM main.observation_evidence WHERE observation_id=?', (finding,)).fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_assessment_upgrade_keeps_members_and_ignores_ten_unchanged_passes(tmp_path):
+    service, conn, candidate, _ = _measurement_policy_fixture(tmp_path)
+    try:
+        for i in range(3):
+            _insert_contract_execution(conn, f"pre-{i}", started_at=f"2026-07-0{i+3}T10:00:00+00:00", sequence_base=200+i*3)
+        for version in (2, 3):
+            conn.execute("""UPDATE execution_units SET boundary_json=json_set(boundary_json,
+              '$.assessment.version',?,'$.assessment.input_digest', id || ?)""",(version,version))
+            current = service.measurements.measure(candidate, skip_unchanged=True)
+            if version == 2:
+                original = current
+        assert current["cohort"]["reassessed_from_measurement_id"] == original["id"]
+        for side in ("before","after"):
+            key = f"{side}_execution_unit_ids"
+            assert current["cohort"][key] == original["cohort"][key]
+        for _ in range(10):
+            assert not service.measurements.measure(candidate, skip_unchanged=True)["created"]
+        conn.execute("""UPDATE execution_units SET boundary_json=json_set(boundary_json,
+            '$.assessment.input_digest','correction') WHERE id='post-0'""")
+        assert service.measurements.measure(candidate,skip_unchanged=True)["cohort"]["invalid_members"]
     finally:
         conn.close()

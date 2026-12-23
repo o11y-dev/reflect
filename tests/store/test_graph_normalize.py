@@ -871,3 +871,23 @@ def test_repeated_tools_keep_every_edge_source_without_reinserting_nodes(tmp_pat
         ).fetchone()[0] == 2
     finally:
         conn.close()
+
+
+def test_shared_cleanup_looks_up_changed_edges_before_shared_nodes(tmp_path):
+    conn = connect_sqlite(tmp_path / "shared.db")
+    try:
+        migrate(conn)
+        _seed_refresh_graph(conn)
+        rebuild_graph(conn)
+        statements = []
+        conn.set_trace_callback(statements.append)
+        refresh_graph(conn, {"s2"})
+        conn.set_trace_callback(None)
+        sql = next(s for s in statements if "CREATE TEMP TABLE reflect_graph_shared_candidates AS" in s)
+        conn.execute("CREATE TEMP TABLE reflect_changed_sessions(session_id TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO reflect_changed_sessions VALUES ('s2')")
+        plan = [r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + sql)]
+        assert sum("idx_graph_edges_session" in row for row in plan) == 2, plan
+        assert not any("SCAN node" in row for row in plan), plan
+    finally:
+        conn.close()

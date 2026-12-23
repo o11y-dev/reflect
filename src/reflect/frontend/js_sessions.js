@@ -987,7 +987,7 @@ class SessionConversationPlayhead {
       const title = sessionListIdentity(session).title;
       const name = navigationName(session);
       const accessibleName = nameCounts.get(name) > 1 ? `${name}, Session ${id}` : name;
-      const context = session.navigation_context ? 'Parent shown for context' : session.parent_session_id ? 'Child session' : '';
+      const context = session.conversation_availability==='telemetry_only' ? 'Telemetry only' : session.navigation_context ? 'Parent shown for context' : session.parent_session_id ? 'Child session' : '';
       return `<div class="session-navigation-row" style="--session-depth:${Math.min(depth, 6)}">
         <button type="button" class="session-navigation-item" data-session-nav-id="${escHtml(id)}" aria-label="${escHtml(accessibleName)}"${id === dashboardSelectedSessionId ? ' aria-current="page"' : ''}>
           <span class="session-navigation-title">${escHtml(title)}</span>
@@ -1025,6 +1025,7 @@ class SessionConversationPlayhead {
         const costLabel = cost.status === 'estimated' ? `${fmtCost(cost.cost)} ${unit}` : cost.label;
         const context = [session.navigation_context ? 'Parent shown for context' : session.parent_session_id ? 'Child session' : '',
           session.primary_model === 'codex-auto-review' ? 'Codex auto-review' : '',
+          ({native:'Native source',partial:'Partial conversation',telemetry_only:'Telemetry only'})[session.conversation_availability] || '',
           title.missingPrompt ? 'No saved name or captured prompt' : ''].filter(Boolean).join(' · ');
         const branchLabel = `${fmt(childCount)} child session${childCount === 1 ? '' : 's'}`;
         const branch = childCount ? `<button type="button" class="session-branch-toggle" data-session-branch="${escHtml(id)}"
@@ -1039,10 +1040,12 @@ class SessionConversationPlayhead {
         </tr>`;
       }).join('')
     );
-    const conversations = rows.filter(row => !transport.has(row));
+    const telemetry = rows.filter(row=>!transport.has(row) && !row.depth && !row.childCount && row.session.conversation_availability==='telemetry_only');
+    const conversations = rows.filter(row => !transport.has(row) && !telemetry.includes(row));
+    const telemetryGroup = telemetry.length ? `<details class="session-telemetry"${filterState.q || listEl.querySelector('.session-telemetry')?.open ? ' open' : ''}><summary>Telemetry only (${fmt(telemetry.length)})</summary>${table(telemetry)}</details>` : '';
     const transportGroup = transportRows.length
       ? `<details class="session-transport advanced-review"${transportOpen ? ' open' : ''}><summary>Tool transport traces (${fmt(transportRows.length)})</summary>${table(transportRows)}</details>` : '';
-    listEl.innerHTML = filtered.length ? (conversations.length ? table(conversations) : '') + transportGroup
+    listEl.innerHTML = filtered.length ? (conversations.length ? table(conversations) : '') + telemetryGroup + transportGroup
       : `<p class="session-ledger-empty">${D._unpublishedNavigation ? 'Session navigation is updating.' : hasFilters ? 'No sessions match this scope. Adjust the filters to broaden it.' : 'No sessions have been captured yet.'}</p>`;
     const scroller = listEl.querySelector('.analysis-table-scroll');
     if (scroller) scroller.scrollLeft = scrollLeft;
@@ -1152,7 +1155,9 @@ class SessionConversationPlayhead {
     const waitingForActivity = session.full_id && needsDetail && !session._detailLoadError;
     const sessionTimelineHtml = renderSessionTimelinePanel(session, conversation);
     const bodyHtml = waitingForActivity
-      ? '<div class="chat-loading" role="status"><div class="chat-loading-dot"></div>Loading session activity…</div>'
+      ? (activeDetailTab === 'summary' && !session._navigationOnly
+        ? renderQualityPanel(session) + '<p role="status" class="inbox-copy">Loading observed measurements and execution assessments…</p>'
+        : '<div class="chat-loading" role="status"><div class="chat-loading-dot"></div>Loading session activity…</div>')
       : activeDetailTab === 'evidence'
       ? renderFocusedSessionEvidence(session) + renderTelemetryCockpit(session)
       : activeDetailTab === 'summary'
@@ -1577,7 +1582,7 @@ class SessionConversationPlayhead {
   function renderConversationThread(session, conversation, sessionStartTs, isActivityType){
     if (!conversation.length) {
       if (session._detailLoadError) return ''; // The header already offers a retry.
-      return '<div style="color:var(--text-3);text-align:center;padding:40px">No conversation data for this session</div>';
+      return '<div style="color:var(--text-3);text-align:center;padding:40px">No readable conversation was found. Captured telemetry is available in the session details.</div>';
     }
     const turns = [];
     let current = {events: [], activity: [], index: 0};
