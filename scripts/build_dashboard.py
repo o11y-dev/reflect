@@ -26,6 +26,7 @@ JS_SOURCES = (
     "js_bootstrap.js",
     "js_ledger.js",
     "js_discovery.js",
+    "js_delivery.js",
     "js_evaluations.js",
     "js_diagnostics.js",
     "js_skill_usage.js",

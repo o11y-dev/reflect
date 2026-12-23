@@ -758,6 +758,12 @@ class SkillRegistryService:
         return candidate
 
     def skill_for_candidate(self, candidate_id: str) -> SkillRecord:
+        skill_id = self.skill_id_for_candidate(candidate_id)
+        if skill_id is None:
+            raise KeyError(f"No registered skill for workflow candidate: {candidate_id}")
+        return self.show(skill_id).skill
+
+    def skill_id_for_candidate(self, candidate_id: str) -> str | None:
         row = self.conn.execute(
             """
             SELECT s.id FROM skills s JOIN skill_versions sv ON sv.skill_id = s.id
@@ -766,9 +772,7 @@ class SkillRegistryService:
             """,
             (candidate_id,),
         ).fetchone()
-        if not row:
-            raise KeyError(f"No registered skill for workflow candidate: {candidate_id}")
-        return self.show(str(row[0])).skill
+        return str(row[0]) if row else None
 
     def reviewed_version(self, version_id: str) -> tuple[SkillVersionRecord, WorkflowCandidateRecord]:
         """Resolve exact instructions that still correspond to the reviewed workflow."""

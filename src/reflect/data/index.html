@@ -2962,6 +2962,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
     <span class="app-rail-divider" aria-hidden="true"></span>
     <button class="tab" id="tab-button-skills" type="button" role="tab" aria-label="Skills" title="Skills" aria-selected="false" aria-controls="tab-skills" tabindex="-1" data-tab="skills"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5a2 2 0 0 1 2-2h12v16H7a2 2 0 0 0-2 2z"/><path d="M5 5.5v14a2 2 0 0 1 2-2h12M9 8h6m-6 3h6"/></svg><span class="nav-label">Skills</span></button>
     <button class="tab" id="tab-button-impact" type="button" role="tab" aria-label="Impact" title="Impact" aria-selected="false" aria-controls="tab-impact" tabindex="-1" data-tab="impact"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16"/><path d="M6.5 16v-4m5 4V7m5 9v-6"/><circle cx="6.5" cy="10" r="1"/><circle cx="11.5" cy="5" r="1"/><circle cx="16.5" cy="8" r="1"/></svg><span class="nav-label">Impact</span></button>
+    <button class="tab" id="tab-button-delivery" type="button" role="tab" aria-label="Delivery" title="Delivery" aria-selected="false" aria-controls="tab-delivery" tabindex="-1" data-tab="delivery"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="3"/><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M6 8v8m12-8c0 8-12 3-12 8"/></svg><span class="nav-label">Delivery</span></button>
     <button class="tab" id="tab-button-explore" type="button" role="tab" aria-label="Explore" title="Explore" aria-selected="false" aria-controls="tab-explore-usage" tabindex="-1" data-tab="explore"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="8" cy="18" r="2"/><circle cx="18" cy="17" r="2"/><path d="m8 6.5 8 1m-8.5.5 0 8m2 1 6.5.5m1-8v5.5"/></svg><span class="nav-label">Explore</span></button>
   </nav>
 </aside>
@@ -3110,6 +3111,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 
 <!-- ════════════════════ SESSIONS BROWSER ════════════════════ -->
 <div class="tab-panel active" id="tab-sessions" role="tabpanel" aria-labelledby="tab-button-sessions">
+  <section class="panel product-section" id="inferred-sessions" hidden></section>
   <aside class="session-navigation" id="session-navigation" aria-label="Session navigation">
     <div class="session-navigation-heading"><h2>Sessions</h2><p id="session-navigation-count"></p></div>
     <button type="button" class="session-navigation-toggle" id="session-navigation-toggle" aria-expanded="false" aria-controls="session-navigation-content">Browse sessions</button>
@@ -3239,7 +3241,41 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 </div>
 
 <!-- ════════════════════ IMPACT ════════════════════ -->
+<div class="tab-panel" id="tab-delivery" role="tabpanel" aria-labelledby="tab-button-delivery" hidden>
+  <div class="product-hero view-intro"><div><h2>Delivery</h2><p>Connect captured tasks to repository changes. Each project has its own evidence window.</p></div></div>
+  <section class="panel product-section" id="delivery-panel">
+    <div class="skill-discovery-fields">
+      <label class="workflow-filter-field">Checkout root<input id="delivery-root" list="delivery-projects" placeholder="/path/to/repo"><datalist id="delivery-projects"></datalist></label>
+      <label class="workflow-filter-field">Window<select id="delivery-period"><option value="week">Past week</option><option value="month" selected>Past month</option><option value="day">Past day</option><option value="all">All history</option></select></label>
+      <button class="ledger-button" data-enrich="load">Load saved report</button>
+      <button class="ledger-button primary" data-enrich="sync">Sync delivery</button>
+    </div>
+    <details><summary>Project permissions and background analysis</summary>
+      <p class="product-section-copy">Enabling a CLI sends masked excerpts to its configured model after refresh. A hosted provider may receive private project details. Provider sync reads the selected remote on demand. Saving replaces this project's settings.</p>
+      <div class="skill-discovery-fields">
+      <label class="workflow-filter-field">Agent CLI<select id="delivery-agent"><option value="">Disabled</option><option value="codex">Codex</option><option value="claude">Claude</option></select></label>
+      <label class="workflow-filter-field">Model<input id="delivery-model"></label>
+      <label class="workflow-filter-field">Calls per UTC day<input type="number" min="0" max="500" value="20" id="delivery-budget"></label>
+      <label><input id="delivery-native" type="checkbox"> Include redacted native excerpts</label>
+      <label class="workflow-filter-field">Provider<select id="delivery-provider"><option value="">Local Git only</option><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></label>
+      <label class="workflow-filter-field">Repository<input id="delivery-repo" placeholder="owner/repository"></label>
+      </div>
+      <button class="ledger-button" data-enrich="configure">Save permissions</button>
+    </details>
+    <button class="ledger-button" data-enrich="preview">Preview task</button>
+    <button class="ledger-button" data-enrich="analyze">Analyze task history</button>
+    <div role="status" id="delivery-status"></div>
+    <pre id="delivery-preview" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+  </section>
+  <section class="panel product-section"><h3 class="product-section-title">Repository activity</h3>
+    <input id="delivery-filter" placeholder="Author, reviewer, agent or status" aria-label="Filter loaded changes">
+    <div id="delivery-results"></div>
+    <button class="ledger-button" data-enrich="prev">Previous</button> <button class="ledger-button" data-enrich="next">Next</button>
+  </section>
+  <section class="panel product-section"><h3 class="product-section-title">Task timeline</h3><div id="delivery-tasks"></div></section>
+</div>
 <div class="tab-panel" id="tab-impact" role="tabpanel" aria-labelledby="tab-button-impact" hidden>
+  <section class="panel product-section" id="inferred-impact" hidden></section>
   <div class="product-hero view-intro">
     <div><h2>Impact</h2><p>Check whether later, comparable tasks support a workflow improvement.</p><p class="view-scope">Each comparison uses its recorded task cohorts. Expand a row to see eligibility and evidence.</p></div>
     <div class="product-count" id="measurement-count">0<small>impact checks</small></div>
@@ -3257,6 +3293,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 
 <!-- ════════════════════ INBOX ════════════════════ -->
 <div class="tab-panel" id="tab-inbox" role="tabpanel" aria-labelledby="tab-button-inbox" hidden>
+  <section class="panel product-section" id="inferred-inbox" hidden></section>
   <div class="product-hero view-intro">
     <div><h2>Inbox</h2><p>Inspect findings and repeated behavior before choosing a workflow.</p><p class="view-scope"><span id="inbox-analysis-window">Analysis window not supplied by this report.</span> Retained evidence may include older sessions.</p></div>
     <div class="product-count" id="inbox-signal-count">0<small>needs attention</small></div>
@@ -3285,6 +3322,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 
 <!-- ════════════════════ WORKFLOWS ════════════════════ -->
 <div class="tab-panel" id="tab-workflows" role="tabpanel" aria-labelledby="tab-button-workflows" hidden>
+  <section class="panel product-section" id="inferred-workflows" hidden></section>
   <div class="product-hero view-intro">
     <div><h2>Workflows</h2><p>Choose a useful procedure, inspect the changes, and enable it for one project.</p><p class="view-scope">Each workflow shows the tasks that support it.</p></div>
     <div class="product-count" id="workflow-total-count">0<small>workflow contracts</small></div>
@@ -3579,7 +3617,7 @@ function reportReadResponse(url, options = {}){
   if (isStaticDemo()) return staticReportSource.read(url, options);
   const address = String(url);
   if (address.startsWith('/api/') || address.startsWith(window.location.origin + '/api/')) {
-    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'12'}};
+    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'13'}};
   }
   return fetch(url, options);
 }
@@ -3919,7 +3957,7 @@ async function pollPreparationStatus(){
   preparationStatusPollTimer = null;
   try {
     const response = await fetch('/api/status', {
-      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'12'},
+      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'13'},
       cache: 'no-store',
     });
     if (!response.ok) throw new Error('status-unavailable');
@@ -4004,7 +4042,7 @@ async function loadDashboardData(){
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'12'}, signal: controller.signal, cache: 'no-store'};
+          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'13'}, signal: controller.signal, cache: 'no-store'};
           const response = await fetch(reportUrlWithCurrentFilters(), options);
           if (response.ok) return await response.json();
           const pending = response.status === 503 ? await response.json() : null;
@@ -4098,7 +4136,7 @@ async function loadDashboardData(){
 async function loadImprovementData(names, onResource){
   if (!dashboardDocumentActive || !D?.sql_backed || (!isStaticDemo() && !reportSupportsServerFiltering())) return IMPROVEMENT_DATA;
   const requests = [
-    ['findings', '/api/findings', payload => ({
+    ['findings', '/api/findings?view=inbox', payload => ({
       ...payload,
       observations:payload.findings || [],
       finding_total_count:Number(payload.finding_total_count ?? (payload.findings || []).length),
@@ -4124,7 +4162,9 @@ async function loadImprovementData(names, onResource){
     const read = {controller};
     improvementReads.set(name, read);
     read.promise = (async () => {
-      let timeout = window.setTimeout(() => controller.abort(), 5000);
+      // Keep one in-flight read across status polls while a large ledger loads.
+      const deadline = ['findings','workflows'].includes(name) ? 45000 : 5000;
+      let timeout = window.setTimeout(() => controller.abort(), deadline);
       const requestOptions = {headers:{Accept:'application/json'},signal:controller.signal};
       const loaded_at = IMPROVEMENT_DATA.resources?.[name]?.loaded_at ?? null;
       const previous = IMPROVEMENT_DATA.resources?.[name];
@@ -6109,6 +6149,110 @@ class SkillDiscoveryPanel {
 }
 
 const skillDiscovery = new SkillDiscoveryPanel();
+/* Read prepared analysis only. Provider and agent actions require project settings. */
+(function(){
+  const field = id => document.getElementById('delivery-'+id);
+  if (!field('panel')) return;
+  if (isStaticDemo()) {
+    document.getElementById('tab-button-delivery').hidden=true;
+    return;
+  }
+  const source = id => '<a href="?tab=sessions&amp;range=all&amp;session='+encodeURIComponent(id)+'">Session '+escHtml(id.slice(-8))+'</a>';
+  const taskRow = task => '<details><summary>'+escHtml(task.started.slice(0,16)+' · '+task.family+' · '+(task.segments[0]?.objective || 'No supported request'))+'</summary>'+
+    task.segments.map(s=>'<p>'+escHtml([s.target,...s.constraints,...s.decisions,...s.corrections,...s.success_criteria].filter(Boolean).join(' · '))+'</p><small>'+escHtml(s.citations.join(', '))+'</small>').join('')+
+    '<p>'+source(task.session)+' · Recorded outcome '+escHtml(task.outcome || 'unknown')+'</p></details>';
+  let offset=0, report={}, version=0;
+  function render(){
+    const query=field('filter').value.trim().toLowerCase();
+    const rows=[...(report.changes||[]),...(report.commits||[])].filter(r=>JSON.stringify(r).toLowerCase().includes(query));
+    field('results').innerHTML=report.updated ?
+      '<p>'+escHtml(report.repository || 'Local Git')+' · '+report.commits_total+' commits · '+(report.provider ? report.opened+' opened · '+report.merged+' merged':'Provider unavailable')+' · Since '+escHtml(report.since.slice(0,10))+' · Synced '+escHtml(report.updated.slice(0,16))+'</p>'+
+      rows.map(r=>{
+        const links=(r.links||[]).map(l=>source(l.session)+' · '+escHtml([l.agent,l.role,l.basis,l.objective||''].join(' '))).join('<br>');
+        const summary=r.sha ? r.sha.slice(0,12)+' · '+r.stamp.slice(0,10)+' · '+r.files+' files · +'+r.additions+' −'+r.deletions :
+          '#'+r.number+' · '+r.title+' · '+r.state+' · '+r.author;
+        const info=r.sha ? r.sha : ['Review evidence '+(r.reviewers.join(', ')||'unavailable'),'Approvals '+(r.approvals.join(', ')||'none recorded'),'CI '+(r.checks.join(', ')||'unknown'),r.branch,r.merged?'Merged '+r.merged:'',
+          r.commits.length+' commit references',r.calls ? r.tokens+' recorded input/output tokens':'Usage unknown',
+          r.priced_calls ? '$'+r.estimated_usd.toFixed(3)+' estimated ('+r.priced_calls+'/'+r.calls+' calls priced)':'Cost unknown',r.url].join(' · ');
+        return '<details><summary>'+escHtml(summary)+(links?' · Agent linked':'')+'</summary><p>'+escHtml(info)+'</p>'+(links||'No captured link')+(r.hints||[]).map(h=>'<p>'+source(h.session)+' · '+escHtml(h.confidence)+' branch match, no cost assigned</p>').join('')+'</details>';
+      }).join('') : 'No saved report. Enter a checkout root and sync delivery.';
+    document.querySelector('[data-enrich="prev"]').disabled=offset===0;
+    document.querySelector('[data-enrich="next"]').disabled=offset+100>=Math.max(report.changes_total||0,report.commits_total||0);
+  }
+  async function load(){
+    const seq=++version, root=field('root').value.trim();
+    const query='?project_root='+encodeURIComponent(root);
+    const [data,intent]=await Promise.all(['delivery'+query+'&offset='+offset,'intent'+query].map(path=>ledgerRequest('/api/enrichment/'+path)));
+    if(seq!==version || root!==field('root').value.trim()) return;
+    report=data;
+    render();
+    field('projects').innerHTML=intent.projects.map(p=>'<option value="'+escHtml(p.project_root)+'"></option>').join('');
+    const p=intent.projects.find(p=>p.project_root===root)||{};
+    field('agent').value=p.agent||'';
+    field('model').value=p.model||'';
+    field('native').checked=!!p.native;
+    field('provider').value=p.provider||'';
+    field('repo').value=p.repository||'';
+    field('budget').value=p.daily_budget??20;
+    const failures=(intent.attempts||[]).filter(a=>a.status!=='complete').length;
+    field('tasks').innerHTML='<p>'+intent.calls_today+' calls today · '+failures+' failed or reserved · '+(intent.classified||0)+' classified · '+(intent.pending||0)+' pending in latest run</p>'+intent.tasks.map(taskRow).join('');
+  }
+  const fail=e=>{field('status').textContent=e.message;};
+  field('filter').oninput=render;
+  field('root').onchange=()=>{offset=0; load().catch(fail);};
+  document.getElementById('tab-delivery').addEventListener('click',async e=>{
+    const action=e.target.dataset.enrich;
+    if(!action)return;
+    const project_root=field('root').value.trim();
+    if(!project_root){field('status').textContent='Enter a project folder.';return;}
+    field('preview').textContent='';
+    field('status').textContent='Loading…';
+    try{
+      if(action==='configure'){
+        await ledgerRequest('/api/enrichment/project',{method:'PUT',body:{project_root,agent:field('agent').value||null,
+          model:field('model').value,native:field('native').checked,daily_budget:Number(field('budget').value),
+          provider:field('provider').value||null,repository:field('repo').value}});
+      }else if(['sync','analyze','preview'].includes(action)){
+        let job=await ledgerRequest('/api/enrichment/'+action,{method:'POST',body:{project_root,period:field('period').value}});
+        if(action==='preview') field('preview').textContent=JSON.stringify(job,null,2);
+        while(['queued','running'].includes(job.state)){
+          field('status').textContent=job.progress?.stage||job.state;
+          await new Promise(resolve=>setTimeout(resolve,1500));
+          job=await ledgerRequest(job.status_url);
+        }
+        if(job.state && job.state!=='succeeded') throw new Error(job.error||job.state);
+      }
+      offset=action==='prev'?Math.max(0,offset-100):action==='next'?offset+100:0;
+      try{localStorage.setItem('reflect.delivery.root',project_root);}catch{}
+      await load();
+      field('status').textContent='Ready';
+    }catch(error){fail(error);}
+  });
+  try{field('root').value=localStorage.getItem('reflect.delivery.root')||'';}catch{}
+  document.addEventListener('dashboard-route-changed',async e=>{
+    const tab=e.detail.tab;
+    if(tab==='delivery'){load().catch(fail);return;}
+    const panel=document.getElementById('inferred-'+tab);
+    if(!panel)return;
+    panel.hidden=true;
+    const root=field('root').value.trim(), sid=currentParams().get('session');
+    if(!root || (tab==='sessions'&&!sid))return;
+    try{
+      const result=await ledgerRequest('/api/enrichment/'+(tab==='sessions'?'intent':'inferred')+'?project_root='+encodeURIComponent(root)+(sid?'&session='+encodeURIComponent(sid):''));
+      if(result.stale){
+        panel.textContent='Inferred comparisons use an older report. Run analysis in Delivery to recheck evidence.';
+        panel.hidden=false;
+        return;
+      }
+      const rows=tab==='sessions'?result.tasks.map(taskRow):tab==='impact'?(result.comparisons||[]).map(c=>'<p>'+escHtml(c.family+' · '+c.metric+' · '+c.state+' · '+[c.before,c.after].map(v=>(v.mean??'Unavailable')+' ('+v.measured+'/'+v.selected+')').join(' → '))+'</p>'):
+        (result.opportunities||[]).map(o=>'<details><summary>Draft opportunity · '+escHtml(o.family)+' · '+o.checked+' independently checked sessions</summary><p>'+escHtml(o.proposal)+'</p>'+o.sessions.map(source).join(' · ')+'</details>');
+      if(tab==='inbox') for(const c of result.coaching||[]) rows.push('<p>Draft opportunity · '+escHtml(c.dimension)+' · '+escHtml(c.summary)+' '+(c.session?source(c.session):'')+'</p>');
+      panel.innerHTML='<h3 class="product-section-title">Inferred · '+escHtml(root)+'</h3>'+rows.join('');
+      if(tab==='inbox' && rows.length) panel.insertAdjacentHTML('beforeend','<small>Sample of '+Number(result.sample)+' classified tasks. Benefits unmeasured.</small>');
+      panel.hidden=!rows.length;
+    }catch{panel.hidden=true;}
+  });
+})();
 /* Controlled trials read the same report as CLI/MCP; ordinary Impact keeps its cohorts. */
 function controlledEvaluationMarkup(item){
   const report = item.report || {}, pairs = report.pairs || {}, setup = report.setup || {};
@@ -6364,7 +6508,7 @@ async function loadSkillUsageGraph(skillId, container, filters = {}) {
 }
 /* ── Tabs ── */
 const tabButtons = Array.from(document.querySelectorAll('.tab'));
-const PRODUCT_TABS = new Set(['sessions','inbox','workflows','skills','impact','explore']);
+const PRODUCT_TABS = new Set(['sessions','inbox','workflows','skills','impact','delivery','explore']);
 const EXPLORE_VIEWS = new Set(['usage','tools','graph','context']);
 let activeExploreView = 'usage';
 
@@ -7205,8 +7349,9 @@ class SessionConversationPlayhead {
     const current = () => dashboardDocumentActive && sessionNavigationFlight === request
       && revision === (D._sessionScopeRevision || 0) && url === navigationUrl();
     D._navigationRefreshPending = false;
-    presentNavigationStatus('loading', 'Loading matching sessions…');
-    listEl.hidden = publishedNavigationUrl !== url && !D._unfilteredNavigation;
+    const background = publishedNavigationUrl === url && !D._unpublishedNavigation;
+    if (!background) presentNavigationStatus('loading', 'Loading matching sessions…');
+    listEl.hidden = !background && !D._unfilteredNavigation;
     try {
       const response = await reportReadResponse(url, {headers:{Accept:'application/json'}, cache:'no-store', signal});
       if (!current()) return;
@@ -7214,7 +7359,7 @@ class SessionConversationPlayhead {
       if (unavailable?.state === 'preparing' || unavailable?.state === 'busy') {
         if (!current()) return;
         D._navigationRefreshPending = true;
-        presentNavigationStatus('loading', 'The session list is preparing. It will update automatically.');
+        if (!background) presentNavigationStatus('loading', 'The session list is preparing. It will update automatically.');
         return;
       }
       if (!response.ok) throw new Error('Could not load matching sessions.');
@@ -7256,7 +7401,8 @@ class SessionConversationPlayhead {
         _navigationLoadedAt:new Date().toISOString(),
       });
       listEl.hidden = false;
-      presentNavigationStatus(pending ? 'stale' : '', pending ? `Showing retained sessions · ${navigationSnapshotLabel()}` : '');
+      // The session count already includes the cached snapshot timestamp.
+      if (navigationState) presentNavigationStatus('');
       if (document.getElementById('tab-sessions').classList.contains('active')) updateDashboardHeaderRange(publishedDates);
       renderSessionList();
       if (missingSummary && !selected._navigationOnly && selected._activityLoaded) renderLoadedSession(index);
@@ -7585,11 +7731,13 @@ class SessionConversationPlayhead {
     if (!detailView.hidden) renderSessionNavigation(filtered);
   }
 
+  let previousNavigationMarkup;
   function renderSessionNavigation(filtered){
     const list = document.getElementById('session-navigation-list');
     if (!list) return;
     const activeId = document.activeElement?.dataset?.sessionNavId;
-    document.getElementById('session-navigation-count').textContent = listHead.textContent;
+    const count = document.getElementById('session-navigation-count');
+    if (count.textContent !== listHead.textContent) count.textContent = listHead.textContent;
     const byId = new Map(filtered.map(session => [session.full_id || session.id, session]));
     const ancestors = new Set();
     let parent = byId.get(dashboardSelectedSessionId)?.parent_session_id;
@@ -7604,7 +7752,7 @@ class SessionConversationPlayhead {
       const name = navigationName(session);
       nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
     }
-    list.innerHTML = rows.filter(row => !row.session.runtime_only).map(({session, depth, childCount, expanded}) => {
+    const markup = rows.filter(row => !row.session.runtime_only).map(({session, depth, childCount, expanded}) => {
       const id = session.full_id || session.id;
       const title = sessionListIdentity(session).title;
       const name = navigationName(session);
@@ -7620,6 +7768,9 @@ class SessionConversationPlayhead {
         ${childCount ? `<button type="button" class="session-branch-toggle" data-session-branch="${escHtml(id)}" aria-expanded="${expanded}" aria-label="${expanded ? 'Hide' : 'Show'} ${childCount} child sessions for ${escHtml(title)}">${childCount} child session${childCount === 1 ? '' : 's'}</button>` : ''}
       </div>`;
     }).join('') || (D._unpublishedNavigation ? '' : '<p class="session-ledger-empty">No matching conversations are loaded.</p>');
+    if (markup === previousNavigationMarkup) return;
+    list.innerHTML = markup;
+    previousNavigationMarkup = markup;
     if (activeId) [...list.querySelectorAll('[data-session-nav-id]')]
       .find(item => item.dataset.sessionNavId === activeId)?.focus({preventScroll:true});
   }
@@ -11728,7 +11879,7 @@ function initGraphs() {
     try {
       const url = new URL('/api/explore/graph', window.location.href);
       url.searchParams.set('session', selectedSession);
-      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'12'}});
+      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'13'}});
       if (!response.ok) throw new Error('workspace-graph-fetch-failed');
       const payload = await response.json();
       if (disposed || requestId !== workspaceRequest) return;

@@ -741,7 +741,7 @@ def test_dashboard_api_uses_sql_when_db_is_configured(tmp_path):
     assert tool_inventory["mcp_tools"][0]["name"].endswith("/jira_search")
 
 
-def test_dashboard_improvement_endpoints_expose_durable_ledger(tmp_path):
+def test_dashboard_improvement_endpoints_expose_durable_ledger(tmp_path, monkeypatch):
     db_path = tmp_path / "reflect.db"
     _seed_sql_report_db(db_path)
     observation_id = _seed_improvement_ledger(db_path)
@@ -765,7 +765,15 @@ def test_dashboard_improvement_endpoints_expose_durable_ledger(tmp_path):
     findings = client.get("/api/findings")
     detail = client.get(f"/api/findings/{observation_id}")
     provenance_sessions = client.get(f"/api/findings/{observation_id}/evidence")
-    workflows = client.get("/api/workflows")
+    from reflect.improvements.skills import SkillRegistryService
+    with monkeypatch.context() as patch:
+        patch.setattr(ImprovementRepository, "summary", lambda *a, **kw: pytest.fail("unneeded impact summary"))
+        patch.setattr(SkillRegistryService, "show", lambda *a, **kw: pytest.fail("unneeded skill history"))
+        inbox = client.get("/api/findings?view=inbox").json()
+        for key in ("findings", "finding_total_count", "analysis_state", "analysis_coverage", "limitations"):
+            assert inbox[key] == findings.json()[key]
+        assert "verified_improvement_rate" not in inbox
+        workflows = client.get("/api/workflows")
     verification_workflows = client.get("/api/workflows?type=verification&status=pending")
     loop_workflows = client.get("/api/workflows?type=loop")
     loops = client.get("/api/loops")

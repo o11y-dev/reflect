@@ -515,6 +515,10 @@ draft; it does not attach a finding's metric or baseline. Its `--from-workflow I
 option links bounded source-session evidence from an existing workflow, not
 the full finding-to-impact relationship.
 
+### Interpret tasks and track delivery
+
+[Delivery and intent analysis](docs/intent-delivery.md) combines local Git history with optional provider sync and budgeted task interpretation. Inferred comparisons stay separate from recorded Impact.
+
 ### Generate skills and monitor their use
 
 Open **Skills → Discover skills**, choose a project and evidence window, then pick the local CLI that will write the draft. Reflect remembers an interactive choice for that project. The selected author can learn from sessions captured by any supported agent in the project.

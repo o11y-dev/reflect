@@ -402,7 +402,7 @@ def test_dashboard_activity_widgets_live_on_explore_usage_view(path: Path):
     assert 'id="hm-grid"' in text
     assert 'id="hour-bars"' in text
     assert 'id="weekly-trends-table"' in text
-    assert "const PRODUCT_TABS = new Set(['sessions','inbox','workflows','skills','impact','explore'])" in text
+    assert "const PRODUCT_TABS = new Set(['sessions','inbox','workflows','skills','impact','delivery','explore'])" in text
     assert "LEGACY_TAB_LOCATIONS" not in text
 
 
@@ -436,7 +436,7 @@ def test_dashboard_uses_product_navigation_and_durable_improvement_surfaces(path
     assert 'id="obs-hero-grid"' not in text
     assert 'id="obs-signals"' not in text
     assert 'id="obs-next-moves"' not in text
-    assert "'/api/findings'" in text
+    assert "'/api/findings?view=inbox'" in text
     assert "'/api/workflows'" in text
     assert "'/api/loops'" in text
     assert "function sortObservedLoops(items)" in text

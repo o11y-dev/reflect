@@ -635,6 +635,8 @@ def test_recorded_measurements_preserve_saved_results_without_current_validation
                           side_effect=AssertionError("Recorded reads must not inspect partial current evidence")):
             assert service.measurements.list(measurement_id=measured["id"], recorded_only=True) == expected
             assert list(service.measurements.iter_results(candidate_id=candidate_id, recorded_only=True)) == expected
+            assert service.measurements.list(candidate_id=candidate_id, measurement_id=measured["id"], recorded_only=True) == expected
+            assert not service.measurements.list(candidate_id="unrelated", measurement_id=measured["id"], recorded_only=True)
         assert conn.execute("SELECT * FROM measurements WHERE id=?", (measured["id"],)).fetchone() == stored
         current = service.measurements.list(measurement_id=measured["id"])[0]
         assert current["cohort"]["measurement_state"] == "not_measurable"

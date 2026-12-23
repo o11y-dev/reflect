@@ -178,7 +178,7 @@ class JobRegistry:
             row = None
             for candidate in rows:
                 decoded = self._decode(candidate)
-                if (decoded.kind in {'skill_discovery', 'loop_build', 'engineering_evaluation', 'pilot_collect', 'pilot_discovery', 'ai_diagnosis'}) != agent:
+                if (decoded.kind in {'skill_discovery', 'loop_build', 'engineering_evaluation', 'pilot_collect', 'pilot_discovery', 'ai_diagnosis', 'intent_analysis', 'delivery_sync'}) != agent:
                     continue
                 dependency_id = decoded.arguments.get('_depends_on')
                 if dependency_id:

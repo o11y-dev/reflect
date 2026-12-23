@@ -253,7 +253,7 @@ async function pollPreparationStatus(){
   preparationStatusPollTimer = null;
   try {
     const response = await fetch('/api/status', {
-      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'12'},
+      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'13'},
       cache: 'no-store',
     });
     if (!response.ok) throw new Error('status-unavailable');
@@ -338,7 +338,7 @@ async function loadDashboardData(){
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'12'}, signal: controller.signal, cache: 'no-store'};
+          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'13'}, signal: controller.signal, cache: 'no-store'};
           const response = await fetch(reportUrlWithCurrentFilters(), options);
           if (response.ok) return await response.json();
           const pending = response.status === 503 ? await response.json() : null;
@@ -432,7 +432,7 @@ async function loadDashboardData(){
 async function loadImprovementData(names, onResource){
   if (!dashboardDocumentActive || !D?.sql_backed || (!isStaticDemo() && !reportSupportsServerFiltering())) return IMPROVEMENT_DATA;
   const requests = [
-    ['findings', '/api/findings', payload => ({
+    ['findings', '/api/findings?view=inbox', payload => ({
       ...payload,
       observations:payload.findings || [],
       finding_total_count:Number(payload.finding_total_count ?? (payload.findings || []).length),
@@ -458,7 +458,9 @@ async function loadImprovementData(names, onResource){
     const read = {controller};
     improvementReads.set(name, read);
     read.promise = (async () => {
-      let timeout = window.setTimeout(() => controller.abort(), 5000);
+      // Keep one in-flight read across status polls while a large ledger loads.
+      const deadline = ['findings','workflows'].includes(name) ? 45000 : 5000;
+      let timeout = window.setTimeout(() => controller.abort(), deadline);
       const requestOptions = {headers:{Accept:'application/json'},signal:controller.signal};
       const loaded_at = IMPROVEMENT_DATA.resources?.[name]?.loaded_at ?? null;
       const previous = IMPROVEMENT_DATA.resources?.[name];

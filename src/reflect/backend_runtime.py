@@ -38,6 +38,18 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
     if job is None or job.state != JobState.RUNNING or job.owner != owner:
         return
     try:
+        if job.kind in {'intent_analysis', 'delivery_sync'}:
+            from reflect.delivery import sync
+            from reflect.enrichment import Enrichment
+            from reflect.intent_analysis import analyze
+
+            def progress(stage):
+                registry.update(job_id, owner=owner, progress={'stage': stage})
+
+            run = analyze if job.kind == 'intent_analysis' else sync
+            result = run(Enrichment(db_path), **job.arguments, progress=progress)
+            registry.update(job_id, owner=owner, state=JobState.SUCCEEDED, result=result)
+            return
         if job.kind == 'ai_diagnosis':
             from reflect.diagnostics.service import DiagnosticService
             def diagnostic_progress(stage):
@@ -278,6 +290,11 @@ class BackendJobRunner:
             try:
                 await asyncio.get_running_loop().run_in_executor(
                     (self._agent_pool if agent else self._pool), _execute_job, self.db_path, self.jobs.path, job.job_id, owner)
+                if job.kind in {"refresh", "publish"} and not self._scoped_native:
+                    from reflect.enrichment import Enrichment
+                    finished = await asyncio.to_thread(self.jobs.get, job.job_id)
+                    if finished and finished.state == JobState.SUCCEEDED:
+                        await asyncio.to_thread(Enrichment(self.db_path).schedule, self.jobs)
             except Exception as exc:
                 if isinstance(exc, BrokenProcessPool):
                     pool = self._agent_pool if agent else self._pool
