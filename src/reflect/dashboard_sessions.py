@@ -31,6 +31,7 @@ from reflect.telemetry_facts import (
     extract_skill_names_from_text,
     extract_subagent_name_from_tool,
 )
+from reflect.transcript_source import native_session_path as _native_session_path
 from reflect.utils import _sanitize_command_display, logger
 
 
@@ -865,7 +866,7 @@ def _reader_page(row: dict, offset: int) -> dict | None:
     return {
         "session_id": session_id,
         "session": {key: row[key] for key in ("id", "agent", "title", "started_at")},
-        "conversation_source": "native",
+        "conversation_source": "native", "conversation_availability": "available",
         "conversation": [event.as_dict() for event in page],
         "reader": {"offset": offset, "size": size, "total": len(events),
                    "turn_offset": max(0, prompts - int(page[0].type == "response"))},
@@ -885,7 +886,7 @@ def load_session_detail(
     try:
         cursor = conn.execute(
             """
-            SELECT s.*, COALESCE(a.name, '') AS agent
+            SELECT s.*, (SELECT root_path FROM workspaces WHERE id=s.workspace_id) AS root_path, COALESCE(a.name, '') AS agent
             FROM sessions s
             LEFT JOIN agents a ON a.id = s.agent_id
             WHERE s.id = ?
@@ -1517,6 +1518,9 @@ def load_session_detail(
         ),
         "conversation": conversation,
         "conversation_source": conversation_source,
+        "conversation_availability": ("available" if {"prompt","response"} <= {e["type"] for e in conversation if e.get("content")}
+            else "partial" if conversation else "source_unavailable" if session_row.get("source_kind")=="native_session"
+            else "telemetry_only"),
         "file_activity": file_activity,
         "token_usage": token_usage,
         **focus,
@@ -1624,20 +1628,3 @@ def _tool_result_observed(tool: dict, attrs: dict, event_type: str) -> bool:
     # Retained canonical rows may carry an explicit terminal status without
     # result text or the original provider event name.
     return tool.get("status") in {"ok", "error"}
-
-
-def _native_session_path(session_row: dict[str, object]) -> Path | None:
-    """Resolve a local native transcript path from canonical session provenance."""
-    if str(session_row.get("source_kind") or "") != "native_session":
-        return None
-    source_ref = str(session_row.get("source_ref") or "")
-    prefix, separator, remainder = source_ref.partition(":")
-    if prefix != "native_session" or not separator:
-        return None
-    _agent, separator, path_text = remainder.partition(":")
-    if not separator or not path_text:
-        return None
-    path = Path(path_text).expanduser()
-    if _agent == "codex" and path.suffix == ".jsonl" and not path.is_file():
-        path = path.with_suffix(".jsonl.zst")
-    return path if path.is_file() else None

@@ -18,6 +18,7 @@ class SessionRow(ReflectModel):
     started_at: str
     last_active_at: str | None = None
     runtime_only: bool = False
+    conversation_availability: str = "unknown"
     ended_at: str | None = None
     duration_ms: int
     event_count: int
@@ -184,6 +185,12 @@ def list_sessions(
               SELECT 1 FROM steps st WHERE st.session_id = s.id
                 AND (st.type <> 'runtime_span' OR COALESCE(st.summary, '') NOT GLOB 'code_mode.grpc.*')
             ) ELSE 0 END AS runtime_only,
+          CASE WHEN s.source_kind='native_session' OR EXISTS (
+            SELECT 1 FROM raw_events re WHERE re.session_id=s.id AND re.source_type='native_session'
+          ) THEN 'native'
+          WHEN EXISTS (SELECT 1 FROM conversation_facts cf WHERE cf.session_id=s.id
+            AND cf.role IN ('user','assistant') AND length(cf.content_preview_redacted)>0)
+          THEN 'partial' ELSE 'telemetry_only' END AS conversation_availability,
           COALESCE(
             sr.duration_ms,
             CASE

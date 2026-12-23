@@ -14,7 +14,8 @@ from reflect.graph import _compute_weekly_trends
 from reflect.session_quality import read_session_quality
 from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
 from reflect.store.sqlite import consistent_snapshot
-from reflect.utils import _json_loads
+from reflect.transcript_source import indexed_rollouts
+from reflect.utils import _json_dumps, _json_loads
 from reflect.views.measurements import MeasurementView
 
 
@@ -318,6 +319,17 @@ def build_dashboard_payload(
         visible_ids = {row.session_id for row in page.rows}
         parent_rows = session_navigation_parents(conn, visible_ids)
         session_rows = [*sessions_page["rows"], *(row.model_dump() for row in parent_rows)]
+        unresolved = {
+            row["session_id"]: row for row in session_rows
+            if row.get("agent") == "codex" and row.get("conversation_availability") != "native"
+        }
+        if unresolved:
+            roots = dict(conn.execute(
+                """SELECT s.id,w.root_path FROM sessions s LEFT JOIN workspaces w ON w.id=s.workspace_id
+                   WHERE s.id IN (SELECT value FROM json_each(?))""", (_json_dumps(list(unresolved)),),
+            ))
+            for sid in indexed_rollouts(roots):
+                unresolved[sid]["conversation_availability"] = "native"
         first_prompts = session_first_prompts(conn, visible_ids | {row.session_id for row in parent_rows})
         scoped_overview = aggregate_session_scope(conn, scoped_session_ids)
         period_activity = None

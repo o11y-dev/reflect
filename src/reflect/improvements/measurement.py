@@ -59,7 +59,7 @@ def _cohort_fingerprint(
         "policy_version": cohort.get("policy_version"),
         "baseline_state": cohort.get("baseline_state"),
         "exposure": cohort.get("exposure"),
-        "eligibility": cohort.get("eligibility"),
+        # Live population diagnostics are independent of the selected evidence.
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -86,6 +86,37 @@ class MeasurementService:
                      'WHERE id IN (SELECT candidate_id FROM user_state.workflow_review_ownership)')
         return (f'(SELECT * FROM user_state.{table} WHERE id IN ({owned}) '
                 f'UNION ALL SELECT * FROM main.{table} WHERE id NOT IN ({owned}))')
+
+    def _upgrade_proven(self, intervention, latest, members, invalid):
+        """Renew only pins backed by a retained snapshot from an older evaluator."""
+        from reflect.execution_assessment import ASSESSMENT_VERSION
+
+        if not invalid or any(reasons != ["Observed evidence changed after this measurement."]
+                              for reasons in invalid.values()):
+            return False
+        pins = latest.get("evidence_digests", {})
+        pending = set(invalid)
+        if set(pins) != {item["execution_unit_id"] for item in members} or any(
+            item["assessment"].get("version") != ASSESSMENT_VERSION for item in members
+        ):
+            return False
+        for raw, in self.conn.execute(
+            "SELECT cohort_json FROM measurements WHERE intervention_id=? ORDER BY measured_at DESC",
+            (intervention,),
+        ):
+            for side in json.loads(raw).get("execution_unit_snapshots", {}).values():
+                for item in side:
+                    uid = item["execution_unit_id"]
+                    if uid not in pending:
+                        continue
+                    prior = item.get("assessment", {})
+                    if prior.get("input_digest") == pins.get(uid) and pins.get(uid):
+                        if prior.get("version") != ASSESSMENT_VERSION - 1:
+                            return False
+                        pending.remove(uid)
+            if not pending:
+                return True
+        return False
 
     def measure(self, candidate_id: str, *, skip_unchanged: bool = False,
                 reassess: bool = False, commit: bool = True) -> dict[str, Any]:
@@ -259,6 +290,18 @@ class MeasurementService:
             side: self._exposure_counts(intervention_id, eligibility_cohort[f"{side}_execution_unit_ids"])
             for side in ("before", "after")
         }
+        if (not reassess and frozen_before_ids and frozen_after_ids
+                and len(before) == len(frozen_before_ids) and len(after) == len(frozen_after_ids)
+                and len(before) >= minimum_before and (quality is None or quality["state"] == "measured")
+                and latest_cohort.get("exposure_started_at") == exposed_at
+                and all(latest_cohort.get(k) == cohort_scope[k] for k in ("workspace_id","repo_id","task_archetype_id"))
+                and not cohort_scope["scope_unavailable"]
+                and self._upgrade_proven(intervention_id, latest_cohort, [*before_units, *after_units], invalid_members)):
+            reassess = True
+            eligibility_cohort["evidence_digests"] = {}
+            invalid_members = {}
+            baseline_frozen = True
+            baseline_state = "frozen"
         if invalid_members:
             quality = {"state": "not_measurable", "reasons": [
                 "Frozen comparison contains missing or ineligible execution units; no replacements were selected."
@@ -379,6 +422,15 @@ class MeasurementService:
             and latest
             and latest_cohort.get("fingerprint") == cohort["fingerprint"]
         ):
+            key = "impact_progress:" + str(intervention_id)
+            self.conn.execute(
+                """INSERT INTO store_metadata(key,value,updated_at) VALUES(?,?,?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                WHERE value<>excluded.value""",
+                (key, json.dumps([latest[0], eligibility], sort_keys=True), now),
+            )
+            if commit:
+                self.conn.commit()
             return {
                 "id": latest[0],
                 "candidate_id": candidate_id,
@@ -536,6 +588,13 @@ class MeasurementService:
                 "workflow_version": row[13],
                 "intervention_id": row[14],
             }
+            if not recorded_only:
+                live = self.conn.execute("SELECT value FROM store_metadata WHERE key=?",
+                                         ("impact_progress:" + str(row[14]),)).fetchone()
+                if live:
+                    measurement, diagnostics = json.loads(live[0])
+                    if measurement == row[0]:
+                        result["cohort"]["eligibility"] = diagnostics
             yield result if recorded_only else self.validity.apply(result, json.loads(row[3]), row[11])
 
     def sessions(self, measurement_id: str, *, recorded_only: bool = False) -> dict[str, Any]:

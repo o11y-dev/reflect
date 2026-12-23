@@ -127,17 +127,18 @@ def history(store, root, since):
 
 
 class Provider:
-    def __init__(self, policy):
+    def __init__(self, policy, host=None):
         self.github = policy.provider == "github"
+        self.host = host or ("github.com" if self.github else "gitlab.com")
         self.repo = policy.repository
         self.base = f"repos/{self.repo}" if self.github else "projects/" + quote(self.repo, safe="")
         self.path = self.base + ("/pulls" if self.github else "/merge_requests")
 
     def get(self, path):
         command = (
-            ["gh", "api", "--hostname", "github.com"]
+            ["gh", "api", "--hostname", self.host]
             if self.github
-            else ["glab", "api", "--hostname", "gitlab.com"]
+            else ["glab", "api", "--hostname", self.host]
         )
         result = subprocess.run(
             [*command, path], capture_output=True, timeout=20, check=False, cwd=Path.home()
@@ -224,7 +225,7 @@ class Provider:
         }
 
     def sync(self, store, root, since, progress):
-        key = self.path + "/"
+        key = self.host + "/" + self.path + "/"
         with store.open() as db:
             cached = {
                 i: json.loads(d)
@@ -264,6 +265,159 @@ class Provider:
         return result
 
 
+def repository_targets(conn, policy, since):
+    """Only structured VCS targets, never URLs mentioned in a conversation."""
+    hosts = set(policy.discover_hosts)
+    targets = set()
+    root = policy.project_root
+    gitlabs = hosts - {"github.com"}
+
+    def checkout(path):
+        try:
+            remote = git(path, "remote", "get-url", "origin")
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            return
+        match = re.fullmatch(r"(?:(?:ssh|https)://)?(?:git@)?([\w.-]+)[:/]([\w./-]+)", remote)
+        if match and match[1] in hosts:
+            targets.add((match[1], match[2].removesuffix(".git")))
+
+    checkout(root)
+    directories = set()
+    for (raw,) in conn.execute(
+        """SELECT e.raw_json FROM workspaces w JOIN sessions s ON s.workspace_id=w.id
+        JOIN evidence e ON e.session_id=s.id WHERE w.root_path=? AND e.kind='vcs_operation'
+        AND julianday(json_extract(e.raw_json,'$.observed_at'))>=julianday(?)""",
+        (root, since),
+    ):
+        op = json.loads(raw)
+        repo = str(op.get("repository") or "")
+        if repo.startswith("/"):
+            path = Path(repo).resolve()
+            if path != Path(root) and path.is_relative_to(Path(root)) and (path / ".git").exists():
+                directories.add(path)
+            continue
+        prefix, _, suffix = repo.partition("/")
+        if prefix in hosts:
+            targets.add((prefix, suffix))
+        elif op.get("provider") == "github" and "github.com" in hosts:
+            targets.add(("github.com", repo))
+        elif op.get("provider") == "gitlab" and len(gitlabs) == 1:
+            targets.add((next(iter(gitlabs)), repo))
+    for path in directories:
+        checkout(path)
+    return sorted(
+        (host, repo)
+        for host, repo in targets
+        if (repo.isdecimal() and host != "github.com" or "/" in repo)
+        and all(re.fullmatch(r"[\w][\w.-]*", part) for part in repo.split("/"))
+    )
+
+
+def sync_targets(store, policy, targets, since, progress):
+    seen = set()
+    changes = []
+    failures = 0
+    users = {}
+    unavailable = set()
+    for host, repo in targets:
+        try:
+            if host in unavailable:
+                failures += 1
+                continue
+            if store.policy(policy.project_root)[0] != policy or policy.expired(store.policy(policy.project_root)[1]):
+                break
+            provider = "github" if host == "github.com" else "gitlab"
+
+            def client(name, provider=provider, host=host):
+                return Provider(
+                    policy.model_copy(update={"provider": provider, "repository": name}), host
+                )
+
+            if host not in users:
+                users[host] = (
+                    client(repo).get("user").get("login" if provider == "github" else "username")
+                )
+            api = client(repo)
+            info = api.get(api.base)
+            name = info["full_name" if api.github else "path_with_namespace"]
+            if not re.fullmatch(r"[\w][\w.-]*(?:/[\w][\w.-]*)+", name):
+                raise ValueError("Invalid provider project")
+            if repo.isdecimal():
+                if str(info["id"]) != repo:
+                    raise ValueError("Project identity mismatch")
+            elif name.casefold() != repo.casefold():
+                raise ValueError("Project identity mismatch")
+            if (host, name) in seen:
+                continue
+            rows = client(name).sync(store, policy.project_root, since, progress)
+            seen.add((host, name))
+            for row in rows:
+                row.update(
+                    repository=host + "/" + name,
+                    authored=bool(users[host] and row["author"] == users[host]),
+                    reviewed=users[host] in row["reviewers"],
+                )
+            changes.extend(rows)
+        except (
+            OSError,
+            subprocess.TimeoutExpired,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+        ):
+            if host not in users:
+                unavailable.add(host)
+            failures += 1
+    return changes, {
+        "synced": len(seen), "failed": failures, "targets": len(targets),
+        "unavailable_hosts": sorted(unavailable),
+    }
+
+
+def patch_matches(root, missing, commits):
+    """Match only unique non-merge changes with retained objects in this checkout."""
+
+    def patch(sha):
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+            return None
+        try:
+            raw = git(
+                root,
+                "show",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--format=",
+                "--patch",
+                sha,
+                "--",
+            )
+            if not raw or "Binary files " in raw or raw.startswith("diff --cc"):
+                return None
+            result = subprocess.run(
+                ["git", "patch-id", "--stable"],
+                input=(raw + "\n").encode(),
+                capture_output=True,
+                timeout=10,
+            )
+            return result.stdout.split()[0] if result.returncode == 0 and result.stdout else None
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            return None
+
+    index = defaultdict(list)
+    for item in commits:
+        if len(item.get("parents", [])) <= 1:
+            index[patch(item["sha"])].append(item)
+    for sha, links in missing.items():
+        key = patch(sha)
+        if key and len(index[key]) == 1:
+            for link in links:
+                index[key][0].setdefault("hints", []).append(
+                    {**link, "basis": "patch", "confidence": "inferred"}
+                )
+
+
 def attribute(conn, root, changes, commits, since):
     by_sha = defaultdict(set)
     by_url = {}
@@ -279,6 +433,7 @@ def attribute(conn, root, changes, commits, since):
             by_url[item["url"]] = i
         item.update(links=[], tokens=0, estimated_usd=0.0, priced_calls=0, calls=0)
     assignments = defaultdict(set)
+    missing = defaultdict(list)
     receipts = conn.execute(
         """SELECT e.session_id,us.execution_unit_id,e.raw_json,a.name FROM workspaces w
         JOIN sessions s ON s.workspace_id=w.id JOIN evidence e ON e.session_id=s.id
@@ -299,8 +454,12 @@ def attribute(conn, root, changes, commits, since):
             "basis": "receipt",
             "confidence": "confirmed",
         }
+        if op["operation"] == "commit" and op.get("repository") not in (None, root):
+            continue
         if op["operation"] == "commit" and sha in local:
             local[sha].setdefault("links", []).append(link)
+        elif op["operation"] == "commit" and sha and op.get("repository") == root:
+            missing[sha].append(link)
         direct = by_url.get(op.get("artifact_url"))
         matches = (
             {direct}
@@ -315,6 +474,8 @@ def attribute(conn, root, changes, commits, since):
             )
             if unit:
                 assignments[unit].add(idx)
+    if missing:
+        patch_matches(root, missing, commits)
     # Branch observations are event-local. The checkout's current branch
     # cannot establish what a historical session worked on.
     if branches:
@@ -383,10 +544,19 @@ def sync(store, project_root, period="month", progress=lambda stage: None):
         policy, _ = store.policy(root)
     except ValueError:
         policy = ProjectPolicy(project_root=root)
-    changes = Provider(policy).sync(store, root, since, progress) if policy.provider else []
+    changes = (
+        Provider(policy).sync(store, root, since, progress)
+        if policy.provider and not policy.discover_hosts
+        else []
+    )
+    coverage = {}
+    app = ReflectApplication(store.db_path)
+    if policy.discover_hosts and app.publications.current():
+        with app.read() as svc:
+            targets = repository_targets(svc.conn, policy, since)
+        changes, coverage = sync_targets(store, policy, targets, since, progress)
     for item in changes:
         item.update(links=[], hints=[], tokens=0, calls=0, priced_calls=0, estimated_usd=0.0)
-    app = ReflectApplication(store.db_path)
     if app.publications.current():
         with app.read() as svc:
             shared = attribute(svc.conn, root, changes, commits, since)
@@ -404,7 +574,8 @@ def sync(store, project_root, period="month", progress=lambda stage: None):
                     link["objective"] = next((s["objective"] for s in details["segments"]), "")
     result = {
         "since": since,
-        "provider": policy.provider,
+        "provider": "discovered" if policy.discover_hosts else policy.provider,
+        "coverage": coverage,
         "repository": policy.repository,
         "changes": changes,
         "commits": commits,
@@ -414,5 +585,22 @@ def sync(store, project_root, period="month", progress=lambda stage: None):
             bool(i["merged"]) and event_time(i["merged"]) >= event_time(since) for i in changes
         ),
     }
+    # An unattended job can lack the interactive shell's provider credentials.
+    # Keep a coherent prior snapshot rather than mixing differently dated totals.
+    unavailable = set(coverage.get("unavailable_hosts", ()))
+    if unavailable:
+        previous = store.read(root, "delivery")
+        if any(
+            row.get("repository", "").partition("/")[0] in unavailable
+            for row in previous.get("changes", ())
+        ):
+            stamp = previous.pop("updated")
+            previous["retained_from"] = previous.get("retained_from", stamp)
+            previous["last_attempt"] = coverage
+            result = previous
     store.save(root, "delivery", result)
-    return {"commits": len(commits), "changes": len(changes), "provider": policy.provider}
+    return {
+        "commits": len(result["commits"]), "changes": len(result["changes"]),
+        "provider": result["provider"], "coverage": coverage,
+        "retained_from": result.get("retained_from"),
+    }

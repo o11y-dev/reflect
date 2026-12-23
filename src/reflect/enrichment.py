@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +19,19 @@ class ProjectPolicy(BaseModel):
     model: str = Field(default="", pattern=r"^[\w.-]{0,100}$")
     daily_budget: int = Field(default=20, ge=0, le=500)
     native: bool = False
+    pilot_days: int = Field(default=0, ge=0, le=30)
+    discover_hosts: list[str] = Field(default_factory=list, max_length=8)
+
+    def deadline(self, enabled):
+        if self.pilot_days:
+            start = datetime.fromisoformat(enabled).astimezone(UTC).date()
+            return (start + timedelta(days=self.pilot_days)).isoformat()
+        return None
+
+    def expired(self, enabled):
+        deadline = self.deadline(enabled)
+        return bool(deadline and now()[:10] >= deadline)
+
     provider: Literal["github", "gitlab"] | None = None
     repository: str = Field(default="", pattern=r"^[a-zA-Z0-9_./-]*$")
 
@@ -67,6 +80,10 @@ class Enrichment:
             raise ValueError("Select a project folder")
         if policy.agent and not policy.model:
             raise ValueError("Specify the authoring model")
+        import re
+
+        if any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]+[a-z0-9]", h) for h in policy.discover_hosts):
+            raise ValueError("Choose a trusted provider hostname")
         parts = policy.repository.split("/")
         if policy.provider and (
             len(parts) < 2
@@ -81,7 +98,11 @@ class Enrichment:
             ).fetchone()
             if existing:
                 previous = ProjectPolicy.model_validate_json(existing[0])
-                if (previous.provider, previous.repository) != (policy.provider, policy.repository):
+                if (previous.provider, previous.repository, previous.discover_hosts) != (
+                    policy.provider,
+                    policy.repository,
+                    policy.discover_hosts,
+                ):
                     db.execute("DELETE FROM reports WHERE root=? AND kind='delivery'", (str(path),))
                 if (previous.agent, previous.model, previous.native) != (
                     policy.agent,
@@ -116,10 +137,23 @@ class Enrichment:
             return
         with self.open() as db:
             roots = db.execute(
-                "SELECT root FROM projects WHERE json_extract(policy,'$.agent') IS NOT NULL AND json_extract(policy,'$.daily_budget')>0"
+                "SELECT root,policy,enabled_at FROM projects WHERE json_extract(policy,'$.agent') IS NOT NULL AND json_extract(policy,'$.daily_budget')>0"
             ).fetchall()
         for row in roots:
+            policy = ProjectPolicy.model_validate_json(row[1])
+            if policy.expired(row[2]):
+                continue
             jobs.submit("intent_analysis", {"project_root": row[0], "period": "new"})
+            if policy.discover_hosts:
+                report = self.read(row[0], "delivery")
+                if (
+                    not report["updated"]
+                    or (
+                        datetime.now(UTC) - datetime.fromisoformat(report["updated"])
+                    ).total_seconds()
+                    >= 3600
+                ):
+                    jobs.submit("delivery_sync", {"project_root": row[0], "period": "month"})
 
     def save(self, root, kind, data):
         with self.open() as db:
@@ -150,6 +184,17 @@ class Enrichment:
                         "SELECT status,usage FROM calls WHERE root=? AND day=?", (root, now()[:10])
                     )
                 ]
+                saved = db.execute(
+                    "SELECT policy,enabled_at FROM projects WHERE root=?", (root,)
+                ).fetchone()
+                if saved:
+                    policy = ProjectPolicy.model_validate_json(saved[0])
+                    out.update(
+                        stop_utc=policy.deadline(saved[1]),
+                        paused=policy.expired(saved[1])
+                        or not policy.daily_budget
+                        or not policy.agent,
+                    )
                 out["projects"] = [
                     json.loads(item[0]) for item in db.execute("SELECT policy FROM projects")
                 ]

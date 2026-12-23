@@ -14,6 +14,8 @@
 
 ### Added
 
+- Run time-limited background intent pilots with independent session sampling, redacted evidence, unverified patterns and repository discovery across trusted hosts.
+
 - Add opt-in, budgeted task interpretation, separate exploratory Impact comparisons and a Delivery view for local Git, GitHub and GitLab evidence.
 
 - Read Cursor skill-authoring output as bounded native streams. Require a matching session and successful terminal record, extract the final assistant body, and support an explicit catalog-checked model route through discovery job arguments. Draft evidence and review gates still apply; native usage remains unverified.
@@ -121,6 +123,14 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Limit shared graph cleanup candidates to endpoints of changed sessions.
+- Reserve a bounded session reader so dashboard aggregation cannot block conversation clicks.
+
+- Keep Impact history stable when only candidate counts change and revalidate upgraded evidence on the original tasks.
+- Distinguish telemetry-only sessions, report snapshot publication time and verify rotated segment identity before cleanup.
+
+- Preserve tool evidence when a fallback prompt shares its timestamp with subsequent tool calls.
 
 - Clear Explore filters when switching to Delivery and keep the cached load time stable while polling.
 

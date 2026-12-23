@@ -323,3 +323,69 @@ def test_zero_budget_no_invocations_and_no_auto_backfill(store, tmp_path, monkey
     assert len(jobs.list()) == 1
     assert jobs.queued(agent=True).arguments["period"] == "new"
     assert jobs.queued(agent=False) is None
+
+
+def test_pilot_deadline_is_utc_and_rejects_queued_calls(store, tmp_path, monkeypatch):
+    from reflect import enrichment
+
+    policy = ProjectPolicy(project_root=str(tmp_path), agent="codex", model="test", pilot_days=7)
+    monkeypatch.setattr(enrichment, "now", lambda: "2026-01-01T22:00:00+00:00")
+    store.configure(policy)
+    assert policy.deadline(store.policy(str(tmp_path))[1]) == "2026-01-08"
+    monkeypatch.setattr(enrichment, "now", lambda: "2026-01-08T00:00:00+00:00")
+    monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("expired pilot invoked"))
+    assert ia.interpret(store, policy, [["s", "user", "review"]], "v1") is None
+    assert store.read(str(tmp_path), "intent")["paused"]
+
+
+def test_pilot_sampling_and_privacy(monkeypatch):
+    monkeypatch.setattr(ia, "independent_session", lambda _, sid: sid.split("-")[0])
+    tasks = [{"session": s} for s in ["root", "root-child", "other"]]
+    assert ia.sample_order(None, tasks, {}) == [tasks[0], tasks[2], tasks[1]]
+    assert ia.task_revision("a", {"unit": 1, "updated": 2}) == ia.task_revision("a", {"unit": 1, "updated": 3})
+    username = "exampleuser"
+    assert username not in ia.redact(f"file:///Users/{username}/project")
+    assert username not in ia.redact(rf"C:\Users\{username}\project")
+
+
+def test_pilot_discovers_explicit_attempts_only(store, tmp_path, monkeypatch):
+    from reflect import delivery
+
+    monkeypatch.setattr(delivery, "git", lambda *_: "git@github.com:example/project.git")
+    policy = ProjectPolicy(project_root=str(tmp_path), discover_hosts=["github.com","git.example.org"])
+    with closing(connect_sqlite(store.db_path)) as conn:
+        seed(conn, str(tmp_path))
+        for i, repo in enumerate(["123","group/project","../project","https://other.example/project","group/project"]):
+            raw = json.dumps({"repository":repo, "provider":"gitlab","state":"attempted","observed_at":"2026-01-01"})
+            conn.execute("""INSERT INTO evidence(id,step_id,session_id,kind,raw_json,created_at,updated_at)
+                VALUES(?,'step','s','vcs_operation',?,'t','t')""",(str(i),raw))
+        assert set(delivery.repository_targets(conn,policy,"2025-01-01")) == {
+            ("github.com","example/project"),("git.example.org","123"),("git.example.org","group/project")}
+
+
+def test_provider_outage_retains_dated_report(store, tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from reflect import delivery
+
+    root = str(tmp_path.resolve())
+    store.configure(ProjectPolicy(project_root=root, discover_hosts=["git.example.org"]))
+    app = SimpleNamespace(
+        publications=SimpleNamespace(current=lambda: True),
+        read=lambda: nullcontext(SimpleNamespace(conn=None)),
+    )
+    monkeypatch.setattr(delivery, "ReflectApplication", lambda _: app)
+    monkeypatch.setattr(delivery, "history", lambda *_: [])
+    monkeypatch.setattr(delivery, "attribute", lambda *_: None)
+    monkeypatch.setattr(delivery, "repository_targets", lambda *_: [("git.example.org", "a/b")])
+    monkeypatch.setattr(Provider, "get", lambda *_: (_ for _ in ()).throw(ValueError()))
+    store.save(root, "delivery", {
+        "provider": "discovered", "changes": [{"repository": "git.example.org/a/b"}], "commits": [],
+    })
+    stamp = store.read(root, "delivery")["updated"]
+    for _ in range(2):
+        result = delivery.sync(store, root)
+        assert result["retained_from"] == stamp
+        assert result["changes"] == 1
+        assert result["coverage"]["unavailable_hosts"] == ["git.example.org"]

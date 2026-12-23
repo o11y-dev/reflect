@@ -5,7 +5,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from itertools import chain, islice
@@ -28,7 +28,7 @@ from reflect.parsing import (
     _load_otlp_logs,
     _load_otlp_traces,
 )
-from reflect.raw_segments import closed_segment_paths, readable_segment_paths
+from reflect.raw_segments import closed_segment_paths
 from reflect.store.provenance import (
     apply_origin_kind,
     classify_origin_kind,
@@ -110,6 +110,7 @@ class SegmentBatchIngestion:
     active_path: Path
     source_results: dict[str, IngestionResult]
     processed_closed_paths: tuple[Path, ...]
+    identities: dict[Path,tuple[int,int,int,int]] = field(default_factory=dict)
 
     @property
     def inserted(self) -> int:
@@ -824,23 +825,35 @@ def _ingest_segment_batch(
     source_type: str,
     ingest_file: Callable[[Path], IngestionResult],
 ) -> SegmentBatchIngestion:
-    closed = set(closed_segment_paths(active_path))
+    closed = closed_segment_paths(active_path)
+    identities = {}
     source_results: dict[str, IngestionResult] = {}
     processed_closed: list[Path] = []
-    for segment_path in readable_segment_paths(active_path):
-        result = ingest_file(segment_path)
+    for segment_path in (*closed, active_path):
+        try:
+            before = segment_path.stat()
+            result = ingest_file(segment_path)
+            after = segment_path.stat()
+        except FileNotFoundError:
+            if segment_path == active_path:
+                # A rotation moves the entire previous file into the next inventory.
+                continue
+            if db_conn.execute("""SELECT 1 FROM source_ingestion_state WHERE source_id=? AND source_type=?
+                AND normalized_at IS NOT NULL AND processed_offset_bytes=size_bytes""",
+                (str(segment_path),source_type)).fetchone():
+                continue
+            raise
         source_results[str(segment_path)] = result
-        if (
-            segment_path in closed
-            and int(result.get("processed_offset_bytes", -1))
-            == segment_path.stat().st_size
-        ):
-            processed_closed.append(segment_path)
+        if segment_path != active_path and int(result.get("processed_offset_bytes", -1)) == after.st_size:
+            identity = (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)
+            if identity == (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns):
+                identities[segment_path] = identity
+                processed_closed.append(segment_path)
     return SegmentBatchIngestion(
         source_type=source_type,
         active_path=active_path,
         source_results=source_results,
-        processed_closed_paths=tuple(processed_closed),
+        processed_closed_paths=tuple(processed_closed), identities=identities,
     )
 
 
@@ -890,6 +903,8 @@ def finalize_processed_segments(
 ) -> dict[str, int]:
     """Retain or remove only closed segments whose events normalized successfully."""
 
+    batches = tuple(batches)
+    identities = {path:identity for batch in batches for path,identity in batch.identities.items()}
     candidates = tuple(
         path
         for batch in batches
@@ -903,18 +918,18 @@ def finalize_processed_segments(
     deleted: list[Path] = []
     deleted_bytes = 0
     for path in candidates:
-        if not path.is_file():
+        try:
+            stat = path.stat()
+            size = stat.st_size
+            if identities.get(path) != (stat.st_dev,stat.st_ino,size,stat.st_mtime_ns):
+                continue
+            path.unlink()
+        except FileNotFoundError:
             continue
-        size = path.stat().st_size
-        path.unlink()
         deleted.append(path)
         deleted_bytes += size
     state = SourceIngestionState(db_conn)
     state.mark_normalized(deleted, raw_deleted=True)
-    state.mark_normalized(
-        (path for path in candidates if path not in deleted),
-        raw_deleted=False,
-    )
     db_conn.commit()
     return {
         "deleted_segments": len(deleted),

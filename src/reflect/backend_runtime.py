@@ -9,6 +9,7 @@ from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from uuid import uuid4
 
 from reflect.jobs import JobRegistry, JobState
@@ -33,6 +34,7 @@ def _execute_job(db_path: Path, state_path: Path, job_id: str, owner: str) -> No
 
 
 def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str) -> None:
+    started = perf_counter()
     registry = JobRegistry(state_path)
     job = registry.get(job_id)
     if job is None or job.state != JobState.RUNNING or job.owner != owner:
@@ -118,6 +120,9 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
                 conn.commit()
 
         def progress(event):
+            if event.stage.value == "complete":
+                registry.update(job_id, owner=owner, progress={"stage":"publishing_snapshot","message":"Finalizing report and user state…"})
+                return
             registry.update(job_id, owner=owner, progress={
                 'stage': event.stage.value, 'message': event.message,
             })
@@ -176,7 +181,11 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
         from reflect.store.user_state import UserStateStore
         from reflect.store.user_state_migration import UserStateMigration
 
+        publication_started = perf_counter()
         UserStateMigration(db_path, UserStateStore(state_path)).run()
+        snapshot_started = perf_counter()
+        if job.kind == "refresh":
+            registry.update(job_id, owner=owner, progress={"stage":"publishing_snapshot","message":"Publishing report snapshot…"})
         with PreparationLock(db_path), closing(connect_sqlite(db_path)) as conn:
             mutation = conn.execute("SELECT value FROM store_metadata WHERE key='canonical_mutation_revision'").fetchone()
             if mutation is None:
@@ -193,6 +202,12 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
         health = inbox.health()
         if health["pending_count"] and not health["projection_errors"]:
             registry.submit("task_projection", {})
+        if job.kind == 'refresh':
+            result.setdefault('timings',{}).update(
+                final_user_state_seconds=snapshot_started-publication_started,
+                final_snapshot_seconds=perf_counter()-snapshot_started,
+                end_to_end_seconds=perf_counter()-started)
+            registry.update(job_id, owner=owner, progress={'stage':'complete','message':'Report published.'})
         result['publication'] = {'generation': publication.generation,
                                  'completed_at': publication.completed_at}
         registry.update(job_id, owner=owner, state=JobState.SUCCEEDED, result=result)

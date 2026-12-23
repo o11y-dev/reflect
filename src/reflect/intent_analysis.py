@@ -78,7 +78,38 @@ def redact(text):
         "[masked]",
         text,
     )
-    return text[:480]
+    return _PRIVATE.sub("[masked]", text)[:480]
+
+
+_PRIVATE = re.compile(
+    r"(?i)(?:/(?:Users|home)/[^/\s]+|[A-Z]:[\\/]+Users[\\/]+[^\\/\s]+|"
+    r"\b(?:gh[pousr]_|glpat-|sk-|AKIA|ASIA|xox[baprs]-)[\w-]{8,}|"
+    r"\b[\w.+-]+@[\w.-]+|\b(?:authorization|set-cookie|cookie)\s*:|-----BEGIN .*PRIVATE KEY)"
+)
+
+
+def task_revision(generation, item):
+    return digest(
+        [
+            generation,
+            {k: v for k, v in item.items() if k not in {"updated", "source_ref", "source_kind"}},
+        ]
+    )
+
+
+def sample_order(conn, selected, coverage):
+    """Prefer an unrepresented independent conversation before revisiting one."""
+    ranks = {}
+    ordered = []
+    for index, item in enumerate(selected):
+        sid = item["session"]
+        if sid not in ranks:
+            ranks[sid] = independent_session(conn, sid) or sid
+        root = ranks[sid]
+        rank = coverage.get(root, 0)
+        coverage[root] = rank + 1
+        ordered.append((rank, index, item))
+    return [t for _, _, t in sorted(ordered)]
 
 
 def invoke(policy, packet):
@@ -218,9 +249,9 @@ def windows(conn, item, native=False):
         (item["unit"], item["unit"]),
     )
     events = []
-    for step, role, text, name, status, args, result, at, _, identity in rows:
+    for step, role, text, name, status, args, result, at, seq, identity in rows:
         if text:
-            events.append((at or "", step, role, redact(text)))
+            events.append((at or "", step, role, redact(text), seq))
         if name:
             events.append(
                 (
@@ -228,28 +259,37 @@ def windows(conn, item, native=False):
                     identity,
                     "tool",
                     redact(name) + " " + status + " " + redact(args) + " " + redact(result),
+                    seq,
                 )
             )
     if native and not any(row[2] == "user" for row in events):
-        for step, at, text in conn.execute(
-            """SELECT st.id,st.started_at,coalesce(
+        for step, at, seq, text in conn.execute(
+            """SELECT st.id,st.started_at,st.seq,coalesce(
             json_extract(st.raw_attrs_json,'$."gen_ai.client.prompt.text"'),
             json_extract(st.raw_attrs_json,'$."gen_ai.client.prompt"')) FROM execution_unit_steps u
             JOIN steps st ON st.id=u.step_id WHERE u.execution_unit_id=?""",
             (item["unit"],),
         ):
             if text:
-                events.append((at, step, "user", redact(text)))
-        events.sort(key=lambda row: event_time(row[0]) or datetime.min.replace(tzinfo=UTC))
+                events.append((at, step, "user", redact(text), seq))
+        # A fallback prompt can share the timestamp of earlier and later tool calls.
+        events.sort(
+            key=lambda row: (event_time(row[0]) or datetime.min.replace(tzinfo=UTC), row[4])
+        )
     if native and not any(row[2] == "user" for row in events):
         from reflect.conversation_adapters import DEFAULT_CONVERSATION_ADAPTERS
-        from reflect.dashboard_sessions import _native_session_path
+        from reflect.transcript_source import native_session_path as _native_session_path
 
         source = conn.execute(
             """SELECT source_id FROM raw_events WHERE session_id=? AND source_type='native_session'
           ORDER BY observed_at DESC LIMIT 1""",
             (item["session"],),
         ).fetchone()
+        item = dict(item)
+        workspace = conn.execute(
+            "SELECT root_path FROM workspaces WHERE id=?", (item["workspace"],)
+        ).fetchone()
+        item["root_path"] = workspace[0] if workspace else None
         path = _native_session_path(
             {**item, "source_kind": "native_session", "source_ref": source[0]} if source else item
         )
@@ -275,6 +315,7 @@ def windows(conn, item, native=False):
                             "native:" + str(i),
                             {"prompt": "user", "response": "assistant"}.get(e.type, "tool"),
                             redact(e.content),
+                            i,
                         )
                     )
             events.sort(key=lambda row: event_time(row[0]) or datetime.min.replace(tzinfo=UTC))
@@ -298,7 +339,7 @@ def windows(conn, item, native=False):
         return
     # Do not invite a model to assign pre-request actions to a later objective.
     packet = []
-    for _, ref, role, text in events:
+    for _, ref, role, text, _ in events:
         if not packet and role != "user":
             continue
         if len(json.dumps(packet, ensure_ascii=False).encode()) + len(text.encode()) > 10000:
@@ -311,8 +352,10 @@ def windows(conn, item, native=False):
         yield packet
 
 
-def interpret(store, policy, packet, generation):
+def interpret(store, policy, packet, generation, *, historical=False):
     evidence = [[i, role, text] for i, (_, role, text) in enumerate(packet)]
+    if any(_PRIVATE.search(text) or str(Path.home()) in text for _, _, text in evidence):
+        raise ValueError("Private content withheld")
     key = digest([generation, packet])
     root = policy.project_root
     day = now()[:10]
@@ -323,9 +366,25 @@ def interpret(store, policy, packet, generation):
         ).fetchone()
         if saved:
             return json.loads(saved[0])
+        configured = db.execute(
+            "SELECT policy,enabled_at FROM projects WHERE root=?", (root,)
+        ).fetchone()
+        if (
+            not configured
+            or type(policy).model_validate_json(configured[0]) != policy
+            or policy.expired(configured[1])
+        ):
+            return None
         spent = db.execute(
             "SELECT count(*) FROM calls WHERE root=? AND day=?", (root, day)
         ).fetchone()[0]
+        if (
+            historical
+            and policy.pilot_days
+            and int(now()[11:13]) < 22
+            and spent >= (policy.daily_budget + 1) // 2
+        ):
+            return None
         if spent >= policy.daily_budget:
             return None
         if not db.execute(
@@ -364,35 +423,82 @@ def analyze(store, project_root, period="week", session=None, progress=lambda st
     policy, enabled = store.policy(project_root)
     if not policy.agent:
         raise ValueError("Enable an intent harness for this project first")
-    generation = digest([policy.agent, policy.model, policy.native, PROMPT, 1])
+    if policy.expired(enabled):
+        return {"paused": True}
+    generation = digest(
+        [policy.agent, policy.model, policy.native, PROMPT, 3 if policy.native else 1]
+    )
+    auto = period == "new" and bool(policy.pilot_days)
+    start = (datetime.fromisoformat(enabled) - timedelta(days=7)).isoformat() if auto else enabled
     with app.read() as svc:
-        selected = list(units(svc.conn, project_root, period, session, enabled))
+        selected = list(units(svc.conn, project_root, period, session, start))
+        if policy.pilot_days:
+            cutoff = event_time(enabled) - timedelta(days=7)
+            selected = [t for t in selected if event_time(t["ended"]) >= cutoff]
     with store.open() as db:
         known = dict(db.execute("SELECT unit,revision FROM tasks WHERE root=?", (project_root,)))
-    done = skipped = 0
+        coverage = dict(
+            db.execute(
+                "SELECT json_extract(data,'$.root_session'),count(*) FROM tasks WHERE root=? GROUP BY 1",
+                (project_root,),
+            )
+        )
+        spent = db.execute(
+            "SELECT count(*) FROM calls WHERE root=? AND day=?", (project_root, now()[:10])
+        ).fetchone()[0]
+    done = skipped = failed = 0
+    total = len(selected)
+    selected = [t for t in selected if known.get(t["unit"]) != task_revision(generation, t)]
+    skipped = total - len(selected)
+    if policy.pilot_days:
+        with app.read() as svc:
+            selected = sample_order(svc.conn, selected, coverage)
+        if auto:
+            selected.sort(key=lambda t: event_time(t["ended"]) < event_time(enabled))
     for item in selected:
-        revision = digest([generation, item])
-        if known.get(item["unit"]) == revision:
-            skipped += 1
-            continue
+        historical = bool(policy.pilot_days and event_time(item["ended"]) < event_time(enabled))
+        if historical and int(now()[11:13]) < 22 and spent >= (policy.daily_budget + 1) // 2:
+            break
+        if spent >= policy.daily_budget:
+            break
+        revision = task_revision(generation, item)
         if done >= 40:
             break
-        progress(f"Reading task {done + skipped + 1} of {len(selected)}")
-        with app.read() as svc:
-            packets = list(windows(svc.conn, item, policy.native))
-            parent = independent_session(svc.conn, item["session"])
+        progress(f"Reading task {done + 1} of {len(selected)}")
+        try:
+            with app.read() as svc:
+                packets = list(windows(svc.conn, item, policy.native))
+                parent = independent_session(svc.conn, item["session"])
+        except (OSError, ValueError):
+            failed += 1
+            if failed >= 3:
+                break
+            continue
         answers = []
         for packet in packets:
             if store.policy(project_root)[0] != policy:
                 raise ValueError("Project settings changed")
-            answer = interpret(store, policy, packet, generation)
+            try:
+                answer = interpret(store, policy, packet, generation, historical=historical)
+            except ValueError:
+                if not policy.pilot_days:
+                    raise
+                failed += 1
+                break
             if answer is None:
                 break
             answers.append(answer)
         if store.policy(project_root)[0] != policy:
             raise ValueError("Project settings changed")
+        if policy.pilot_days and packets:
+            with store.open() as db:
+                spent = db.execute(
+                    "SELECT count(*) FROM calls WHERE root=? AND day=?", (project_root, now()[:10])
+                ).fetchone()[0]
         if len(answers) != len(packets):
-            break
+            if failed >= 3 or spent >= policy.daily_budget:
+                break
+            continue
         families = {a["family"] for a in answers}
         task = {k: v for k, v in item.items() if k not in ("source_ref", "source_kind")}
         task.update(
@@ -417,7 +523,9 @@ def analyze(store, project_root, period="week", session=None, progress=lambda st
         return {"pending": 0, "examined": 0}
     progress("Checking inferred comparisons")
     with app.read() as svc, store.open() as db:
-        current = {t["unit"]: digest([generation, t]) for t in units(svc.conn, project_root, "all")}
+        current = {
+            t["unit"]: task_revision(generation, t) for t in units(svc.conn, project_root, "all")
+        }
         tasks = [
             json.loads(data)
             for uid, rev, data in db.execute(
@@ -458,7 +566,12 @@ def analyze(store, project_root, period="week", session=None, progress=lambda st
     summary = {
         "examined": done,
         "unchanged": skipped,
-        "pending": len(selected) - done - skipped,
+        "pending": len(selected) - done,
+        "eligible": total,
+        "failed": failed,
+        "independent_sessions": len(
+            {t["root_session"] for t in tasks if t["segments"] and t["root_session"]}
+        ),
         "generation": generation,
         "classified": sum(t["family"] not in ("unknown", "mixed") for t in tasks),
         "total": len(tasks),
@@ -485,6 +598,7 @@ def compare(conn, tasks, generation):
         and t["root_session"]
     ]
     groups = defaultdict(list)
+    patterns = defaultdict(dict)
     ids = [t["unit"] for t in valid]
     for offset in range(0, len(ids), 200):
         batch = ids[offset : offset + 200]
@@ -495,6 +609,14 @@ def compare(conn, tasks, generation):
         for task in valid[offset : offset + 200]:
             signature = signatures.get(task["unit"])
             ops = procedure_operations(signals.get(task["unit"], []))
+            if signature:
+                from reflect.improvements.workflow_roles import workflow_roles
+
+                roles = tuple(workflow_roles(signals[task["unit"]]))
+                if len(set(roles)) >= 2:
+                    patterns[task["family"], roles].setdefault(
+                        task["root_session"], task["session"]
+                    )
             if (
                 signature
                 and len(ops) >= 2
@@ -593,6 +715,16 @@ def compare(conn, tasks, generation):
         "generation": generation,
         "comparisons": comparisons,
         "opportunities": opportunities,
+        "patterns": [
+            {
+                "family": family,
+                "steps": roles,
+                "breadth": len(roots),
+                "sessions": list(roots.values())[:10],
+            }
+            for (family, roles), roots in patterns.items()
+            if len(roots) >= 3
+        ],
         "coaching": coaching(conn, valid),
         "sample": len(valid),
     }

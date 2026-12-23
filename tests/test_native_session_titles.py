@@ -127,3 +127,23 @@ def test_native_title_readers_cover_every_conversation_adapter():
     from reflect.native_session_titles import _READERS
 
     assert set(_READERS) == set(DEFAULT_CONVERSATION_ADAPTERS.supported_agents())
+
+
+def test_indexed_rollouts_validate_workspace_header_and_location(tmp_path, monkeypatch):
+    from reflect.transcript_source import indexed_rollouts, native_session_path
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    folder = tmp_path / "sessions"
+    folder.mkdir()
+    roots = dict.fromkeys(["matching", "mismatch", "outside", "wrong-root"], "project")
+    with closing(sqlite3.connect(tmp_path / "state_5.sqlite")) as conn, conn:
+        conn.execute("CREATE TABLE threads(id TEXT PRIMARY KEY,rollout_path TEXT,cwd TEXT)")
+        for sid in roots:
+            path = (tmp_path if sid == "outside" else folder) / (sid + ".jsonl")
+            header = {"id": "other" if sid == "mismatch" else sid}
+            path.write_text(json.dumps({"type": "session_meta", "payload": header}) + "\n")
+            cwd = "other" if sid == "wrong-root" else "project"
+            conn.execute("INSERT INTO threads VALUES (?,?,?)", (sid, str(path), cwd))
+    assert indexed_rollouts(roots) == {"matching": folder / "matching.jsonl"}
+    assert native_session_path({"agent": "codex", "id": "matching", "root_path": "project"})
+    assert not native_session_path({"agent": "claude", "id": "matching"})

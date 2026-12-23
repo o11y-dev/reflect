@@ -47,3 +47,21 @@ Include the provider and repository options again when saving if you want to kee
 - Missing requests and conflicting classifications stay unknown or mixed. Reflect keeps model proposals separate from recorded checks, outcomes and human decisions. Review citations in the task timeline. Inbox coaching uses the analyzed sample. Workflow opportunities require a matching procedure and three independent checked sessions at a checked ratio of at least 60%. No recommendation is applied automatically.
 - Inferred Impact compares distinct independent sessions on each side of the recorded exposure time, within one interpretation generation, task family and scope. Sessions spanning both sides are excluded. Missing metric data, including unsupported contract adherence, can prevent a comparison. These are exploratory associations. Recorded Impact and its frozen evidence remain unchanged.
 - Local analysis data and usage receipts live beside the report database in `DATABASE.analysis.sqlite`. Treat it as private. Provider synchronization and CLI inference run on the agent worker. Opening a report never invokes either.
+
+## Time-limited background pilot
+
+Preview locally with the model disabled, then use the confirmed checkout as the working directory.
+
+```bash
+reflect intent configure --native
+reflect intent preview
+reflect intent configure --native --agent codex --model MODEL_ID --daily-budget 20 --pilot-days 7 --discover-host github.com --discover-host gitlab.example.org
+reflect intent analyze --period week --no-wait
+reflect intent status
+```
+
+The activation date counts as the first UTC day. A seven-day pilot stops admitting calls at midnight UTC after the seventh date. Results stay local for review. The worker revisits the seven days before activation and newly closed work after successful publications. It prioritizes independent conversations within each group. Until 22:00 UTC, history can only use the first half of the daily allowance. Manual attempts share that budget. Repeat the complete configuration with a zero budget to pause without clearing the saved interpretations.
+
+Each optional discovery host authorizes read-only provider requests for explicit repository targets in the selected workspace, including attempted operations. Use GitHub.com and at most one GitLab hostname for unqualified GitLab project IDs. Configure the corresponding authenticated CLI for each host. The worker checks repository identity, uses cached changes and schedules a monthly-window sync at most hourly during the pilot. Shell-only credentials may be unavailable to a background service. When a provider is unavailable, a prior report containing its changes remains visible with its original sync time and a warning. Discovery does not prove authorship. Unique matching Git patches are hints and do not allocate usage.
+
+Observed patterns show recurring action sequences across at least three independent conversations. They remain unverified. Changes to candidate counts update live diagnostics independently of saved Impact results. Where an older assessment can be verified, Reflect can append a reassessment using the same frozen tasks after rechecking eligibility and metric coverage. A changed task boundary or missing required data can still block the comparison.
