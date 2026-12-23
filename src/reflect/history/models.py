@@ -11,6 +11,10 @@ class StaleRevision(ValueError):
     """The cited transcript changed; search again before using its ordinals."""
 
 
+class PolicyChanged(ValueError):
+    """Displayed History permissions changed before their edit was submitted."""
+
+
 @dataclass(frozen=True, slots=True)
 class HistoryPolicy:
     workspace: str

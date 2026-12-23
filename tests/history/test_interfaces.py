@@ -160,6 +160,22 @@ def test_manual_refresh_resumes_a_history_only_backend(tmp_path):
     assert not client.get('/api/backend').json()['analytics_deferred']
 
 
+def test_stale_settings_cannot_restore_revoked_content(tmp_path):
+    runner = BackendJobRunner(tmp_path / 'absent.db')
+    runner.initialize_local_state()
+    before = runner.history.configure(str(tmp_path), include_content=True)
+    after = runner.history.configure(str(tmp_path), include_content=False)
+    app = build_dashboard_app(docs_dir=tmp_path, db_path=runner.db_path)
+    install_backend(app, runner, token='test', port=8765)
+    client = TestClient(app, base_url='http://127.0.0.1:8765',
+                        headers={'Authorization': 'Bearer test', 'X-Reflect-API-Version': str(API_VERSION)})
+    response = client.post('/api/history/configure', json={'workspace': str(tmp_path), 'include_content': True,
+                                                          'expected_epoch': before['epoch']})
+    assert response.status_code == 409
+    policy = client.get('/api/history/status', params={'workspace': str(tmp_path)}).json()['policy']
+    assert not policy['include_content'] and policy['epoch'] == after['epoch']
+
+
 def test_history_only_start_keeps_existing_job_queues_paused(tmp_path, monkeypatch):
     import time
     from concurrent.futures import ThreadPoolExecutor

@@ -96,14 +96,16 @@ class HistoryDiscovery:
         native_id, parent = "", ""
         if agent == "gemini":
             import ijson
-            with path.open("rb") as stream:
-                for prefix, event, value in ijson.parse(stream, use_float=True):
+
+            from reflect.history.json_stream import metadata_events
+            try:
+                for prefix, event, value in metadata_events(path):
                     if prefix == "messages":
                         break
-                    if "." not in prefix and event == "string":
+                    if prefix in {'sessionId', 'projectHash', 'timestamp', 'title', 'name', 'startTime', 'lastUpdated'} and event == "string":
                         metadata[prefix] = value
-                    if stream.tell() > METADATA_BYTES:
-                        break
+            except ijson.JSONError:
+                pass  # Only known fields completed inside the capped header count.
             native_id = text(metadata.get("sessionId"))
         else:
             with open_jsonl_bytes(path) as stream:

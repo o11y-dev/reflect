@@ -16,6 +16,7 @@ from reflect.history.models import (
     HistoryMessage,
     HistoryPolicy,
     HistorySource,
+    PolicyChanged,
     StaleRevision,
 )
 from reflect.utils import _json_dumps, _json_loads, _sanitize_command_display
@@ -51,6 +52,11 @@ def source_identity(source: HistorySource) -> str:
     return hashlib.sha256(f"{source.agent}:{source.native_id}:{source.path.resolve()}".encode()).hexdigest()
 
 
+def retention_key(role, kind, content, tool_name, tool_use_id):
+    """Opaque identity of the permitted projection; no expired plaintext is kept."""
+    return hashlib.sha256(_json_dumps([role, kind, content, tool_name, tool_use_id]).encode()).hexdigest()
+
+
 class HistoryStore:
     """Own History schema, consent epochs, atomic publication and bounded reads."""
 
@@ -72,6 +78,7 @@ class HistoryStore:
                 db.execute("PRAGMA foreign_keys=ON")
                 db.execute("PRAGMA secure_delete=ON")
                 if not self._initialized:
+                    db.create_function('history_retention_key', 5, retention_key, deterministic=True)
                     db.execute("PRAGMA journal_mode=WAL")
                     version = db.execute("PRAGMA user_version").fetchone()[0]
                     migrations = sorted(files("reflect.history").joinpath("migrations").iterdir())
@@ -97,16 +104,19 @@ class HistoryStore:
             return self._policy(db, workspace_path(workspace))
 
     def configure(self, workspace: str, *, include_content=False, include_tools=False,
-                  retention_days=90) -> HistoryPolicy:
+                  retention_days=90, expected_epoch: str | None = None) -> HistoryPolicy:
         root = Path(workspace_path(workspace))
-        if not root.is_dir() or root in (Path(root.anchor), Path.home()):
-            raise ValueError("Select an existing project folder")
         if not 1 <= retention_days <= 3650 or include_tools and not include_content:
             raise ValueError("Choose 1–3650 retention days; tool excerpts also require content consent")
         with self.lock:
             with self.open() as db:
                 db.execute("BEGIN IMMEDIATE")
                 previous = self._policy(db, str(root))
+                known = previous.epoch or db.execute('SELECT 1 FROM scopes WHERE workspace=?', (str(root),)).fetchone()
+                if not (known and not include_content) and (not root.is_dir() or root in (Path(root.anchor), Path.home())):
+                    raise ValueError('Select an existing project folder')
+                if expected_epoch is not None and expected_epoch != previous.epoch:
+                    raise PolicyChanged('History settings changed; reload the current workspace policy before saving')
                 if (previous.include_content, previous.include_tools, previous.retention_days) == (
                     include_content, include_tools, retention_days,
                 ) and previous.epoch:
@@ -117,6 +127,7 @@ class HistoryStore:
                 # Reset all checkpoints so a newly permitted projection starts from source.
                 db.execute("DELETE FROM sources WHERE workspace=?", (str(root),))
                 if not include_content:
+                    db.execute('DELETE FROM retention_keys WHERE session_id IN (SELECT id FROM sessions WHERE workspace=?)', (str(root),))
                     db.execute("DELETE FROM messages WHERE session_id IN (SELECT id FROM sessions WHERE workspace=?)", (str(root),))
                     db.execute("UPDATE sessions SET title='',availability='metadata-only',revision=? WHERE workspace=?",
                                (uuid4().hex, str(root)))
@@ -167,16 +178,19 @@ class HistoryStore:
                 db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                            (source.id, root, source.agent, source.native_id, source.parent_id, '',
                             source.started_at, source.updated_at, edition, revision, availability))
-            cutoff = (datetime.now(UTC) - timedelta(days=policy.retention_days)).isoformat()
+            now = datetime.now(UTC)
+            cutoff = now - timedelta(days=policy.retention_days)
             for message in messages if policy.include_content else ():
                 if message.role not in {"user", "assistant", "tool"} or message.kind in {"reasoning", "system", "developer"}:
                     continue
                 if message.role == "tool" and not policy.include_tools:
                     continue
                 stamp = message.timestamp
+                native_time = None
                 if stamp:
                     try:
-                        if datetime.fromisoformat(stamp).astimezone(UTC).isoformat() < cutoff:
+                        native_time = datetime.fromisoformat(stamp).astimezone(UTC)
+                        if native_time < cutoff:
                             continue
                     except ValueError:
                         pass
@@ -191,9 +205,29 @@ class HistoryStore:
                 if message.role == 'tool' and not tool_name and tool_use_id:
                     tool = db.execute("SELECT tool_name FROM messages WHERE session_id=? AND edition=? AND tool_use_id=? AND kind='tool_call' ORDER BY ordinal DESC LIMIT 1", (source.id, edition, tool_use_id)).fetchone()
                     tool_name = tool[0] if tool else ''
+                indexed_at = now.isoformat()
+                if native_time is None or native_time > now:
+                    fingerprint = retention_key(message.role, message.kind, content, tool_name, tool_use_id)
+                    # A rewrite can move an untimed record. Reuse its oldest known
+                    # projection clock; repeated identical text may expire conservatively.
+                    exact = db.execute('SELECT first_seen_at FROM retention_keys WHERE session_id=? AND ordinal=? AND fingerprint=?',
+                                       (source.id, message.ordinal, fingerprint)).fetchone()
+                    first = exact[0] if exact else None
+                    if first is None and replace:
+                        first = db.execute('SELECT min(first_seen_at) FROM retention_keys WHERE session_id=? AND fingerprint=?',
+                                           (source.id, fingerprint)).fetchone()[0]
+                    first = first or indexed_at
+                    db.execute('INSERT OR IGNORE INTO retention_keys VALUES(?,?,?,?,?)',
+                               (source.id, message.ordinal, fingerprint, message.role, first))
+                    indexed_at = first
+                    if datetime.fromisoformat(first).astimezone(UTC) < cutoff:
+                        continue
                 db.execute("INSERT OR IGNORE INTO messages(session_id,edition,ordinal,role,kind,timestamp,content,tool_name,tool_use_id,truncated,indexed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                            (source.id, edition, message.ordinal, message.role, message.kind, message.timestamp,
-                            content, tool_name, tool_use_id, truncated, datetime.now(UTC).isoformat()))
+                            content, tool_name, tool_use_id, truncated, indexed_at))
+            if replace and current:
+                db.execute('DELETE FROM messages WHERE session_id=? AND edition NOT IN (?,?)',
+                           (source.id, current['edition'], edition))
             state = {**checkpoint, "edition": edition}
             db.execute("INSERT OR REPLACE INTO sources VALUES(?,?,?,?,?,?,NULL)",
                        (source_identity(source), source.id, root, str(source.path.resolve()), _json_dumps(state), datetime.now(UTC).isoformat()))
@@ -201,7 +235,7 @@ class HistoryStore:
                 if not db.execute('SELECT 1 FROM messages WHERE session_id=? AND edition=? LIMIT 1', (source.id, edition)).fetchone():
                     title = ''
                     if complete:
-                        availability = 'metadata-only'
+                        availability = 'partial' if policy.include_content and checkpoint.get('skipped_records') else 'metadata-only'
                 if not title and policy.include_content:
                     row = db.execute("SELECT content FROM messages WHERE session_id=? AND edition=? AND role='user' ORDER BY ordinal LIMIT 1", (source.id, edition)).fetchone()
                     title = bounded_text(row[0], 200) if row else ""

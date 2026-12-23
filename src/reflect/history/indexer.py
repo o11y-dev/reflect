@@ -6,15 +6,17 @@ import sqlite3
 from collections import OrderedDict
 from contextlib import closing
 from dataclasses import replace
-from itertools import chain, islice
+from pathlib import Path
 
-from reflect.conversation_adapters import DEFAULT_CONVERSATION_ADAPTERS
+from reflect.conversation_adapters import DEFAULT_CONVERSATION_ADAPTERS, _millisecond_timestamp
+from reflect.history.json_stream import JsonArrayBatch
 from reflect.history.models import HistoryMessage, HistorySource
-from reflect.history.store import HistoryStore, source_identity
+from reflect.history.store import HistoryStore, source_identity, workspace_path
 from reflect.opencode_store import OpenCodeSessionStore
 from reflect.utils import _json_loads, open_jsonl_bytes
 
 DECODER_VERSION = 1
+DECODER_VERSIONS = {'gemini': 2, 'opencode': 2}
 MAX_RECORD_BYTES = 1024 * 1024
 
 
@@ -26,7 +28,6 @@ class HistoryIndexer:
         self.batch_records = batch_records
         self.batch_bytes = batch_bytes
         self._streams = OrderedDict()
-        self._json_streams = OrderedDict()
 
     def __enter__(self):
         return self
@@ -38,26 +39,43 @@ class HistoryIndexer:
         for stream in self._streams.values():
             stream.close()
         self._streams.clear()
-        for stream, *_ in self._json_streams.values():
-            stream.close()
-        self._json_streams.clear()
 
     def _close_source(self, source):
         stream = self._streams.pop(source_identity(source), None)
         if stream:
             stream.close()
-        item = self._json_streams.pop(source_identity(source), None)
-        if item:
-            item[0].close()
 
-    @staticmethod
-    def _signature(source):
+    def _signature(self, source):
         stat = source.path.stat()
+        decoder = DECODER_VERSIONS.get(source.agent, DECODER_VERSION)
         if source.agent == "opencode" and source.updated_at:
             # OpenCode updates the owning session's revision on native message/part writes.
-            return {"inode": stat.st_ino, "native_updated": source.updated_at, "decoder": DECODER_VERSION}
-        return {"inode": stat.st_ino, "size": stat.st_size, "mtime": stat.st_mtime_ns,
-                "decoder": DECODER_VERSION}
+            return {"inode": stat.st_ino, "native_updated": source.updated_at, "decoder": decoder,
+                    'batch_records': self.batch_records}
+        signature = {"inode": stat.st_ino, "size": stat.st_size, "mtime": stat.st_mtime_ns, "decoder": decoder}
+        if source.agent == 'gemini':
+            signature['max_item_bytes'] = min(MAX_RECORD_BYTES, self.batch_bytes)
+        if source.agent == 'opencode':
+            signature['batch_records'] = self.batch_records
+            wal = source.path.with_name(source.path.name + '-wal')
+            if wal.exists():
+                stat = wal.stat()
+                signature['wal'] = [stat.st_ino, stat.st_size, stat.st_mtime_ns]
+        return signature
+
+    @staticmethod
+    def _sqlite_source(source, db=None):
+        if db is None:
+            with closing(sqlite3.connect(source.path.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)) as connection:
+                return HistoryIndexer._sqlite_source(source, connection)
+        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 2 * MAX_RECORD_BYTES)
+        row = db.execute('SELECT directory,substr(title,1,512),parent_id,time_created,time_updated FROM session WHERE id=?',
+                         (source.native_id,)).fetchone()
+        if not row or not isinstance(row[0], str) or not Path(row[0]).is_absolute() or workspace_path(row[0]) != workspace_path(source.workspace):
+            raise ValueError('Native session identity is unavailable in its declared workspace')
+        return replace(source, title=row[1] or '', parent_id=f'opencode:{row[2]}' if row[2] else '',
+                       started_at=_millisecond_timestamp(row[3]) or None,
+                       updated_at=_millisecond_timestamp(row[4]) or None)
 
     @staticmethod
     def _fingerprint(stream, offset, size):
@@ -80,6 +98,8 @@ class HistoryIndexer:
         ) for i, event in enumerate(transcript.events)]
 
     def sync_source(self, source: HistorySource):
+        if source.agent == 'opencode':
+            source = self._sqlite_source(source)
         policy = self.store.policy(source.workspace)
         previous = self.store.source_state(source)
         signature = self._signature(source)
@@ -187,46 +207,24 @@ class HistoryIndexer:
                 "incremental_append": not replacing}
 
     def _json_batch(self, source, policy, previous, signature):
-        import ijson
-
-        identity = source_identity(source)
         if previous.get("signature") != signature:
-            self._close_source(source)
             previous = {}
         state = dict(previous)
-        cached = self._json_streams.pop(identity, None)
-        if cached:
-            stream, iterator = cached
-        else:
-            stream = source.path.open("rb")
-            iterator = ijson.items(stream, "messages.item", use_float=True)
-            # A rewritten JSON document has no append-safe byte offsets. Resume once
-            # from its committed ordinal rather than materializing the whole archive.
-            for _ in islice(iterator, state.get("record_index", 0)):
-                pass
-        before = stream.tell()
-        records = list(islice(iterator, self.batch_records))
-        sentinel = object()
-        probe = next(iterator, sentinel)
-        complete = probe is sentinel
-        if not complete:
-            iterator = chain((probe,), iterator)
-        self._json_streams[identity] = (stream, iterator)
-        while len(self._json_streams) > 8:
-            _, (old, _) = self._json_streams.popitem(last=False)
-            old.close()
+        reader = JsonArrayBatch(source.path, state.get('json', {}), max_item_bytes=min(MAX_RECORD_BYTES, self.batch_bytes))
+        records = reader.read(records=self.batch_records, budget=self.batch_bytes)
+        complete = bool(reader.state.get('done'))
         messages = self.project(source, [r for r in records if isinstance(r, dict)], state.get("ordinal", 0))
-        read_bytes = max(0, stream.tell() - before)
+        read_bytes = reader.bytes_read
         state.update(signature=signature, record_index=state.get("record_index", 0) + len(records),
-                     ordinal=state.get("ordinal", 0) + len(messages), complete=complete)
+                     ordinal=state.get("ordinal", 0) + len(messages), complete=complete,
+                     json=reader.state, waiting=bool(reader.state.get('waiting')),
+                     skipped_records=state.get('skipped_records', 0) + sum(record is None for record in records))
         if self._signature(source) != signature:
-            self._close_source(source)
             return {"records": len(records), "bytes_read": read_bytes, "complete": False, "discarded": True}
         accepted = self.store.publish(source, messages, epoch=policy.epoch, checkpoint=state,
                                       replace=True, complete=complete)
-        if complete or not accepted:
-            self._close_source(source)
-        return {"records": len(records), "bytes_read": read_bytes, "complete": complete, "discarded": not accepted}
+        return {"records": len(records), "bytes_read": read_bytes, "complete": complete,
+                "waiting": state['waiting'], "discarded": not accepted}
 
     def _sqlite_batch(self, source, policy, previous, signature):
         if previous.get("signature") != signature:
@@ -237,6 +235,10 @@ class HistoryIndexer:
         with closing(sqlite3.connect(uri, uri=True, timeout=0.1)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only=ON")
+            db.execute('BEGIN')
+            snapshot_source = self._sqlite_source(source, db)
+            if self._signature(snapshot_source) != signature:
+                return {'records': 0, 'bytes_read': 0, 'complete': False, 'discarded': True, 'retry': True}
             rows = db.execute("""
                 SELECT s.id AS session_id,coalesce(s.parent_id,'') AS parent_id,
                   s.directory,s.title,s.time_created AS session_created_ms,s.time_updated AS session_updated_ms,
@@ -252,6 +254,8 @@ class HistoryIndexer:
         complete = len(rows) <= self.batch_records
         rows = rows[:self.batch_records]
         messages = self.project(source, OpenCodeSessionStore._records(rows), state.get("ordinal", 0)) if rows else []
+        if self._signature(self._sqlite_source(source)) != signature:
+            return {'records': len(rows), 'bytes_read': 0, 'complete': False, 'discarded': True, 'retry': True}
         if rows:
             row = rows[-1]
             state["cursor"] = [row["message_created_ms"], row["message_id"], row["part_created_ms"] if row["part_created_ms"] is not None else -1, row["part_id"] or ""]

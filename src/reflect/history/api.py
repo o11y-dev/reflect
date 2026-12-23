@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from reflect.history.models import HistoryFilters, StaleRevision
+from reflect.history.models import HistoryFilters, PolicyChanged, StaleRevision
 
 
 class HistoryConfiguration(BaseModel):
@@ -16,6 +16,7 @@ class HistoryConfiguration(BaseModel):
     include_content: bool = False
     include_tools: bool = False
     retention_days: int = Field(default=90, ge=1, le=3650)
+    expected_epoch: str | None = None
 
 
 class HistorySync(BaseModel):
@@ -34,6 +35,11 @@ def install_history(app, runner, *, project_root: Path | None = None):
     async def stale_revision(request, exc):
         from fastapi.responses import JSONResponse
         return JSONResponse({"error": str(exc), "reason": "stale_transcript_revision"}, status_code=409)
+
+    @app.exception_handler(PolicyChanged)
+    async def changed_policy(request, exc):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({'error': str(exc), 'reason': 'history_policy_changed'}, status_code=409)
 
     @app.middleware("http")
     async def private_reads(request, call_next):

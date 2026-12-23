@@ -151,7 +151,7 @@ class HistoryService:
             try:
                 result = self.indexer.sync_source(source)
                 self._failures.pop(source.id, None)
-                if not (result.get("complete") or result.get("waiting") or result.get("unchanged") or result.get("discarded")):
+                if result.get('retry') or not (result.get("complete") or result.get("waiting") or result.get("unchanged") or result.get("discarded")):
                     self._pending[source.id] = source
                     if result.get('incremental_append'):
                         self._pending.move_to_end(source.id, last=False)

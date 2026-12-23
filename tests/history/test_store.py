@@ -227,7 +227,7 @@ def test_populated_initial_schema_upgrades_without_replay(history, tmp_path):
     assert page['messages'][0]['timestamp'] is None
     assert history.search(str(tmp_path), 'Saved')['matches']
     with history.open() as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 3
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 4
         assert db.execute('SELECT indexed_at FROM messages').fetchone()[0]
         assert json.loads(db.execute('SELECT checkpoint FROM sources').fetchone()[0]) == {'complete': True}
 
@@ -262,3 +262,49 @@ def test_no_retained_messages_means_no_content_title(history, tmp_path, complete
     history.publish(src, [HistoryMessage(ordinal=0, role='user', content='Expired request', timestamp='2000-01-01T00:00:00Z')],
                     epoch=history.policy(src.workspace).epoch, checkpoint={}, replace=True, complete=complete)
     assert history.sessions(src.workspace)['sessions'][0]['title'] == ''
+
+
+def test_revocation_still_works_after_workspace_folder_disappears(history, tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    src = source(tmp_path, workspace=root)
+    history.configure(str(root), include_content=True)
+    publish(history, src, 'Previously indexed private decision')
+    root.rmdir()
+    history.configure(str(root), include_content=False)
+    assert not history.messages(str(root), src.id)['messages']
+    assert not history.search(str(root), 'private')['matches']
+    with history.open() as db:
+        assert db.execute('SELECT count(*) FROM retention_keys').fetchone()[0] == 0
+
+
+def test_populated_schema_three_seeds_expiry_tombstones_before_replay(history, tmp_path):
+    from importlib.resources import files
+
+    with sqlite3.connect(history.path) as db:
+        for number in ('001_history.sql', '002_message_retention.sql', '003_recent_sessions.sql'):
+            db.executescript(files('reflect.history').joinpath('migrations', number).read_text())
+        db.execute('PRAGMA user_version=3')
+        db.execute("INSERT INTO scopes VALUES(?,1,0,90,'consent')", (str(tmp_path),))
+        db.execute("INSERT INTO sessions VALUES('codex:one',?,'codex','one','','Old decision',NULL,NULL,'edition','revision','native')", (str(tmp_path),))
+        db.execute("INSERT INTO messages(session_id,edition,ordinal,role,kind,content,tool_name,tool_use_id,indexed_at) VALUES('codex:one','edition',0,'user','prompt','Old decision','','','2000-01-01T00:00:00+00:00')")
+    assert history.retain() == 1
+    src = source(tmp_path)
+    history.publish(src, [HistoryMessage(ordinal=0, role='user', kind='prompt', content='Old decision')],
+                    epoch='consent', checkpoint={}, replace=True)
+    assert not history.messages(str(tmp_path), src.id)['messages']
+
+
+def test_recent_identical_untimed_append_keeps_its_own_clock_on_replay(history, tmp_path):
+    src = source(tmp_path)
+    history.configure(src.workspace, include_content=True, retention_days=1)
+    publish(history, src, 'Repeated request')
+    with history.open() as db:
+        db.execute("UPDATE messages SET indexed_at='2000-01-01T00:00:00+00:00'")
+        db.execute("UPDATE retention_keys SET first_seen_at='2000-01-01T00:00:00+00:00'")
+    history.retain()
+    recent = HistoryMessage(ordinal=1, role='user', content='Repeated request')
+    history.publish(src, [recent], epoch=history.policy(src.workspace).epoch, checkpoint={})
+    history.publish(src, [HistoryMessage(ordinal=0, role='user', content='Repeated request'), recent],
+                    epoch=history.policy(src.workspace).epoch, checkpoint={}, replace=True)
+    assert [row['ordinal'] for row in history.messages(src.workspace, src.id)['messages']] == [1]

@@ -26,8 +26,12 @@ resolved workspace. Add `--include-tools` alongside `--include-content` to index
 redacted tool excerpts. Omit content to revoke it. `--retention-days` defaults to
 90 and accepts 1–3650 days. Existing intent settings grant no History permission.
 Retention uses a native message clock when available and indexing time when that
-clock is missing; future native clocks cannot extend it past the indexing-time
-window. It does not invent a native timestamp. An upgrade from the
+clock is missing; future native clocks cannot extend it past the first-observed
+window. Opaque expiry keys prevent a policy change or unchanged projection replay
+from renewing that window. They contain no message text and are not searchable.
+Moved identical untimed records use the oldest matching clock conservatively.
+Full content revocation removes those keys too; a later explicit opt-in starts a
+new fallback collection window. It does not invent a native timestamp. An upgrade from the
 initial private History schema begins this fallback window at migration time.
 The Sessions settings panel provides the same controls.
 Session titles are omitted when no conversation content remains indexed.
@@ -42,6 +46,9 @@ Revocation invalidates queued publications, removes indexed content and search
 records, and compacts the private SQLite store. Previously delivered text cannot
 be recalled from a caller's memory or saved files. History does not alter existing
 canonical capture policies or measurement evidence.
+Existing scopes can be revoked after their workspace folder disappears. Deleting
+a native file or an analytics database does not erase the independent History
+archive; retention and explicit History revocation control that copy.
 
 ## Find and cite original messages
 
@@ -76,7 +83,12 @@ History reuses the existing Codex, Claude Code, Cursor, Copilot, OpenCode and
 historical Gemini conversation projections. JSONL appends resume from committed
 offsets. Compressed and rewritten documents use replacement revisions; readers
 keep the previous published revision until replacement succeeds. Historical JSON
-resumes by message position; a restart can reread its compressed/document prefix.
+resumes from byte framing state without persisting raw fragments or rereading an
+unbounded prefix. Headers are capped at 256 KiB; a projected JSON item is capped
+at the read batch budget (128 KiB by default). Oversized items are skipped
+progressively and coverage is partial. Unterminated input waits without blocking
+other sources. Native SQLite revisions are checked inside their read snapshot
+and again before publication; a concurrent change restarts staging.
 Unchanged completed sources skip decoding and index writes.
 
 Workspace association uses native metadata or an exact published native link.

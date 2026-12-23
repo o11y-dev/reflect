@@ -128,3 +128,25 @@ def test_historical_gemini_hash_uses_only_selected_workspace(tmp_path):
     sources = list(discovery.discover())
     assert len(sources) == 1 and sources[0].workspace == str(project)
     assert sources[0].id == 'gemini:one'
+
+
+def test_gemini_huge_metadata_scalar_respects_header_allocation_bound(tmp_path):
+    import hashlib
+    import tracemalloc
+
+    digest = hashlib.sha256(str(tmp_path).encode()).hexdigest()
+    home = tmp_path / 'gemini'
+    directory = home / 'tmp' / digest / 'chats'
+    directory.mkdir(parents=True)
+    (directory / 'session-one.json').write_text(json.dumps({'sessionId': 'one', 'projectHash': digest,
+                                                         'name': 'x' * 8_000_000, 'messages': []}))
+    store = HistoryStore(tmp_path / 'absent.db')
+    store.configure(str(tmp_path))
+    discovery = HistoryDiscovery(store, homes={'gemini': home})
+    tracemalloc.start()
+    try:
+        list(discovery.discover())
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * 1024 * 1024, 'metadata-only discovery must not materialize an arbitrary scalar'
