@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 
@@ -9,7 +10,7 @@ from reflect.history.store import HistoryStore
 
 
 def record(text, role="user", channel=None):
-    return {"type": "response_item", "timestamp": "2026-12-20T12:00:00Z",
+    return {"type": "response_item", "timestamp": datetime.now(UTC).isoformat(),
             "payload": {"type": "message", "role": role, "channel": channel,
                         "content": [{"type": "input_text" if role == "user" else "output_text", "text": text}]}}
 
@@ -22,7 +23,6 @@ def write(path, rows, mode="w"):
 
 def opencode_fixture(tmp_path):
     import sqlite3
-    from datetime import UTC, datetime
 
     path = tmp_path / 'native.db'
     with sqlite3.connect(path) as db:

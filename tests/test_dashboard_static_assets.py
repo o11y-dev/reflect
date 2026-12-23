@@ -132,7 +132,12 @@ def test_dashboard_html_surfaces_background_refresh_progress(path: Path):
     assert "payload.publication.generation" in text
     assert "animation:preparation-sweep" in text
     assert "@media(prefers-reduced-motion:reduce)" in text
-    assert "window.location.reload()" not in text
+    polling = text[
+        text.index("async function pollPreparationStatus(){") :
+        text.index("function startPreparationStatusPolling(){")
+    ]
+    assert "reflect-snapshot-published" in polling
+    assert "window.location.reload()" not in polling
     assert "startPreparationStatusPolling();" in text
     assert "'Loaded ' + new Date().toLocaleString()" in text
     assert "Telemetry capture is paused. Refresh to reclaim processed segments." in text
