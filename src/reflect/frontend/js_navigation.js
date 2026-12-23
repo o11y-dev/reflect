@@ -88,7 +88,7 @@ function updateDashboardViewScope(tabName){
     shell.dataset.exploreView = activeExploreView;
   }
   const params = currentParams();
-  const hasSession = sessionsVisible && params.has('session');
+  const hasSession = sessionsVisible && (params.has('session') || params.has('history_session'));
   const exploreVisible = tabName === 'explore';
   const sessionListVisible = sessionsVisible && !hasSession;
   const filterDisclosure = document.getElementById('section-filters');

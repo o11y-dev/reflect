@@ -223,6 +223,7 @@ class TestHelp:
         assert issue is not None
         assert "OpenAI Codex CLI/reflect-skills" in issue["summary"]
         assert "OpenAI Codex CLI/reflect-usage" in issue["summary"]
+        assert "OpenAI Codex CLI/reflect-history" in issue["summary"]
 
     def test_ingest_requires_one_source(self, runner, tmp_path):
         db_path = tmp_path / "reflect.db"
@@ -2912,6 +2913,7 @@ class TestSetup:
         assert (global_skill_dir / "reflect" / "SKILL.md").exists()
         assert (global_skill_dir / "reflect-skills" / "SKILL.md").exists()
         assert (global_skill_dir / "reflect-usage" / "SKILL.md").exists()
+        assert (global_skill_dir / "reflect-history" / "SKILL.md").exists()
         assert not (global_skill_dir / "reflect-loops").exists()
         assert not (global_skill_dir / "skills").exists()
         assert not (tmp_path / ".claude" / "skills" / "reflect" / "SKILL.md").exists()

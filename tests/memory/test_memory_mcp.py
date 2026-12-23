@@ -574,6 +574,7 @@ def test_reflect_mcp_supports_initialize_list_and_call(tmp_path):
     assert "never as shell code" in initialized.instructions
     assert names == {
         "reflect_diagnostics",
+        "reflect_history_status", "reflect_search", "reflect_messages", "reflect_history",
         "reflect_evaluations",
         "reflect_apply_change",
         "reflect_complete",

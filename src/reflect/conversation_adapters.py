@@ -28,8 +28,19 @@ from reflect.utils import (
 
 MAX_CONTENT_CHARS = 20_000
 
+
+class _PreviewText(str):
+    """Carry clipping provenance until the event boundary normalizes plain text."""
+
+    def __new__(cls, value, *, truncated=False):
+        instance = super().__new__(cls, value)
+        instance.truncated = truncated
+        return instance
+
+
 def _bounded(value: object, limit: int = MAX_CONTENT_CHARS) -> str:
-    return str(value or "").strip()[:limit]
+    text = str(value or "").strip()
+    return _PreviewText(text[:limit], truncated=bool(getattr(value, 'truncated', False)) or len(text) > limit)
 
 
 def _content_text(content: object) -> str:
@@ -91,8 +102,11 @@ class ConversationEvent:
     server: str = ""
     subagent_type: str = ""
     time_provenance: Literal['observed', 'inferred', 'unavailable'] | None = None
+    truncated: bool = False
 
     def __post_init__(self) -> None:
+        self.truncated = self.truncated or bool(getattr(self.content, 'truncated', False))
+        self.content = str(self.content)
         try:
             if not self.timestamp:
                 raise ValueError('missing timestamp')
@@ -142,11 +156,11 @@ class SessionConversationAdapter(ABC):
 class ClaudeConversationAdapter(SessionConversationAdapter):
     agent = "claude"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
         events: list[ConversationEvent] = []
         tool_names: dict[str, str] = {}
         resolved_session_id = session_id
-        for record in _load_json_lines(path):
+        for record in records if records is not None else _load_json_lines(path):
             kind = str(record.get("type") or "")
             resolved_session_id = resolved_session_id or str(record.get("sessionId") or "")
             timestamp = _timestamp(record)
@@ -217,11 +231,11 @@ class ClaudeConversationAdapter(SessionConversationAdapter):
 class CodexConversationAdapter(SessionConversationAdapter):
     agent = "codex"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
         meta = next(
             (
                 record.get("payload") or {}
-                for record in _load_json_lines(path)
+                for record in (records if records is not None else _load_json_lines(path))
                 if record.get("type") == "session_meta"
             ),
             {},
@@ -232,7 +246,7 @@ class CodexConversationAdapter(SessionConversationAdapter):
         model = _bounded(meta.get("model") or meta.get("last_known_model"), 200)
         events: list[ConversationEvent] = []
         tools: dict[str, str] = {}
-        for record in _load_json_lines(path):
+        for record in records if records is not None else _load_json_lines(path):
             if record.get("type") != "response_item":
                 continue
             payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
@@ -294,11 +308,11 @@ class CodexConversationAdapter(SessionConversationAdapter):
 class CopilotConversationAdapter(SessionConversationAdapter):
     agent = "copilot"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
         events: list[ConversationEvent] = []
         tools: dict[str, str] = {}
         resolved_session_id = session_id or path.parent.name
-        for record in _load_json_lines(path):
+        for record in records if records is not None else _load_json_lines(path):
             kind = str(record.get("type") or "")
             data = record.get("data") if isinstance(record.get("data"), dict) else {}
             timestamp = _timestamp(record)
@@ -355,8 +369,8 @@ class CopilotConversationAdapter(SessionConversationAdapter):
 class GeminiConversationAdapter(SessionConversationAdapter):
     agent = "gemini"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
-        payload = _json_loads(path.read_text(encoding="utf-8"))
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
+        payload = {"messages": records} if records is not None else _json_loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             return ConversationTranscript(session_id or path.stem, self.agent)
         events: list[ConversationEvent] = []
@@ -421,10 +435,10 @@ class GeminiConversationAdapter(SessionConversationAdapter):
 class CursorConversationAdapter(SessionConversationAdapter):
     agent = "cursor"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
         events: list[ConversationEvent] = []
         tools: dict[str, str] = {}
-        for record in _load_json_lines(path):
+        for record in records if records is not None else _load_json_lines(path):
             role = str(record.get("role") or "")
             if role not in {"user", "assistant"}:
                 continue
@@ -485,9 +499,9 @@ class CursorConversationAdapter(SessionConversationAdapter):
 class OpenCodeConversationAdapter(SessionConversationAdapter):
     agent = "opencode"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, path: Path, *, records=None) -> ConversationTranscript:
         try:
-            sessions = OpenCodeSessionStore(path).load(session_id)
+            sessions = records if records is not None else OpenCodeSessionStore(path).load(session_id)
         except (OSError, sqlite3.DatabaseError, TypeError, ValueError) as exc:
             return ConversationTranscript(
                 session_id,
@@ -604,12 +618,12 @@ class SessionConversationAdapterRegistry:
     def supported_agents(self) -> tuple[str, ...]:
         return tuple(sorted(self._adapters))
 
-    def load(self, session_id: str, agent: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, agent: str, path: Path, **options) -> ConversationTranscript:
         normalized_agent = self._agent_key(agent)
         adapter = self._adapters.get(normalized_agent)
         if adapter is None:
             raise ValueError(f"Session detail loading is not implemented for agent '{agent}' yet.")
-        return adapter.load(session_id, path)
+        return adapter.load(session_id, path, **options)
 
     @staticmethod
     def _agent_key(agent: str) -> str:

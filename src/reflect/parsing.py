@@ -749,24 +749,30 @@ def _configured_agent_home(agent: str) -> Path:
     return capability.home()
 
 
-def _discover_rich_session_files() -> list[tuple[str, Path]]:
+def _discover_rich_session_files(*, homes: dict[str, Path] | None = None,
+                               include_archived: bool = False) -> list[tuple[str, Path]]:
     candidates: list[tuple[str, Path]] = []
     sources = (
-        ("codex", _configured_agent_home("codex") / "sessions", "**/*.jsonl"),
-        ("copilot", _configured_agent_home("copilot") / "session-state", "*/events.jsonl"),
-        ("cursor", _configured_agent_home("cursor") / "projects", "**/agent-transcripts/**/*.jsonl"),
-        ("claude", _configured_agent_home("claude") / "projects", "**/*.jsonl"),
-        ("gemini", _configured_agent_home("gemini") / "tmp", "**/chats/session-*.json"),
+        ("codex", "sessions", "**/*.jsonl"),
+        ("copilot", "session-state", "*/events.jsonl"),
+        ("cursor", "projects", "**/agent-transcripts/**/*.jsonl"),
+        ("claude", "projects", "**/*.jsonl"),
+        ("gemini", "tmp", "**/chats/session-*.json"),
     )
-    for agent, root, pattern in sources:
+    if include_archived:
+        sources += (("codex", "archived_sessions", "**/*.jsonl"),)
+    for agent, folder, pattern in sources:
+        if homes is not None and agent not in homes:
+            continue
+        root = (homes[agent] if homes is not None else _configured_agent_home(agent)) / folder
         paths = list(root.glob(pattern))
         if agent == "codex":
             plain = set(paths)
             paths.extend(path for path in root.glob(pattern + ".zst") if jsonl_source_path(path) not in plain)
         candidates.extend((agent, path) for path in sorted(paths))
 
-    opencode_db = opencode_database_path()
-    if opencode_db.is_file():
+    opencode_db = (homes["opencode"] / "opencode.db" if homes is not None and "opencode" in homes else opencode_database_path())
+    if (homes is None or "opencode" in homes) and opencode_db.is_file():
         candidates.append(("opencode", opencode_db))
     return candidates
 

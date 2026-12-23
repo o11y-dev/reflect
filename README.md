@@ -91,6 +91,13 @@ report server for login startup; pass `--no-autostart` to opt out.
 configuration from an observed event, an ingested session, and reconciled
 logical calls.
 
+Conversation [History](docs/history.md) works before analytics is ready. Use
+`reflect history status --workspace /path/to/repository` to inspect coverage.
+Content is off by default; explicitly enable redacted text for the selected
+workspace with `reflect history configure --include-content --workspace /path/to/repository`.
+Then use `reflect history search "previous decision" --workspace /path/to/repository`
+or browse Sessions. History does not require a model or start a tracked task.
+
 If a conversation seems to be missing from **Sessions**, compare its native
 record with the published dashboard using the local calendar date:
 

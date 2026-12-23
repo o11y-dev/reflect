@@ -7,7 +7,7 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 
-ReadOperation = Literal["dashboard", "explore", "tools", "graph", "session", "conversation"]
+ReadOperation = Literal["dashboard", "explore", "tools", "graph", "session", "conversation", "section"]
 
 
 def read_revision(db_path: Path, operation: ReadOperation) -> tuple[str, ...]:
@@ -36,6 +36,7 @@ def _read_payload(operation: ReadOperation, db_path: Path, args: tuple, kwargs: 
 def _build_payload(operation, db_path, args, kwargs):
     from reflect.dashboard_explore import build_explore_payload
     from reflect.dashboard_queries import build_dashboard_payload
+    from reflect.dashboard_session_sections import load_session_section
     from reflect.dashboard_sessions import build_session_payload, load_session_detail
 
     builders = {
@@ -43,6 +44,7 @@ def _build_payload(operation, db_path, args, kwargs):
         "explore": build_explore_payload,
         "session": build_session_payload,
         "conversation": load_session_detail,
+        "section": load_session_section,
     }
     payload = (
         build_explore_payload(db_path, operation, *args, **kwargs) if operation in {"tools", "graph"}
@@ -73,9 +75,9 @@ class DashboardReadExecutor:
         self._closed = False
 
     def submit(self, operation: ReadOperation, db_path: Path, *args: Any, **kwargs: Any) -> Future:
-        if operation not in {"dashboard", "explore", "tools", "graph", "session", "conversation"}:
+        if operation not in {"dashboard", "explore", "tools", "graph", "session", "conversation", "section"}:
             raise ValueError(f"Unknown dashboard read: {operation}")
-        detail = operation == "conversation"
+        detail = operation in {"conversation", "section"}
         capacity = self._capacity[detail]
         if not capacity.acquire(blocking=False):
             raise DashboardReadBusyError("Dashboard reads are busy. Retain current data and retry.")

@@ -75,7 +75,7 @@ class BackendLocator:
             fcntl.flock(handle, fcntl.LOCK_EX)
             yield
 
-    def _ensure_locked(self) -> BackendEndpoint:
+    def _ensure_locked(self, *, history_only: bool = False) -> BackendEndpoint:
         from reflect.report_server import ReportServerConfig, ReportServerDaemon
 
         with self._startup_lock():
@@ -88,7 +88,7 @@ class BackendLocator:
             scoped_native = self.scoped_evaluation()
             daemon = ReportServerDaemon(ReportServerConfig(port=port, db_path=self.db_path,
                                                           otlp_traces=Path(os.devnull) if scoped_native else None,
-                                                          refresh=True, open_browser=False),
+                                                          refresh=True, open_browser=False, defer_refresh=history_only),
                                         state_dir=self.directory)
             status = daemon.status()
             if status.running:
@@ -101,10 +101,12 @@ class BackendLocator:
                 daemon.start()
                 url = f'http://127.0.0.1:{port}'
             endpoint = BackendEndpoint(url, token, str(self.db_path))
-            asyncio.run(self._await_identity(endpoint))
+            identity = asyncio.run(self._await_identity(endpoint))
+            if not history_only and identity and identity.get('analytics_deferred'):
+                asyncio.run(BackendClient(endpoint).request('POST', '/api/backend/activate', body={}))
             return endpoint
 
-    async def _await_identity(self, endpoint: BackendEndpoint) -> None:
+    async def _await_identity(self, endpoint: BackendEndpoint) -> dict:
         import httpx
 
         from reflect.backend_client import BackendError
@@ -116,7 +118,7 @@ class BackendLocator:
                 identity = await client.request('GET', '/api/backend')
                 if identity.get('api_version') != API_VERSION or identity.get('database') != str(self.db_path):
                     raise RuntimeError('Backend identity mismatch; restart Reflect with the current installation')
-                return
+                return identity
             except BackendError as exc:
                 raise RuntimeError('The running backend is incompatible; restart Reflect with the current installation') from exc
             except httpx.TransportError:
@@ -134,5 +136,5 @@ class BackendLocator:
             return None
         return BackendEndpoint(status.url.split('/?', 1)[0], token_path.read_text().strip(), str(self.db_path))
 
-    async def ensure(self) -> BackendEndpoint:
-        return await asyncio.to_thread(self._ensure_locked)
+    async def ensure(self, *, history_only: bool = False) -> BackendEndpoint:
+        return await asyncio.to_thread(self._ensure_locked, history_only=history_only)

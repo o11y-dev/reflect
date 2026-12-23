@@ -1,0 +1,266 @@
+"""Checkpointed, bounded native conversation indexing; no analytics or model calls."""
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from collections import OrderedDict
+from contextlib import closing
+from dataclasses import replace
+from itertools import chain, islice
+
+from reflect.conversation_adapters import DEFAULT_CONVERSATION_ADAPTERS
+from reflect.history.models import HistoryMessage, HistorySource
+from reflect.history.store import HistoryStore, source_identity
+from reflect.opencode_store import OpenCodeSessionStore
+from reflect.utils import _json_loads, open_jsonl_bytes
+
+DECODER_VERSION = 1
+MAX_RECORD_BYTES = 1024 * 1024
+
+
+class HistoryIndexer:
+    """Own native stream lifetimes; progress and publication share a transaction."""
+
+    def __init__(self, store: HistoryStore, *, batch_records=25, batch_bytes=128 * 1024):
+        self.store = store
+        self.batch_records = batch_records
+        self.batch_bytes = batch_bytes
+        self._streams = OrderedDict()
+        self._json_streams = OrderedDict()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        for stream in self._streams.values():
+            stream.close()
+        self._streams.clear()
+        for stream, *_ in self._json_streams.values():
+            stream.close()
+        self._json_streams.clear()
+
+    def _close_source(self, source):
+        stream = self._streams.pop(source_identity(source), None)
+        if stream:
+            stream.close()
+        item = self._json_streams.pop(source_identity(source), None)
+        if item:
+            item[0].close()
+
+    @staticmethod
+    def _signature(source):
+        stat = source.path.stat()
+        if source.agent == "opencode" and source.updated_at:
+            # OpenCode updates the owning session's revision on native message/part writes.
+            return {"inode": stat.st_ino, "native_updated": source.updated_at, "decoder": DECODER_VERSION}
+        return {"inode": stat.st_ino, "size": stat.st_size, "mtime": stat.st_mtime_ns,
+                "decoder": DECODER_VERSION}
+
+    @staticmethod
+    def _fingerprint(stream, offset, size):
+        stream.seek(max(0, offset - size))
+        return hashlib.sha256(stream.read(min(offset, size))).hexdigest()
+
+    def project(self, source, records, start):
+        # Native assistant analysis and harness-injected policy text are not user history.
+        if source.agent == "codex":
+            records = [record for record in records if not (
+                isinstance(record.get("payload"), dict)
+                and record["payload"].get("type") == "message"
+                and record["payload"].get("channel") == "analysis"
+            )]
+        transcript = DEFAULT_CONVERSATION_ADAPTERS.load(source.native_id, source.agent, source.path, records=records)
+        return [HistoryMessage(
+            ordinal=start + i, role={"prompt": "user", "response": "assistant"}.get(event.type, "tool"),
+            kind=event.type, content=event.content, timestamp=event.timestamp,
+            tool_name=event.tool_name, tool_use_id=event.tool_use_id, truncated=event.truncated,
+        ) for i, event in enumerate(transcript.events)]
+
+    def sync_source(self, source: HistorySource):
+        policy = self.store.policy(source.workspace)
+        previous = self.store.source_state(source)
+        signature = self._signature(source)
+        same = previous.get("signature") == signature
+        if same and (previous.get("complete") or previous.get("waiting")):
+            self.store.clear_failure(source)
+            return {"records": 0, "bytes_read": 0, "complete": previous.get("complete", False), "unchanged": True}
+        if not policy.include_content:
+            accepted = self.store.publish(source, [], epoch=policy.epoch,
+                                          checkpoint={"signature": signature, "complete": True})
+            return {"records": 0, "bytes_read": 0, "complete": True, "discarded": not accepted}
+        if source.agent == "opencode":
+            return self._sqlite_batch(source, policy, previous, signature)
+        if source.agent == "gemini":
+            return self._json_batch(source, policy, previous, signature)
+        return self._jsonl_batch(source, policy, previous, signature)
+
+    def _jsonl_batch(self, source, policy, previous, signature):
+        compressed = source.path.suffix == ".zst"
+        old_signature = previous.get("signature", {})
+        rewritten = bool(previous and not same_identity(signature, old_signature))
+        if previous and not rewritten and not compressed:
+            with source.path.open("rb") as check:
+                offset = previous.get("offset", 0)
+                rewritten = (signature["size"] < offset or
+                             (previous.get("complete") and signature["size"] == old_signature.get("size") and signature != old_signature) or
+                             previous.get("tail") != self._fingerprint(check, offset, 512) or
+                             previous.get("head") != self._fingerprint(check, previous.get("head_size", 0), 256))
+        if compressed and previous and signature != old_signature:
+            rewritten = True
+        if rewritten:
+            self._close_source(source)
+            previous = {}
+        state = dict(previous)
+        replacing = not previous or previous.get("replacing", False)
+        offset = state.get("offset", 0)
+        identity = source_identity(source)
+        stream = self._streams.pop(identity, None)
+        if stream is None:
+            stream = open_jsonl_bytes(source.path)
+        self._streams[identity] = stream
+        while len(self._streams) > 8:
+            _, old = self._streams.popitem(last=False)
+            old.close()
+        stream.seek(offset)
+        records, read_bytes, waiting, complete = [], 0, False, False
+        skipped = state.get("skipped_records", 0)
+        while len(records) < self.batch_records and read_bytes < self.batch_bytes:
+            start = stream.tell()
+            line = stream.readline(MAX_RECORD_BYTES + 1)
+            read_bytes += len(line)
+            if not line:
+                complete = True
+                break
+            if state.get("discarding") or len(line) > MAX_RECORD_BYTES:
+                state["discarding"] = not line.endswith(b"\n")
+                skipped += not state["discarding"]
+                offset = stream.tell()
+                continue
+            if not line.endswith(b"\n"):
+                stream.seek(start)
+                waiting = True
+                break
+            offset = stream.tell()
+            try:
+                record = _json_loads(line)
+                if isinstance(record, dict):
+                    records.append(record)
+                else:
+                    skipped += 1
+            except ValueError:
+                skipped += 1
+        if not compressed and not waiting and offset == signature["size"]:
+            complete = True
+        if not compressed:
+            state["head_size"] = min(signature["size"], 256)
+            state["head"] = self._fingerprint(stream, state["head_size"], 256)
+            state["tail"] = self._fingerprint(stream, offset, 512)
+        messages = self.project(source, records, state.get("ordinal", 0))
+        current = self._signature(source)
+        changed = current != signature
+        invalid = changed and (compressed or current['inode'] != signature['inode'] or
+                               current['size'] <= signature['size'])
+        if changed and not invalid:
+            # Appending during a batch is safe only while its indexed boundary
+            # still belongs to the same file. Rotation/rewrite keeps the old revision.
+            with source.path.open('rb') as check:
+                invalid = (self._fingerprint(check, state['head_size'], 256) != state['head'] or
+                           self._fingerprint(check, offset, 512) != state['tail'])
+        if invalid:
+            self._close_source(source)
+            return {'records': len(records), 'bytes_read': read_bytes, 'complete': False, 'discarded': True}
+        observed = [message.timestamp for message in messages if message.timestamp]
+        if observed:
+            source = replace(source, started_at=source.started_at or min(observed), updated_at=max(observed))
+        state.update(signature=signature, offset=offset, ordinal=state.get("ordinal", 0) + len(messages),
+                     complete=complete, replacing=replacing and not complete, waiting=waiting,
+                     skipped_records=skipped)
+        accepted = self.store.publish(source, messages, epoch=policy.epoch, checkpoint=state,
+                                      replace=replacing, complete=complete)
+        if complete or waiting or not accepted:
+            self._close_source(source)
+        return {"records": len(records), "bytes_read": read_bytes, "complete": complete,
+                "discarded": not accepted, "skipped_records": skipped, "waiting": waiting,
+                "incremental_append": not replacing}
+
+    def _json_batch(self, source, policy, previous, signature):
+        import ijson
+
+        identity = source_identity(source)
+        if previous.get("signature") != signature:
+            self._close_source(source)
+            previous = {}
+        state = dict(previous)
+        cached = self._json_streams.pop(identity, None)
+        if cached:
+            stream, iterator = cached
+        else:
+            stream = source.path.open("rb")
+            iterator = ijson.items(stream, "messages.item", use_float=True)
+            # A rewritten JSON document has no append-safe byte offsets. Resume once
+            # from its committed ordinal rather than materializing the whole archive.
+            for _ in islice(iterator, state.get("record_index", 0)):
+                pass
+        before = stream.tell()
+        records = list(islice(iterator, self.batch_records))
+        sentinel = object()
+        probe = next(iterator, sentinel)
+        complete = probe is sentinel
+        if not complete:
+            iterator = chain((probe,), iterator)
+        self._json_streams[identity] = (stream, iterator)
+        while len(self._json_streams) > 8:
+            _, (old, _) = self._json_streams.popitem(last=False)
+            old.close()
+        messages = self.project(source, [r for r in records if isinstance(r, dict)], state.get("ordinal", 0))
+        read_bytes = max(0, stream.tell() - before)
+        state.update(signature=signature, record_index=state.get("record_index", 0) + len(records),
+                     ordinal=state.get("ordinal", 0) + len(messages), complete=complete)
+        if self._signature(source) != signature:
+            self._close_source(source)
+            return {"records": len(records), "bytes_read": read_bytes, "complete": False, "discarded": True}
+        accepted = self.store.publish(source, messages, epoch=policy.epoch, checkpoint=state,
+                                      replace=True, complete=complete)
+        if complete or not accepted:
+            self._close_source(source)
+        return {"records": len(records), "bytes_read": read_bytes, "complete": complete, "discarded": not accepted}
+
+    def _sqlite_batch(self, source, policy, previous, signature):
+        if previous.get("signature") != signature:
+            previous = {}
+        state = dict(previous)
+        cursor = state.get("cursor", [-1, "", -1, ""])
+        uri = source.path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.1)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA query_only=ON")
+            rows = db.execute("""
+                SELECT s.id AS session_id,coalesce(s.parent_id,'') AS parent_id,
+                  s.directory,s.title,s.time_created AS session_created_ms,s.time_updated AS session_updated_ms,
+                  m.id AS message_id,m.time_created AS message_created_ms,
+                  CASE WHEN length(m.data)<=? THEN m.data ELSE '{}' END AS message_data,
+                  p.id AS part_id,p.time_created AS part_created_ms,
+                  CASE WHEN length(p.data)<=? THEN p.data ELSE '{}' END AS part_data
+                FROM session s JOIN message m ON m.session_id=s.id
+                LEFT JOIN part p ON p.message_id=m.id
+                WHERE s.id=? AND (m.time_created,m.id,coalesce(p.time_created,-1),coalesce(p.id,''))>(?,?,?,?)
+                ORDER BY m.time_created,m.id,coalesce(p.time_created,-1),coalesce(p.id,'') LIMIT ?
+                """, (MAX_RECORD_BYTES, MAX_RECORD_BYTES, source.native_id, *cursor, self.batch_records + 1)).fetchall()
+        complete = len(rows) <= self.batch_records
+        rows = rows[:self.batch_records]
+        messages = self.project(source, OpenCodeSessionStore._records(rows), state.get("ordinal", 0)) if rows else []
+        if rows:
+            row = rows[-1]
+            state["cursor"] = [row["message_created_ms"], row["message_id"], row["part_created_ms"] if row["part_created_ms"] is not None else -1, row["part_id"] or ""]
+        state.update(signature=signature, ordinal=state.get("ordinal", 0) + len(messages), complete=complete)
+        accepted = self.store.publish(source, messages, epoch=policy.epoch, checkpoint=state,
+                                      replace=True, complete=complete)
+        return {"records": len(rows), "bytes_read": sum(len(r["part_data"] or "") for r in rows),
+                "complete": complete, "discarded": not accepted}
+
+
+def same_identity(current, previous):
+    return current.get("inode") == previous.get("inode") and current.get("decoder") == previous.get("decoder")

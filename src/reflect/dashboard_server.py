@@ -400,11 +400,13 @@ def build_dashboard_app(
     async def read_query(operation, *args, **kwargs):
         if read_executor is not None:
             return await read_executor.read(operation, db_path, *args, **kwargs)
+        from reflect.dashboard_session_sections import load_session_section
         builder = {
             "dashboard": build_dashboard_payload,
             "explore": build_explore_payload,
             "session": build_session_payload,
             "conversation": load_session_detail,
+            "section": load_session_section,
         }[operation]
         def read_pinned():
             with SnapshotReadContext(db_path):
@@ -443,8 +445,8 @@ def build_dashboard_app(
     @app.middleware("http")
     async def await_initial_snapshot(request, call_next):
         request.state.dashboard_read_order = response_cache.start_read()
-        operational = request.url.path in {"/api/status", "/api/refresh", "/api/backend", "/api/database/health", "/api/capture/status",
-                                           "/api/discovery/harnesses", "/api/discovery/harnesses/preference"} or request.url.path.startswith(("/api/jobs", "/api/enrichment/")) or bool(re.fullmatch(r"/api/(?:evaluations|evaluation-pilots)(?:/[^/]+(?:/[^/]+)?)?", request.url.path))
+        operational = request.url.path in {"/api/status", "/api/refresh", "/api/backend", "/api/backend/activate", "/api/database/health", "/api/capture/status",
+                                           "/api/discovery/harnesses", "/api/discovery/harnesses/preference"} or request.url.path.startswith(("/api/jobs", "/api/enrichment/", "/api/history/")) or bool(re.fullmatch(r"/api/(?:evaluations|evaluation-pilots)(?:/[^/]+(?:/[^/]+)?)?", request.url.path))
         submission = request.method == 'POST' and bool(re.fullmatch(
             r'/api/(?:skills/(?:discover|sync)|maintenance(?:/[^/]+)+|database/[^/]+|memories/sync|loops/[^/]+/build)', request.url.path))
         if request.url.path.startswith("/api/") and not operational and not submission and PublishedSnapshotStore(db_path).current() is None:
@@ -453,6 +455,7 @@ def build_dashboard_app(
         return await call_next(request)
 
     workflow_project_root = (project_root or Path.cwd()).expanduser().resolve()
+    app.state.project_root = workflow_project_root
     improvement_adapter = DashboardImprovementAdapter(db_path)
 
     def resolve_workflow_project_root(value: object = None) -> Path:
@@ -609,7 +612,12 @@ def build_dashboard_app(
             _perf_finish("api.explore", perf_start, view=view_name, session=bool(session_id))
 
     @app.get("/api/session/{session_id:path}")
-    async def api_session(session_id: str, evidence: str = "", reader_offset: int | None = None):
+    async def api_session(session_id: str, evidence: str = "", reader_offset: int | None = None,
+                          section: str = ""):
+        if section:
+            if section not in {'summary', 'execution', 'changes', 'evidence'}:
+                raise HTTPException(422, 'Unknown session section')
+            return JSONResponse(await read_query('section', session_id, section))
         if reader_offset is not None and reader_offset < 0:
             raise HTTPException(status_code=422, detail="Invalid message offset")
         options = {"reader_offset": reader_offset} if reader_offset is not None and not evidence else {}

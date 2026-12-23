@@ -51,6 +51,7 @@ class ReportServerConfig:
     refresh: bool = False
     open_browser: bool = True
     refresh_interval_seconds: int = DEFAULT_REFRESH_INTERVAL_SECONDS
+    defer_refresh: bool = False
 
     @property
     def url(self) -> str:
@@ -101,6 +102,8 @@ class ReportServerDaemon:
         ]
         if not self.config.open_browser:
             command.append('--no-open-browser')
+        if self.config.defer_refresh:
+            command.append('--defer-refresh')
         if self.config.otlp_traces is not None:
             command.extend(["--otlp-traces", str(self.config.otlp_traces)])
         if self.config.refresh:
@@ -276,6 +279,7 @@ def run_browser_report(
     refresh: bool,
     open_browser: bool = True,
     refresh_interval_seconds: int = DEFAULT_REFRESH_INTERVAL_SECONDS,
+    defer_refresh: bool = False,
 ) -> None:
     """Prepare and serve the browser report without depending on the CLI root."""
     if refresh_interval_seconds <= 0:
@@ -297,15 +301,15 @@ def run_browser_report(
                 == _canonical_otlp_traces_path().expanduser().resolve()
             )
 
-    from reflect.store.snapshots import PublishedSnapshotStore
-    store = PublishedSnapshotStore(db_path)
-    published = store.current()
-    if published is not None:
-        with store.acquire(published) as publication:
-            requires_fresh_snapshot = not has_sql_report_snapshot(publication.path)
-    else:
-        requires_fresh_snapshot = not has_sql_report_snapshot(db_path)
     if not refresh:
+        from reflect.store.snapshots import PublishedSnapshotStore
+        store = PublishedSnapshotStore(db_path)
+        published = store.current()
+        if published is not None:
+            with store.acquire(published) as publication:
+                requires_fresh_snapshot = not has_sql_report_snapshot(publication.path)
+        else:
+            requires_fresh_snapshot = not has_sql_report_snapshot(db_path)
         if requires_fresh_snapshot:
             raise click.ClickException(
                 f"No report snapshot found at {db_path}. Enable refresh to create one."
@@ -320,7 +324,7 @@ def run_browser_report(
                  "include_native_sessions": include_native_sessions,
                  "analysis_days": analysis_window_days()}
     runner = BackendJobRunner(db_path, refresh_arguments=arguments if refresh else None,
-                              refresh_interval=refresh_interval_seconds)
+                              refresh_interval=refresh_interval_seconds, analytics_deferred=defer_refresh)
     start_publish_server(db_path=db_path, backend_runner=runner,
                          raw_storage_status_loader=raw_storage_status,
                          open_browser=open_browser)
@@ -337,6 +341,7 @@ def _run_daemon(config: ReportServerConfig, daemon: ReportServerDaemon) -> None:
             refresh=config.refresh,
             open_browser=config.open_browser,
             refresh_interval_seconds=config.refresh_interval_seconds,
+            defer_refresh=config.defer_refresh,
         )
     finally:
         daemon.clear_pid(os.getpid())
@@ -351,6 +356,7 @@ def main() -> None:
     parser.add_argument("--state-dir", type=Path)
     parser.add_argument("--otlp-traces", type=Path)
     parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--defer-refresh", action="store_true")
     parser.add_argument(
         "--refresh-interval-seconds",
         type=int,
@@ -368,6 +374,7 @@ def main() -> None:
         db_path=args.db_path,
         otlp_traces=args.otlp_traces,
         refresh=args.refresh,
+        defer_refresh=args.defer_refresh,
         refresh_interval_seconds=args.refresh_interval_seconds,
         open_browser=args.open_browser,
     )

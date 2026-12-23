@@ -74,6 +74,7 @@ from reflect.cli.database import ingest as ingest_command
 from reflect.cli.diagnostics import diagnose as diagnose_commands
 from reflect.cli.enrichment import delivery, intent
 from reflect.cli.evaluate import evaluate as evaluate_commands
+from reflect.cli.history import history as history_commands
 from reflect.cli.impact import impact as impact_command
 from reflect.cli.memory import memory as memory_commands
 from reflect.cli.schema import schema as schema_commands
@@ -451,7 +452,7 @@ def _detect_skill_drift(agents: list[dict]) -> dict | None:
         "reflect": reflect_source,
         **{
             name: bundled_root / name
-            for name in ("reflect-skills", "reflect-usage")
+            for name in ("reflect-skills", "reflect-usage", "reflect-history")
             if (bundled_root / name / "SKILL.md").exists()
         },
     }
@@ -715,6 +716,7 @@ main.add_command(ingest_command)
 main.add_command(impact_command)
 main.add_command(intent)
 main.add_command(delivery)
+main.add_command(history_commands)
 main.add_command(memory_commands)
 main.add_command(schema_commands)
 from reflect.cli.backend import jobs as jobs_commands
@@ -2315,6 +2317,10 @@ def _distribute_skills(
     reflect_usage_helper = bundled_skills_dir / "reflect-usage"
     if (reflect_usage_helper / "SKILL.md").exists():
         available_skills["reflect-usage"] = reflect_usage_helper
+
+    history_helper = bundled_skills_dir / "reflect-history"
+    if (history_helper / "SKILL.md").exists():
+        available_skills["reflect-history"] = history_helper
 
     otel_skill = _fetch_opentelemetry_skill(console)
     if otel_skill:

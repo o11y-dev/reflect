@@ -332,7 +332,9 @@ def install_product_resources(app, runner):
         if body is None and runner.refresh_arguments is None:
             raise HTTPException(409, 'Refresh is disabled for this server')
         arguments = body.model_dump() if body else runner.refresh_arguments
-        return submitted('refresh', arguments, request)
+        response = submitted('refresh', arguments, request)
+        runner.analytics_deferred = False
+        return response
 
     @app.post('/api/skills/discover')
     def discover(request: Request, body: DiscoveryArguments):

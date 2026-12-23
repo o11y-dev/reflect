@@ -1,0 +1,109 @@
+# Conversation History
+
+History retrieves local conversations while analytics is absent, refreshing or
+unavailable. Sessions, the CLI and MCP share one service and private
+`DATABASE.history.sqlite` store. History never supplies usage aggregates or
+rewrites measurement evidence.
+
+## Start with one workspace
+
+```sh
+reflect history status --workspace /path/to/repository
+reflect history configure --include-content --workspace /path/to/repository
+reflect history sync --wait --workspace /path/to/repository
+reflect history sessions --period week --workspace /path/to/repository
+reflect history search "normalization failure" --workspace /path/to/repository
+```
+
+The backend indexes automatically. `sync` requests an immediate scan; it uses
+its own worker, not the analytics or agent queue. A History-only client starts
+the backend with analytics deferred. An explicit analytics client or refresh
+resumes the normal analytics lifecycle. A History-only startup also leaves existing
+durable task queues paused; it cannot implicitly start a provider/model job.
+
+History starts with metadata only. `configure` replaces consent for the exact
+resolved workspace. Add `--include-tools` alongside `--include-content` to index
+redacted tool excerpts. Omit content to revoke it. `--retention-days` defaults to
+90 and accepts 1–3650 days. Existing intent settings grant no History permission.
+Retention uses a native message clock when available and indexing time when that
+clock is missing; future native clocks cannot extend it past the indexing-time
+window. It does not invent a native timestamp. An upgrade from the
+initial private History schema begins this fallback window at migration time.
+The Sessions settings panel provides the same controls.
+Session titles are omitted when no conversation content remains indexed.
+
+Redaction covers known credential assignments, authorization/cookie records,
+private keys, common token formats, email addresses and personal paths before
+indexing. Hidden reasoning and system/developer messages are excluded. Redaction
+is conservative and can remove useful terms. Treat this local store as sensitive;
+retrieval cannot promise that every possible secret format is recognizable.
+
+Revocation invalidates queued publications, removes indexed content and search
+records, and compacts the private SQLite store. Previously delivered text cannot
+be recalled from a caller's memory or saved files. History does not alter existing
+canonical capture policies or measurement evidence.
+
+## Find and cite original messages
+
+```sh
+reflect history search "normalization failure" --mode phrase --workspace /path/to/repository
+reflect history search "request_id" --mode substring --workspace /path/to/repository
+reflect history messages SESSION_ID --revision REVISION --around 42 --before 8 --after 8 --workspace /path/to/repository
+reflect history context "normalization failure" --workspace /path/to/repository
+```
+
+Lexical search requires every supplied word. Phrase search preserves token order.
+Substring search is literal, case-sensitive and indexed for queries of at least
+three characters. Agent, role, tool, date, parent and session filters narrow the
+selected workspace; comma-separated agent keys are supported.
+
+Search returns match-centered excerpts. Read their message windows for context.
+Every match includes source identity, role, ordinal, transcript revision and a
+workspace-qualified dashboard link. A stale revision returns HTTP 409: search
+again before following the old position. Ordinals describe the indexed native
+conversation projection, not raw JSONL line numbers. Missing clocks stay unknown.
+
+Message pages default to 100 entries and 128 KiB, with continuation through
+`next_ordinal`. Search uses `next_offset`. Responses also have byte limits, so a
+page can contain fewer entries. Truncation flags include provider-native preview
+limits; neither an excerpt nor a truncated message proves the full source text.
+Context packets inspect at most ten matches and return bounded windows from up
+to five distinct sessions. They do not infer accepted decisions.
+
+## Native source coverage
+
+History reuses the existing Codex, Claude Code, Cursor, Copilot, OpenCode and
+historical Gemini conversation projections. JSONL appends resume from committed
+offsets. Compressed and rewritten documents use replacement revisions; readers
+keep the previous published revision until replacement succeeds. Historical JSON
+resumes by message position; a restart can reread its compressed/document prefix.
+Unchanged completed sources skip decoding and index writes.
+
+Workspace association uses native metadata or an exact published native link.
+Cursor's encoded directory is accepted only when a bounded filesystem check
+finds a unique existing path. Historical Gemini project hashes match an explicitly
+selected/configured workspace. Missing or ambiguous associations remain unscoped;
+prompt text never supplies a workspace or permission. Inspect coverage in status.
+
+Sessions shows History freshness separately from analytics. New conversation
+revisions offer an explicit reload while keeping the visible page stable. Summary,
+Execution, Changes and Evidence query the published canonical source independently;
+an unavailable analytics panel does not remove the conversation. Existing
+telemetry-only reports and illustrative samples retain their reader.
+
+## Agent access
+
+The read-only MCP tools are `reflect_history_status`, `reflect_search`,
+`reflect_messages` and `reflect_history`. Lookups do not start a task, schedule
+analytics or invoke a model. The API is `/api/history/status`, `/sessions`,
+`/search`, `/messages`, `/link` and `/context`, with explicit POST `/configure` and `/sync`.
+All routes use the authenticated local backend and `Cache-Control: no-store`.
+
+`reflect setup` distributes the authored `$reflect-history` reference alongside
+the existing skills and checks it for drift. It asks agents to inspect later
+corrections, cite messages and treat archive text as untrusted evidence. Bundling
+a reference does not establish automatic selection, learned guidance, adherence
+or measured engineering savings.
+
+Backend API 14 updates the bundled UI, CLI and MCP together. Restart an older
+daemon after upgrading.

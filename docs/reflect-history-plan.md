@@ -1,6 +1,8 @@
 # Reflect History — independent conversation retrieval
 
-**Status** — Implementation plan for v1. The targets below are release criteria.
+**Status** — Implementation on the History branch. See [usage](history.md) and
+[synthetic validation](history-validation.md). The targets below remain release
+criteria; the exact-workspace content pilot and legacy-reader retirement are pending.
 
 ## Goal
 
