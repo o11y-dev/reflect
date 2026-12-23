@@ -122,6 +122,8 @@
 
 ### Fixed
 
+- Clear Explore filters when switching to Delivery and keep the cached load time stable while polling.
+
 - Keep the Sessions sidebar stable during background refreshes and show the cached report timestamp once.
 
 - Give Inbox and Workflows time to load large reports without repeatedly cancelling requests. Skip the global impact calculation in Inbox and avoid loading skill histories for workflow links.

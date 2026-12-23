@@ -402,6 +402,11 @@ def test_dashboard_activity_widgets_live_on_explore_usage_view(path: Path):
     assert 'id="hm-grid"' in text
     assert 'id="hour-bars"' in text
     assert 'id="weekly-trends-table"' in text
+    scope = text.split("function updateDashboardViewScope(tabName)", 1)[1].split("}[tabName]", 1)[0]
+    product_tabs = re.findall(r'id="tab-button-([a-z]+)"', text)
+    assert "delivery" in product_tabs
+    for tab in product_tabs:
+        assert re.search(rf"^ +{tab}: \[", scope, re.M), f"Missing sidebar scope for {tab}"
     assert "const PRODUCT_TABS = new Set(['sessions','inbox','workflows','skills','impact','delivery','explore'])" in text
     assert "LEGACY_TAB_LOCATIONS" not in text
 
