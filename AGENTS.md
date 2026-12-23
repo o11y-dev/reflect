@@ -87,6 +87,10 @@ poetry run reflect doctor
 - Check the actual per-file and per-batch SQL with `EXPLAIN QUERY PLAN`. Avoid scanning unrelated history per source or sorting the remaining queue per batch. Verify that indexes support the predicates and ordering, and account for index build time, disk space, and write cost.
 - Add regression coverage for the bottleneck and data correctness. For batched work, verify that an interrupted run resumes from committed progress without skipping or duplicating evidence. Check that a subsequent unchanged refresh avoids repeating the work.
 
+## Branch privacy
+
+Before publishing a shared-identity branch, run `python3 scripts/check_branch_privacy.py origin/main --project-identity`. For contributor branches omit `--project-identity`. Review flagged revisions and any screenshots separately. This check covers commit identities when requested, messages, paths and added text. It cannot inspect image content or erase prior publications.
+
 ## Release cycle
 
 - **Every releasable change keeps `CHANGELOG.md` current.** Add entries under the top `## 0.x.x (unreleased)` heading as work lands. Use `### Added`, `### Fixed`, `### Changed`, or `### Dependencies`.
