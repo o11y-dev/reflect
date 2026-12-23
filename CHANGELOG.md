@@ -120,6 +120,8 @@
 
 ### Fixed
 
+- Open native session dialogue in pages of 100 messages. Fetch full activity and analysis on demand, and exclude generated Codex AGENTS.md instructions from user turns.
+
 - Recheck overlapping executions without rebuilding unchanged sessions when a source needs full repair. After a successful skills sync, defer an overdue automatic refresh by one interval while keeping manual jobs available.
 
 - Keep Sessions responsive during navigation, scrolling and search. Preserve the filtered list when switching conversations, retry busy reads, and keep background updates from moving the reader.

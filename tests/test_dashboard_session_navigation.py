@@ -756,3 +756,33 @@ assert.equal(context.reader.selectedPointIndex,703);
 context.reader.destroy();
 assert.equal(disconnected,true);
 """, playhead=playhead)
+
+
+def test_reader_pages_preserve_dialogue_when_switching_to_full_evidence():
+    _run_browser_contract(r"""
+const calls = [];
+context.fetch = async url => {
+  calls.push(url);
+  const offset = new URL(url,'http://localhost').searchParams.get('reader_offset');
+  return response(200,offset === null ? {conversation:[{type:'tool_call'}],telemetry:{spans:[1]}}
+    : {reader:{offset:Number(offset),total:101,size:100},conversation:[{type:'prompt',content:offset}]});
+};
+const item = sessions[0];
+await context.tryLoadFullDetail('one',null);
+assert.equal(item._readerPage.events[0].content,'0');
+assert.equal(item.telemetry,undefined);
+item._readerOffset = 100;
+await context.tryLoadFullDetail('one',null);
+assert.equal(item._readerPage.events[0].content,'100');
+item._detailTab = 'evidence';
+params.set('evidence','linked');
+await context.tryLoadFullDetail('one',null);
+assert.equal(item.telemetry.spans.length,1);
+assert.equal(item._readerPage.events[0].content,'100');
+item._detailTab = 'conversation';
+await context.tryLoadFullDetail('one',null);
+item._conversationMode = 'full';
+await context.tryLoadFullDetail('one',null);
+assert.deepEqual(calls,['/api/session/one?reader_offset=0','/api/session/one?reader_offset=100',
+  '/api/session/one?evidence=linked','/api/session/one?reader_offset=100','/api/session/one']);
+""")

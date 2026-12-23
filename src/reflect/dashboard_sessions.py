@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import shlex
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 
+from reflect.conversation_adapters import DEFAULT_CONVERSATION_ADAPTERS, ConversationEvent
 from reflect.dashboard_query_common import (
     dict_rows,
     empty_sql_lazy_tabs,
@@ -814,8 +816,64 @@ def build_session_payload(db_path: Path, session_id: str) -> dict[str, object]:
     }
 
 
+class _DialogueIndex:
+    """Reuse unchanged file projections within a read worker. Never retain tool payloads."""
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[tuple, tuple[ConversationEvent, ...]] = OrderedDict()
+        self._lock = Lock()
+
+    def read(self, session_id: str, agent: str, path: Path) -> tuple[ConversationEvent, ...]:
+        # SQLite stores can change through their WAL without touching the main file.
+        cacheable = path.suffix in {".jsonl", ".json", ".zst"}
+        if cacheable:
+            stat = path.stat()
+            key = (session_id, agent, path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            with self._lock:
+                if key in self._entries:
+                    self._entries.move_to_end(key)
+                    return self._entries[key]
+        transcript = DEFAULT_CONVERSATION_ADAPTERS.load(session_id, agent, path)
+        events = tuple(event for event in transcript.events if event.type in {"prompt", "response"} and event.content)
+        if cacheable and len(events) <= 4096 and sum(len(e.content) for e in events) <= 1_000_000:
+            with self._lock:
+                self._entries[key] = events
+                if len(self._entries) > 8:
+                    self._entries.popitem(last=False)
+        return events
+
+
+_dialogue_index = _DialogueIndex()
+
+
+def _reader_page(row: dict, offset: int) -> dict | None:
+    path = _native_session_path(row)
+    if path is None:
+        return None
+    session_id, agent = row["id"], row["agent"]
+    try:
+        events = _dialogue_index.read(session_id, agent, path)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not any(event.type == "response" for event in events) or not any(event.type == "prompt" for event in events):
+        return None
+    size = 100
+    if offset >= len(events):
+        offset = 0
+    page = events[offset:offset + size]
+    prompts = sum(event.type == "prompt" for event in events[:offset])
+    return {
+        "session_id": session_id,
+        "session": {key: row[key] for key in ("id", "agent", "title", "started_at")},
+        "conversation_source": "native",
+        "conversation": [event.as_dict() for event in page],
+        "reader": {"offset": offset, "size": size, "total": len(events),
+                   "turn_offset": max(0, prompts - int(page[0].type == "response"))},
+    }
+
+
 def load_session_detail(
-    db_path: Path, session_id: str, *, evidence_id: str = "",
+    db_path: Path, session_id: str, *, evidence_id: str = "", reader_offset: int | None = None,
 ) -> dict[str, object] | None:
     from reflect.store.pending_refresh import analysis_coverage, derived_analysis_state
     from reflect.store.sqlite import connect_sqlite_read_only, snapshot_incomplete
@@ -825,9 +883,6 @@ def load_session_detail(
     # readable while refresh rebuilds derived evidence in separate transactions.
     conn = connect_sqlite_read_only(db_path, profile=None)
     try:
-        coverage = analysis_coverage(conn, {session_id})
-        derived_state = derived_analysis_state(coverage, snapshot_ready=not snapshot_incomplete(conn))
-        usage_state = "preparing" if snapshot_incomplete(conn, "usage") else "ready"
         cursor = conn.execute(
             """
             SELECT s.*, COALESCE(a.name, '') AS agent
@@ -841,6 +896,26 @@ def load_session_detail(
         if session is None:
             return None
         session_row = dict(zip((column[0] for column in cursor.description), session, strict=True))
+        native_source = conn.execute(
+            """
+            SELECT source_id
+            FROM raw_events
+            WHERE session_id = ? AND source_type = 'native_session'
+            ORDER BY observed_at DESC
+            LIMIT 1
+            """,
+            (session_id,),
+        ).fetchone()
+        if native_source and native_source[0]:
+            session_row["source_kind"] = "native_session"
+            session_row["source_ref"] = native_source[0]
+        if reader_offset is not None and not evidence_id:
+            page = _reader_page(session_row, reader_offset)
+            if page is not None:
+                return page
+        coverage = analysis_coverage(conn, {session_id})
+        derived_state = derived_analysis_state(coverage, snapshot_ready=not snapshot_incomplete(conn))
+        usage_state = "preparing" if snapshot_incomplete(conn, "usage") else "ready"
         agent = session_row["agent"] or "unknown"
         native_title = read_native_session_titles({agent: {session_id}}).get(agent, {}).get(session_id)
         first_prompt = None
@@ -962,19 +1037,6 @@ def load_session_detail(
             """,
             (session_id,),
         ).fetchone()[0]
-        native_source = conn.execute(
-            """
-            SELECT source_id
-            FROM raw_events
-            WHERE session_id = ? AND source_type = 'native_session'
-            ORDER BY observed_at DESC
-            LIMIT 1
-            """,
-            (session_id,),
-        ).fetchone()
-        if native_source and native_source[0]:
-            session_row["source_kind"] = "native_session"
-            session_row["source_ref"] = native_source[0]
         tool_inventory = _build_tool_inventory(
             [
                 {
@@ -1395,8 +1457,6 @@ def load_session_detail(
     conversation_warnings: list[str] = []
     native_path = _native_session_path(session_row)
     if native_path is not None:
-        from reflect.conversation_adapters import DEFAULT_CONVERSATION_ADAPTERS
-
         agent = str(session_row.get("agent") or "")
         if DEFAULT_CONVERSATION_ADAPTERS.supports(agent):
             try:
