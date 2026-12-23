@@ -200,6 +200,84 @@ def test_project_run_preserves_recorded_evidence(store, tmp_path, monkeypatch):
     assert store.read(root, "intent")["calls_today"] == 1
 
 
+def test_inferred_metrics_refresh_without_reclassifying_tasks(store, tmp_path, monkeypatch):
+    from reflect.backend_runtime import action_store_path
+    from reflect.store.snapshots import PublishedSnapshotStore
+    from reflect.store.sqlite import mark_snapshot
+    from reflect.store.user_state import UserStateStore
+    from reflect.store.user_state_migration import UserStateMigration
+
+    def insert(conn, table, **values):
+        conn.execute(
+            f"INSERT INTO {table}({','.join(values)}) VALUES({','.join('?' for _ in values)})",
+            list(values.values()),
+        )
+
+    def usage(n):
+        return json.dumps({
+            "reflect.usage.grain": "request", "reflect.usage.input_semantics": "uncached",
+            "gen_ai.usage.input_tokens": n, "gen_ai.usage.output_tokens": 5,
+            "gen_ai.usage.cache_read.input_tokens": 0,
+            "gen_ai.usage.cache_creation.input_tokens": 0,
+        })
+
+    root = str(tmp_path)
+    with closing(connect_sqlite(store.db_path)) as conn:
+        seed(conn, root)
+        insert(conn, "sessions", id="s2", workspace_id="w", started_at="2026-02-01",
+               ended_at="2026-02-02", status="completed", created_at="t", updated_at="t")
+        insert(conn, "execution_units", id="u2", session_id="s2", source="test", workspace_id="w",
+               started_at="2026-02-01", ended_at="2026-02-02", status="completed",
+               boundary_json='{"assessment":{"boundary":"closed"}}', created_at="t", updated_at="t")
+        insert(conn, "steps", id="step2", session_id="s2", seq=1, type="prompt",
+               started_at="2026-02-01", status="ok", created_at="t", updated_at="t")
+        conn.execute("INSERT INTO execution_unit_steps VALUES('u2','step2','s2','t')")
+        insert(conn, "conversation_facts", id="cf2", step_id="step2", session_id="s2", kind="prompt",
+               role="user", content_preview_redacted="Review the next change", created_at="t", updated_at="t")
+        insert(conn, "llm_calls", id="l2", step_id="step2", session_id="s2", input_tokens=8,
+               output_tokens=5, raw_attrs_json=usage(8), created_at="t", updated_at="t")
+        conn.execute("UPDATE llm_calls SET raw_attrs_json=? WHERE id='l'", (usage(8),))
+        insert(conn, "rule_definitions", id="probe", version=1, category="workflow", title="Fixture",
+               description="Fixture", created_at="t", updated_at="t")
+        insert(conn, "observations", id="o", rule_id="probe", rule_version=1, scope_type="workspace",
+               scope_id="w", category="workflow", title="Fixture", summary="Fixture",
+               metric_name="context_outlier_sessions", metric_value=13, metric_unit="tokens",
+               metric_direction="decrease", severity="low", rule_score=0.5, first_seen_at="t",
+               last_seen_at="t", last_evaluated_at="t", fingerprint="fixture", created_at="t", updated_at="t")
+        insert(conn, "workflow_candidates", id="c", observation_id="o", action_type="skill", title="Fixture",
+               hypothesis="Fixture", scope="project", content_json="{}", target_metric="context_outlier_sessions",
+               created_at="t", updated_at="t")
+        insert(conn, "workflow_versions", id="v", candidate_id="c", version=1, content_json="{}",
+               content_hash="fixture", created_at="t")
+        insert(conn, "interventions", id="i", workflow_version_id="v", scope_type="workspace", scope_id="w",
+               target_path="fixture", applied_hash="fixture", applied_content="", exposure_started_at="2026-01-03",
+               created_at="t", updated_at="t")
+        cohort = {"task_archetype_id": "review", "workspace_id": "w", "exposure_started_at": "2026-01-03",
+                  "minimum_before_execution_units": 1, "minimum_after_execution_units": 1}
+        insert(conn, "measurements", id="m", intervention_id="i", metric_name="context_outlier_sessions",
+               cohort_json=json.dumps(cohort), measured_at="2026-02-03", created_at="t", updated_at="t")
+        conn.commit()
+    UserStateMigration(store.db_path, UserStateStore(action_store_path(store.db_path))).run()
+
+    def publish(revision):
+        with closing(connect_sqlite(store.db_path)) as conn:
+            mark_snapshot(conn, ready=True)
+        PublishedSnapshotStore(store.db_path, reserve_bytes=0).publish(evidence_revision=revision)
+
+    publish("before-correction")
+    store.configure(ProjectPolicy(project_root=root, agent="codex", model="test"))
+    monkeypatch.setattr(ia, "invoke", lambda *_: (answer([0]), {}))
+    ia.analyze(store, root, "all")
+    assert store.read(root, "inferred")["comparisons"][0]["after"]["mean"] == 13
+    monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("unchanged intent must stay cached"))
+    with closing(connect_sqlite(store.db_path)) as conn:
+        conn.execute("UPDATE llm_calls SET input_tokens=80,raw_attrs_json=? WHERE id='l2'", (usage(80),))
+        conn.commit()
+    publish("after-correction")
+    assert ia.analyze(store, root, "all")["unchanged"] == 2
+    assert store.read(root, "inferred")["comparisons"][0]["after"]["mean"] == 85
+
+
 def test_real_delivery_job_and_api(store, tmp_path):
     import time
 
@@ -389,3 +467,44 @@ def test_provider_outage_retains_dated_report(store, tmp_path, monkeypatch):
         assert result["retained_from"] == stamp
         assert result["changes"] == 1
         assert result["coverage"]["unavailable_hosts"] == ["git.example.org"]
+
+
+def test_expired_delivery_job_preserves_saved_report(store, tmp_path, monkeypatch):
+    from reflect import delivery, enrichment
+
+    root = str(tmp_path)
+    monkeypatch.setattr(enrichment, "now", lambda: "2026-01-01T22:00:00+00:00")
+    store.configure(ProjectPolicy(project_root=root, pilot_days=7, discover_hosts=["git.example.org"]))
+    store.save(root, "delivery", {"provider": "discovered", "changes": [{"repository": "git.example.org/a/b"}], "commits": []})
+    previous = store.read(root, "delivery")
+    monkeypatch.setattr(enrichment, "now", lambda: "2026-01-08T00:00:00+00:00")
+    monkeypatch.setattr(delivery, "history", lambda *_: [])
+    assert delivery.sync(store, root).get("paused") is True
+    assert store.read(root, "delivery") == previous
+
+
+def test_delivery_policy_change_during_sync_does_not_publish(store, tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from reflect import delivery
+
+    root = str(tmp_path)
+    policy = ProjectPolicy(project_root=root, discover_hosts=["git.example.org"])
+    store.configure(policy)
+    store.save(root, "delivery", {"provider": "discovered", "changes": [{"repository": "git.example.org/a/b"}], "commits": []})
+    previous = store.read(root, "delivery")
+    app = SimpleNamespace(publications=SimpleNamespace(current=lambda: True),
+                          read=lambda: nullcontext(SimpleNamespace(conn=None)))
+    monkeypatch.setattr(delivery, "ReflectApplication", lambda _: app)
+    monkeypatch.setattr(delivery, "history", lambda *_: [])
+    monkeypatch.setattr(delivery, "repository_targets", lambda *_: [("git.example.org", "a/b")])
+
+    def changed(*_):
+        store.configure(policy.model_copy(update={"daily_budget": 0}))
+        return [], {}
+
+    monkeypatch.setattr(delivery, "sync_targets", changed)
+    monkeypatch.setattr(delivery, "attribute", lambda *_: None)
+    assert delivery.sync(store, root).get("paused") is True
+    assert store.read(root, "delivery") == previous

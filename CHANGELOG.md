@@ -124,6 +124,10 @@
 
 ### Fixed
 
+- Refresh inferred Impact metrics after canonical evidence corrections while reusing unchanged task interpretations. Preserve saved Delivery reports when queued jobs expire or project settings change.
+
+- Exercise captured conversation ordering and sidebar replacement history in installed dashboard browser checks.
+
 - Limit shared graph cleanup candidates to endpoints of changed sessions.
 - Reserve a bounded session reader so dashboard aggregation cannot block conversation clicks.
 
