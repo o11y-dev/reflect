@@ -201,13 +201,19 @@ class HistoryStore:
                 content = bounded_text(text, MAX_MESSAGE_BYTES)
                 truncated = message.truncated or content != text or raw != message.content
                 tool_name = bounded_text(redact(message.tool_name), 300)
-                tool_use_id = bounded_text(redact(message.tool_use_id), 300)
+                redacted_id = bounded_text(redact(message.tool_use_id), 300)
+                tool_use_id = redacted_id
+                if redacted_id != message.tool_use_id:
+                    # Two redacted IDs can share a placeholder. Scope their opaque
+                    # references to this session so out-of-order results stay paired.
+                    identity = _json_dumps([source.id, message.tool_use_id]).encode()
+                    tool_use_id = "ref-" + hashlib.sha256(identity).hexdigest()[:32]
                 if message.role == 'tool' and not tool_name and tool_use_id:
                     tool = db.execute("SELECT tool_name FROM messages WHERE session_id=? AND edition=? AND tool_use_id=? AND kind='tool_call' ORDER BY ordinal DESC LIMIT 1", (source.id, edition, tool_use_id)).fetchone()
                     tool_name = tool[0] if tool else ''
                 indexed_at = now.isoformat()
                 if native_time is None or native_time > now:
-                    fingerprint = retention_key(message.role, message.kind, content, tool_name, tool_use_id)
+                    fingerprint = retention_key(message.role, message.kind, content, tool_name, redacted_id)
                     # A rewrite can move an untimed record. Reuse its oldest known
                     # projection clock; repeated identical text may expire conservatively.
                     exact = db.execute('SELECT first_seen_at FROM retention_keys WHERE session_id=? AND ordinal=? AND fingerprint=?',

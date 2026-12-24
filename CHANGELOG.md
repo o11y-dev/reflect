@@ -130,6 +130,12 @@
 
 ### Fixed
 
+- Preserve interleaved text and tools in Claude Code and Cursor conversations. Keep missing tool IDs unpaired, distinguish redacted IDs across batches, and tolerate malformed token counts. Existing opted-in Claude and Cursor History indexes rebuild once to restore source order.
+
+- Recover History text from screenshot-heavy JSONL records up to 8 MiB. For the size change, recheck sources with earlier skips or unfinished oversized records and count oversized tails once across restarts.
+
+- Index complete final JSONL records without a trailing newline and resume previously waiting tails without replaying completed sessions. Preserve keyboard navigation when reopening the Conversation tab.
+
 - Bound Gemini scalar/object reads before materialization, preserve expiry across replay, reject stale workspace settings and verify coherent OpenCode native revisions. Only Gemini/OpenCode decoder checkpoints replay for these projection changes; canonical evidence remains separate.
 
 - Expire untimed History content using a separate indexing clock, apply shorter retention immediately, retry failed sources automatically and bound redaction of adversarial text. Manual refresh now resumes a deferred analytics backend through its single canonical route.
