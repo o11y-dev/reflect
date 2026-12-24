@@ -465,6 +465,13 @@ class SessionConversationPlayhead {
   ]);
   const pillContainer = document.getElementById('sb-agent-pills');
   const listHead = document.getElementById('sb-list-head');
+  if (isLocalDashboard() && reportSupportsServerFiltering() && !isStaticDemo()) {
+    const historyLink = document.createElement('a');
+    historyLink.href = '?tab=sessions&history_workspace=';
+    historyLink.textContent = 'Browse workspace History';
+    historyLink.className = 'ledger-button';
+    listHead.after(historyLink);
+  }
   const chipsEl = document.getElementById('filter-chips');
   const clearBtn = document.getElementById('filter-clear');
   const searchInput = document.getElementById('sb-search');

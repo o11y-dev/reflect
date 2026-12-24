@@ -5,6 +5,13 @@ unavailable. Sessions, the CLI and MCP share one service and private
 `DATABASE.history.sqlite` store. History never supplies usage aggregates or
 rewrites measurement evidence.
 
+From the telemetry session list, select **Browse workspace History**.
+In History, choose **All words**, **Exact phrase** or **Literal substring**.
+Substring matching is case-sensitive and requires at least three characters.
+When the launch directory has no sessions and exactly one workspace has content
+enabled, opening Sessions without a workspace or query selects that workspace.
+Explicit workspace links and existing session links retain their scope.
+
 ## Start with one workspace
 
 ```sh

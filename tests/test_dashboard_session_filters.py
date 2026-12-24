@@ -39,14 +39,14 @@ const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 const params=new URLSearchParams(input.query || 'report=/api/data&tab=sessions');
 const elements=new Map();
 function element(id){
-  if(!elements.has(id)) elements.set(id,{value:'',dataset:{},handlers:{},children:[],
+  if(!elements.has(id)) elements.set(id,{value:'',dataset:{},handlers:{},children:[],after(child){this.next=child;},
     addEventListener(name,fn){this.handlers[name]=fn;},appendChild(child){this.children.push(child);}});
   return elements.get(id);
 }
 let reloads=0;
 const context={D:input.payload || {sql_backed:true,sessions:[],range:'7d'},
   currentParams:()=>params,updateUrlParams:fn=>fn(params),
-  reportSupportsServerFiltering:()=>true,sqlTab:()=>({}),
+  isLocalDashboard:()=>true,reportSupportsServerFiltering:()=>true,sqlTab:()=>({}),
   document:{addEventListener:()=>{},querySelector:()=>null,getElementById:element,createElement:()=>element(Math.random())},
   agentIconSvg:()=>'',formatAgentLabel:String,escHtml:String,
   scheduleDashboardReload:()=>{reloads++;return true;},renderSessionList:()=>{},
@@ -73,6 +73,7 @@ def test_default_range_survives_selection_and_explicit_history_is_preserved(quer
     _browser(r"""
 vm.runInContext(input.initialize+'globalThis.state=filterState;})();',context);
 assert.equal(context.state.range,input.expected);
+assert.equal(elements.get('sb-list-head').next.href,'?tab=sessions&history_workspace=');
 if(params.get('tab')==='explore') {
   assert.equal(params.get('range'),null,'initialization must not change an active Explore request scope');
   assert.equal(params.toString(),new URLSearchParams(input.query).toString(),'Explore hydration keeps its captured URL');

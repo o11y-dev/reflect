@@ -77,6 +77,8 @@ def test_session_browser_preserves_scope_history_and_mobile_access(dashboard):
         expect(page.locator('#session-detail-view')).to_be_hidden()
         expect(page.locator('#sb-list [data-session-id="parent"]')).to_be_visible(timeout=30000)
         assert 'session=' not in page.url
+        page.get_by_role('link', name='Browse workspace History').click()
+        expect(page.get_by_label('History workspace', exact=True)).to_be_visible(timeout=10000)
         assert not errors
         browser.close()
 

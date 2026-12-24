@@ -351,3 +351,15 @@ def test_temporary_disk_error_retries_without_source_changes(tmp_path, monkeypat
     assert service.status(str(tmp_path))['indexing_failures'] == 0
     assert service.store.messages(str(tmp_path), 'codex:one')['revision'] == before
     service.close()
+
+
+def test_history_workspace_list_reports_truncation_and_includes_opted_in_project(tmp_path):
+    service = HistoryService(tmp_path / "absent.db", homes={})
+    with service.store.open() as db:
+        db.executemany("INSERT INTO scopes VALUES(?,0,0,90,'')", [(f"/example/{i}",) for i in range(200)])
+        db.execute("INSERT INTO scopes VALUES('/z-project',1,0,90,'enabled')")
+    status = service.status(str(tmp_path))
+    assert len(status["workspaces"]) == 200
+    assert status["workspaces_truncated"]
+    assert status["workspaces"][0]["workspace"] == "/z-project"
+    service.close()

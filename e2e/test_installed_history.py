@@ -6,7 +6,6 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlencode
 
 import httpx
 import pytest
@@ -62,7 +61,7 @@ def test_history_cold_search_citations_consent_and_refresh_stability(tmp_path, c
     command = [sys.executable, "-I", "-m", "reflect.report_server", "--db-path", str(db),
                "--port", str(port), "--no-open-browser", "--refresh", "--defer-refresh"]
     env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}
-    with (tmp_path / "server.log").open("w") as log, subprocess.Popen(command, cwd=project, env=env, stdout=log, stderr=log) as server:
+    with (tmp_path / "server.log").open("w") as log, subprocess.Popen(command, cwd=tmp_path, env=env, stdout=log, stderr=log) as server:
         try:
             with httpx.Client(base_url=url, trust_env=False, headers={"X-Reflect-API-Version": str(API_VERSION)}) as client:
                 deadline = time.monotonic() + 20
@@ -96,7 +95,8 @@ def test_history_cold_search_citations_consent_and_refresh_stability(tmp_path, c
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.route("https://**", lambda route: route.abort())
-                    page.goto(url + "/?" + urlencode({"tab": "sessions", "history_workspace": str(project)}))
+                    page.goto(url + "/?tab=sessions")
+                    expect(page.get_by_label('History workspace', exact=True)).to_have_value(str(project), timeout=10000)
                     expect(page.locator("#history-status")).to_contain_text("History", timeout=10000)
                     page.get_by_role('tab', name='Explore', exact=True).click()
                     expect(page.get_by_label('History scope and settings')).not_to_be_visible()
@@ -128,6 +128,14 @@ def test_history_cold_search_citations_consent_and_refresh_stability(tmp_path, c
                     page.go_back()
                     expect(page.locator("#session-table-view")).to_be_visible()
                     search = page.get_by_role("searchbox", name="Search sessions", exact=True)
+                    mode = page.get_by_label("Search match", exact=True)
+                    mode.select_option("substring")
+                    search.fill("ar")
+                    expect(page.locator("#sb-list")).to_contain_text("at least three characters")
+                    search.fill("arser turn 42")
+                    expect(page.locator(".history-search-match")).to_have_count(1)
+                    mode.select_option("phrase")
+                    expect(page.locator("#sb-list")).to_contain_text("No matching messages")
                     search.fill("Fictional parser turn 42")
                     expect(page.locator(".history-search-match")).to_have_count(1)
                     page.locator(".history-search-match").click()

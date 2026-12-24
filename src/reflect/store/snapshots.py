@@ -162,13 +162,16 @@ class PublishedSnapshotStore:
         finally:
             source.close()
         current = self.current()
-        if current and current.source_revision == evidence_revision:
-            return current
         with self._lock():
             # PreparationLock excludes every other publisher. Only interrupted
             # builds can remain here, including SQLiteBackupService partials.
             for abandoned in self.directory.glob('*.partial'):
                 abandoned.unlink()
+            if current and current.source_revision == evidence_revision:
+                # A reader may have released an old lease since the last publish.
+                # Reclaim obsolete generations even during a quiet period.
+                self._collect(current, admission=False)
+                return current
             self._collect(current, admission=True)
         self._check_space()
         generation = uuid4().hex
