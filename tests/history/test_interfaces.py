@@ -295,7 +295,7 @@ def test_first_recent_session_publishes_before_inventory_finishes(tmp_path, monk
     def inventory(**_):
         yield source
         # A large archive continues discovering unrelated sessions after this one.
-        for _ in range(1000):
+        for _ in range(15):
             yield source
         finished.append(True)
 
@@ -304,6 +304,12 @@ def test_first_recent_session_publishes_before_inventory_finishes(tmp_path, monk
     service.step()
     assert service.store.sessions(str(tmp_path))['sessions']
     assert not finished, 'recent metadata must not wait for a full archive inventory'
+    for _ in range(16):
+        service._next_inventory = 0
+        service.step()
+        if finished:
+            break
+    assert finished, 'scheduled scans must let a slow inventory reach the end'
     service.close()
 
 

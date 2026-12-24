@@ -664,18 +664,26 @@ def test_idle_queries_use_indexed_time_provenance(conn):
     assert view.metrics["idle_total_ms"] == 600_000
     scans = [sql for sql in queries if "INDEXED BY idx_steps_measurement_times" in sql]
     assert len(scans) == 3
+    assert all("session_id IN" in sql for sql in scans)
+    probes = [sql for sql in queries if "SELECT DISTINCT session_id FROM steps INDEXED BY idx_steps_analysis_" in sql]
+    assert len(probes) == 3
+    for sql in probes:
+        assert any("SEARCH steps USING INDEX idx_steps_analysis_" in row[3]
+                   for row in conn.execute("EXPLAIN QUERY PLAN " + sql))
     for sql in scans:
         assert "CAST(COALESCE(json_extract(raw_attrs_json," in sql
 
 
-def test_detail_checks_observed_gap_activity_without_scanning_history(conn):
+@pytest.mark.parametrize("scope", [{"s1"}, {"s1", "second"}])
+def test_detail_checks_observed_gap_activity_without_scanning_history(conn, scope):
+    session(conn, "second")
     main_turns(conn)
     session(conn, "peer")
     step(conn, "peer", "work", "2026-11-01T10:06:00Z", "PreToolUse")
     queries = []
     conn.set_trace_callback(queries.append)
     try:
-        detail = build_measurements(conn, session_ids={"s1"}, include_turns=True)
+        detail = build_measurements(conn, session_ids=scope, include_turns=True)
     finally:
         conn.set_trace_callback(None)
     assert detail.turns[1].idle_before_ms is None
@@ -683,3 +691,11 @@ def test_detail_checks_observed_gap_activity_without_scanning_history(conn):
     assert not any("SELECT started_at, ended_at FROM steps INDEXED BY idx_steps_measurement_times" in sql
                    for sql in queries)
     assert build_measurements(conn).metrics["idle_total_ms"] == detail.metrics["idle_total_ms"]
+
+def test_idle_keeps_spanning_turn_with_missing_end_timestamp(conn):
+    main_turns(conn)
+    session(conn, "peer")
+    step(conn, "peer", "begin", "2026-11-01T09:00:00Z", "UserPromptSubmit")
+    step(conn, "peer", "finish", "2026-11-01T11:00:00Z", "Stop")
+    conn.execute("UPDATE steps SET ended_at=NULL WHERE id='finish'")
+    assert build_measurements(conn, session_ids={"s1"}).metrics["idle_total_ms"] is None

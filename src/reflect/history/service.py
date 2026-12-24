@@ -118,8 +118,9 @@ class HistoryService:
     def step(self):
         """One bounded batch yields to interactive requests and the analytics writer."""
         requested = self._requested.is_set()
-        if requested or monotonic() >= self._next_inventory:
-            self._requested.clear()
+        if requested or (self._inventory is None and monotonic() >= self._next_inventory):
+            if requested:
+                self._requested.clear()
             # Metadata caching must not strand a failed unchanged source. Retry
             # on the existing five-second cadence without busy-looping failures.
             for source_id, source in self._failures.items():

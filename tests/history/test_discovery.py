@@ -4,7 +4,7 @@ from reflect.history.discovery import HistoryDiscovery
 from reflect.history.store import HistoryStore
 
 
-def test_discovery_uses_declared_workspace_and_native_ids(tmp_path):
+def test_discovery_uses_declared_workspace_and_native_ids(tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
     home = tmp_path / "codex"
@@ -21,6 +21,15 @@ def test_discovery_uses_declared_workspace_and_native_ids(tmp_path):
     assert result[0].id == "codex:exact-native-id"
     assert result[0].workspace == str(project)
     assert result[0].parent_id == "codex:parent"
+
+    from dataclasses import replace
+
+    fallback = replace(result[0], native_id="published-only")
+    monkeypatch.setattr(discovery, "_published_sources", lambda: iter([*result, fallback]))
+    assert list(discovery.scan(changed_only=True)) == [fallback]
+    path.write_text(path.read_text() + "{}\n")
+    assert list(discovery.scan(changed_only=True)) == [*result, fallback]
+    assert list(discovery.discover()) == [*result, fallback]
 
 
 def test_metadata_only_lists_use_native_start_times_for_recent_order(tmp_path):
