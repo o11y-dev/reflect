@@ -68,6 +68,8 @@ class HistoryDiscovery:
                 cached = self._cache.get(key)
                 if cached and cached[0] == signature:
                     if changed_only:
+                        # Published metadata is a fallback even on incremental scans.
+                        seen.update(source.id for source in cached[1] if source is not None)
                         self.unscoped += sum(source is None for source in cached[1])
                         continue
                     sources = cached[1]

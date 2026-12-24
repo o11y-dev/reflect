@@ -130,6 +130,9 @@
 
 ### Fixed
 
+- Let slow History scans finish across polling intervals and prevent published metadata from requeuing unchanged native sessions.
+- Narrow idle-time checks with existing timestamp indexes while retaining cross-session work, missing timestamps and full checks for large scopes.
+
 - Keep unchanged History lists stable during polling, distinguish disabled search from empty results, and expose word, phrase and substring matching in Sessions. When the launch directory has no sessions, an unscoped Sessions view can open the sole content-enabled workspace.
 
 - Reclaim interrupted snapshot builds and released older generations on unchanged publications while preserving the current and previous snapshots and active leases.
