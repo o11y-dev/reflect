@@ -45,6 +45,13 @@ def test_history_cold_search_citations_consent_and_refresh_stability(tmp_path, c
                 {"type": "input_text" if index % 2 == 0 else "output_text",
                  "text": f"Fictional parser turn {index}. " + ('<img src=x onerror="window.evidenceExecuted=true">' if index == 42 else "Captured example.")}]}})
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    claude = tmp_path / ".claude" / "projects" / "example"
+    claude.mkdir(parents=True)
+    envelope = {"sessionId": "history-two", "cwd": str(project)}
+    (claude / "history-two.jsonl").write_text("\n".join(
+        json.dumps({**envelope, "type": role, "message": {"role": role, "content": text}})
+        for role, text in [("user", "Check final record"), ("assistant", "Final answer without newline")]
+    ))
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -107,6 +114,10 @@ def test_history_cold_search_citations_consent_and_refresh_stability(tmp_path, c
                     page.get_by_label('History workspace', exact=True).select_option(str(project))
                     expect(page.locator('#history-settings input[name=content]')).to_be_checked()
                     expect(page.locator('#history-settings input[name=retention]')).to_have_value('3650')
+                    page.locator('#sb-list [data-history-session="claude:history-two"]').click()
+                    expect(page.locator("#sb-detail .history-message")).to_have_count(2)
+                    expect(page.locator("#sb-detail .history-message").last).to_contain_text("Final answer without newline")
+                    page.go_back()
                     expect(page.locator('#sb-list [data-history-session="codex:history-one"]')).to_be_visible()
                     page.locator('#sb-list [data-history-session="codex:history-one"]').click()
                     expect(page.locator("#sb-detail .history-message")).to_have_count(100)

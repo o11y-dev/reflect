@@ -150,3 +150,20 @@ def test_gemini_huge_metadata_scalar_respects_header_allocation_bound(tmp_path):
     finally:
         tracemalloc.stop()
     assert peak < 4 * 1024 * 1024, 'metadata-only discovery must not materialize an arbitrary scalar'
+
+
+def test_claude_sidechain_keeps_distinct_identity_and_workspace(tmp_path):
+    home = tmp_path / "claude"
+    folder = home / "projects" / "example"
+    children = folder / "root" / "subagents"
+    children.mkdir(parents=True)
+    project = tmp_path / "project"
+    project.mkdir()
+    for path in [folder / "root.jsonl", children / "agent-child.jsonl"]:
+        path.write_text(json.dumps({"type": "user", "sessionId": "root", "cwd": str(project),
+                                    "message": {"content": "Synthetic question"}}))
+    discovery = HistoryDiscovery(HistoryStore(tmp_path / "absent.db"), homes={"claude": home})
+    assert {s.id: (s.parent_id, s.workspace) for s in discovery.discover()} == {
+        "claude:root": ("", str(project.resolve())),
+        "claude:agent-child": ("claude:root", str(project.resolve())),
+    }

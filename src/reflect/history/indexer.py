@@ -16,8 +16,11 @@ from reflect.opencode_store import OpenCodeSessionStore
 from reflect.utils import _json_loads, open_jsonl_bytes
 
 DECODER_VERSION = 1
-DECODER_VERSIONS = {'gemini': 2, 'opencode': 2}
+DECODER_VERSIONS = {'gemini': 2, 'opencode': 2, 'cursor': 2, 'claude': 2}
 MAX_RECORD_BYTES = 1024 * 1024
+# Native JSONL envelopes can carry multiple screenshots alongside a short
+# message. Keep the projection and non-JSONL limits independent of this bound.
+MAX_JSONL_BYTES = 8 * 1024 * 1024
 
 
 class HistoryIndexer:
@@ -103,8 +106,21 @@ class HistoryIndexer:
         policy = self.store.policy(source.workspace)
         previous = self.store.source_state(source)
         signature = self._signature(source)
+        if not policy.include_content and source.agent in ("cursor", "claude"):
+            # Block ordering changes only affect opted-in transcript projections.
+            signature["decoder"] = DECODER_VERSION
+        # Earlier checkpoints did not distinguish oversized lines from corrupt
+        # ones. Replay only JSONL sources with a skip under the smaller bound.
+        if (source.agent not in {"gemini", "opencode"}
+                and (previous.get("skipped_records") or previous.get("discarding"))
+                and previous.get("jsonl_limit", MAX_RECORD_BYTES) < MAX_JSONL_BYTES):
+            self._close_source(source)
+            previous = {}
         same = previous.get("signature") == signature
-        if same and (previous.get("complete") or previous.get("waiting")):
+        # Older JSONL checkpoints waited on every missing newline. Recheck only
+        # those tails once, resuming from their last committed byte.
+        pending = previous.get("waiting") if source.agent == "gemini" else previous.get("partial_json")
+        if same and (previous.get("complete") or pending):
             self.store.clear_failure(source)
             return {"records": 0, "bytes_read": 0, "complete": previous.get("complete", False), "unchanged": True}
         if not policy.include_content:
@@ -148,22 +164,21 @@ class HistoryIndexer:
         records, read_bytes, waiting, complete = [], 0, False, False
         skipped = state.get("skipped_records", 0)
         while len(records) < self.batch_records and read_bytes < self.batch_bytes:
-            start = stream.tell()
-            line = stream.readline(MAX_RECORD_BYTES + 1)
+            line = stream.readline(MAX_JSONL_BYTES + 1)
             read_bytes += len(line)
             if not line:
                 complete = True
                 break
-            if state.get("discarding") or len(line) > MAX_RECORD_BYTES:
+            if state.get("discarding") or len(line) > MAX_JSONL_BYTES:
+                # Count once, even if the oversized last line has no delimiter.
+                skipped += not state.get("discarding", False)
                 state["discarding"] = not line.endswith(b"\n")
-                skipped += not state["discarding"]
                 offset = stream.tell()
                 continue
-            if not line.endswith(b"\n"):
-                stream.seek(start)
-                waiting = True
-                break
-            offset = stream.tell()
+            # A native writer may append the delimiter in a later sync.
+            if not line.strip():
+                offset = stream.tell()
+                continue
             try:
                 record = _json_loads(line)
                 if isinstance(record, dict):
@@ -171,7 +186,11 @@ class HistoryIndexer:
                 else:
                     skipped += 1
             except ValueError:
+                if not line.endswith(b"\n"):
+                    waiting = True
+                    break
                 skipped += 1
+            offset = stream.tell()
         if not compressed and not waiting and offset == signature["size"]:
             complete = True
         if not compressed:
@@ -195,9 +214,10 @@ class HistoryIndexer:
         observed = [message.timestamp for message in messages if message.timestamp]
         if observed:
             source = replace(source, started_at=source.started_at or min(observed), updated_at=max(observed))
+        state.pop("waiting", None)
         state.update(signature=signature, offset=offset, ordinal=state.get("ordinal", 0) + len(messages),
-                     complete=complete, replacing=replacing and not complete, waiting=waiting,
-                     skipped_records=skipped)
+                     complete=complete, replacing=replacing and not complete, partial_json=waiting,
+                     skipped_records=skipped, jsonl_limit=MAX_JSONL_BYTES)
         accepted = self.store.publish(source, messages, epoch=policy.epoch, checkpoint=state,
                                       replace=replacing, complete=complete)
         if complete or waiting or not accepted:

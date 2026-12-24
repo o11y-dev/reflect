@@ -7406,6 +7406,11 @@ class SessionConversationPlayhead {
   selectPoint(index, options = {}) {
     const point = this.points[index];
     if (!point) return;
+    // Explicit navigation wins over a pending tab restoration.
+    if (options.scroll && this.initialFrame) {
+      cancelAnimationFrame(this.initialFrame);
+      this.initialFrame = null;
+    }
     const previous = this.points[this.selectedPointIndex];
     previous?.element.classList.remove('is-active');
     this.rowByIndex.get(previous?.conversationIndex)?.classList.remove('is-playhead-active');

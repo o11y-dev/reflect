@@ -429,3 +429,170 @@ def test_gemini_framing_preserves_escaped_unicode_and_skips_wrong_shapes(tmp_pat
     page = store.messages(str(tmp_path), source.id)
     assert [row['content'] for row in page['messages']] == texts
     assert page['availability'] == 'partial'
+
+
+def test_claude_partial_tool_result_then_complete_without_newline(tmp_path):
+    path = tmp_path / "claude.jsonl"
+    source = HistorySource("claude", "one", path, str(tmp_path))
+    store = HistoryStore(tmp_path / "absent.db")
+    store.configure(str(tmp_path), include_content=True, include_tools=True)
+    write(path, [{"type": "assistant", "message": {"content": [
+        {"type": "thinking", "thinking": "hidden"},
+        {"type": "tool_use", "id": "call1", "name": "Read", "input": {"path": "example"}},
+    ]}}])
+    result = json.dumps({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "call1", "content": "visible result"},
+    ]}})
+    with path.open("a") as stream:
+        stream.write(result[:-1])
+    with HistoryIndexer(store, batch_records=1) as indexer:
+        assert indexer.sync_source(source)["records"] == 1
+        assert indexer.sync_source(source)["waiting"]
+        assert indexer.sync_source(source)["bytes_read"] == 0
+    with path.open("a") as stream:
+        stream.write(result[-1])
+    with HistoryIndexer(store) as indexer:
+        assert indexer.sync_source(source)["complete"]
+        assert indexer.sync_source(source)["unchanged"]
+        with path.open("a") as stream:
+            stream.write("\r\n")
+        write(path, [{"type": "assistant", "message": {"content": "Done"}}], "a")
+        appended = indexer.sync_source(source)
+        assert appended["records"] == 1 and appended["skipped_records"] == 0
+    messages = store.messages(str(tmp_path), source.id)["messages"]
+    assert [(m["kind"], m["tool_name"]) for m in messages] == [
+        ("tool_call", "Read"), ("tool_result", "Read"), ("response", ""),
+    ]
+    assert messages[1]["content"] == "visible result"
+    assert not store.search(str(tmp_path), "hidden")["matches"]
+
+
+def test_cursor_legacy_waiting_checkpoint_resumes_only_final_record(tmp_path):
+    path = tmp_path / "cursor.jsonl"
+    source = HistorySource("cursor", "one", path, str(tmp_path))
+    store = HistoryStore(tmp_path / "absent.db")
+    store.configure(str(tmp_path), include_content=True)
+    write(path, [{"role": "user", "message": {"content": "Question"}}])
+    tail = json.dumps({"role": "assistant", "message": {"content": "Answer"}})
+    with path.open("a") as stream:
+        stream.write(tail)
+    with HistoryIndexer(store, batch_records=1) as indexer:
+        assert indexer.sync_source(source)["records"] == 1
+    checkpoint = store.source_state(source)
+    checkpoint.pop("partial_json", None)
+    checkpoint["waiting"] = True
+    store.publish(source, [], epoch=store.policy(source.workspace).epoch,
+                  checkpoint=checkpoint, replace=True, complete=False)
+    with HistoryIndexer(store) as indexer:
+        resumed = indexer.sync_source(source)
+        assert resumed["complete"] and resumed["bytes_read"] == len(tail)
+        assert indexer.sync_source(source)["bytes_read"] == 0
+    assert [m["content"] for m in store.messages(str(tmp_path), source.id)["messages"]] == ["Question", "Answer"]
+
+
+def test_large_jsonl_upgrade_replays_only_skipped_sources(tmp_path, monkeypatch):
+    import reflect.history.indexer as module
+
+    store = HistoryStore(tmp_path / "absent.db")
+    store.configure(str(tmp_path), include_content=True, include_tools=True)
+    sources = [HistorySource("codex", name, tmp_path / f"{name}.jsonl", str(tmp_path))
+               for name in ("large", "small")]
+    large, small = sources
+    image = {"type": "input_image", "image_url": "data:image/png;base64," + "A" * (1024 * 1024)}
+    prompt = record("Screenshot question")
+    prompt["payload"]["content"].append(image)
+    result = {"type": "response_item", "payload": {"type": "function_call_output",
+              "call_id": "call", "output": [image, {"type": "input_text", "text": "Visible result"}]}}
+    write(large.path, [record("Start"), prompt, result, record("End")])
+    write(small.path, [record("Unaffected")])
+    with monkeypatch.context() as old:
+        old.setattr(module, "MAX_JSONL_BYTES", 1024 * 1024)
+        with HistoryIndexer(store) as indexer:
+            for source in sources:
+                while not indexer.sync_source(source)["complete"]:
+                    pass
+    assert store.source_state(large)["skipped_records"] == 2
+    previous = store.messages(str(tmp_path), large.id)
+    with HistoryIndexer(store, batch_records=1) as indexer:
+        assert indexer.sync_source(small)["unchanged"]
+        assert not indexer.sync_source(large)["complete"]
+        assert store.messages(str(tmp_path), large.id)["revision"] == previous["revision"]
+    with HistoryIndexer(store, batch_records=1) as indexer:
+        while not indexer.sync_source(large)["complete"]:
+            pass
+        assert indexer.sync_source(large)["bytes_read"] == 0
+    assert store.source_state(large)["skipped_records"] == 0
+    assert [m["content"] for m in store.messages(str(tmp_path), large.id)["messages"]] == [
+        "Start", "Screenshot question", "Visible result", "End",
+    ]
+
+
+def test_jsonl_oversized_tail_counts_once_across_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr("reflect.history.indexer.MAX_JSONL_BYTES", 512)
+    store = HistoryStore(tmp_path / "absent.db")
+    store.configure(str(tmp_path), include_content=True)
+    source = HistorySource("codex", "one", tmp_path / "one.jsonl", str(tmp_path))
+    source.path.write_text(json.dumps(record("a" * 2048)))
+    with HistoryIndexer(store, batch_bytes=512) as indexer:
+        assert indexer.sync_source(source)["skipped_records"] == 1
+    with HistoryIndexer(store) as indexer:
+        assert indexer.sync_source(source)["skipped_records"] == 1
+        assert indexer.sync_source(source)["unchanged"]
+        with source.path.open("a") as stream:
+            stream.write("\n")
+        write(source.path, [record("Still visible")], "a")
+        assert indexer.sync_source(source)["skipped_records"] == 1
+        assert indexer.sync_source(source)["unchanged"]
+    assert [m["content"] for m in store.messages(str(tmp_path), source.id)["messages"]] == ["Still visible"]
+
+
+@pytest.mark.parametrize("agent,key", [("cursor", "role"), ("claude", "type")])
+def test_redacted_tool_ids_stay_distinct_after_restart(tmp_path, agent, key):
+    source = HistorySource(agent, "one", tmp_path / "one.jsonl", str(tmp_path))
+    store = HistoryStore(tmp_path / "absent.db")
+    store.configure(str(tmp_path), include_content=True, include_tools=True)
+    calls = [("Read", "a" * 48), ("Write", "b" * 48)]
+    write(source.path, [
+        {key: "assistant", "message": {"content": [
+            {"type": "tool_use", "id": ref, "name": name} for name, ref in calls]}},
+        {key: "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": ref, "content": "Done"} for _, ref in calls]}},
+    ])
+    with HistoryIndexer(store, batch_records=1) as indexer:
+        assert not indexer.sync_source(source)["complete"]
+    with HistoryIndexer(store) as indexer:
+        assert indexer.sync_source(source)["complete"]
+    rows = store.messages(str(tmp_path), source.id)["messages"]
+    assert [m["tool_name"] for m in rows] == ["Read", "Write", "Read", "Write"]
+    refs = [m["tool_use_id"] for m in rows]
+    assert refs[:2] == refs[2:] and refs[0] != refs[1]
+    assert all(ref not in str(rows) for _, ref in calls)
+
+
+@pytest.mark.parametrize("agent,key", [("cursor", "role"), ("claude", "type")])
+def test_block_upgrade_preserves_metadata_and_resumes_staging(tmp_path, monkeypatch, agent, key):
+    from reflect.history.indexer import DECODER_VERSIONS
+
+    store = HistoryStore(tmp_path / "absent.db")
+    path = tmp_path / "blocks.jsonl"
+    source = HistorySource(agent, "one", path, str(tmp_path))
+    write(path, [{key: "user", "message": {"content": text}} for text in ("First", "Second")])
+    with HistoryIndexer(store) as indexer:
+        assert indexer.sync_source(source)["complete"]
+        assert store.source_state(source)["signature"]["decoder"] == 1
+        assert indexer.sync_source(source)["unchanged"]
+    store.configure(str(tmp_path), include_content=True)
+    with monkeypatch.context() as old, HistoryIndexer(store) as indexer:
+        old.setitem(DECODER_VERSIONS, agent, 1)
+        assert indexer.sync_source(source)["complete"]
+    original = store.messages(source.workspace, source.id)
+    with HistoryIndexer(store, batch_records=1) as indexer:
+        assert not indexer.sync_source(source)["complete"]
+        assert store.messages(source.workspace, source.id) == original
+    with HistoryIndexer(store) as indexer:
+        resumed = indexer.sync_source(source)
+        assert resumed["complete"] and resumed["records"] == 1
+        assert indexer.sync_source(source)["bytes_read"] == 0
+    updated = store.messages(source.workspace, source.id)
+    assert updated["revision"] != original["revision"]
+    assert [m["content"] for m in updated["messages"]] == ["First", "Second"]

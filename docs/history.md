@@ -81,7 +81,21 @@ to five distinct sessions. They do not infer accepted decisions.
 
 History reuses the existing Codex, Claude Code, Cursor, Copilot, OpenCode and
 historical Gemini conversation projections. JSONL appends resume from committed
-offsets. Compressed and rewritten documents use replacement revisions; readers
+offsets. A complete JSONL object at end of file is indexed even without a
+trailing newline. An incomplete object waits for more bytes. JSONL records up to
+8 MiB can carry screenshots alongside searchable text. Larger records are
+skipped and coverage stays partial. The upgrade rechecks JSONL sources with
+skips under the previous 1 MiB limit, including malformed records because the
+old checkpoints did not distinguish the cause.
+
+Claude Code and Cursor keep text and tool blocks in source order. Older content
+checkpoints for those two providers lack block boundaries, so each opted-in
+transcript is reindexed once. Metadata-only workspaces keep their checkpoints.
+Tool calls without an ID cannot establish which result belongs to the call.
+Redacted IDs use session-specific references for pairing. A call without a
+recorded result provides no evidence of success or failure.
+
+Compressed and rewritten documents use replacement revisions. Readers
 keep the previous published revision until replacement succeeds. Historical JSON
 resumes from byte framing state without persisting raw fragments or rereading an
 unbounded prefix. Headers are capped at 256 KiB; a projected JSON item is capped

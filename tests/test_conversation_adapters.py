@@ -266,3 +266,27 @@ def test_adapter_registry_rejects_duplicates():
 def test_default_registry_supports_common_agent_aliases(alias, canonical):
     assert DEFAULT_CONVERSATION_ADAPTERS.supports(alias)
     assert canonical in DEFAULT_CONVERSATION_ADAPTERS.supported_agents()
+
+
+@pytest.mark.parametrize("agent,key", [("cursor", "role"), ("claude", "type")])
+def test_block_order_missing_ids_and_optional_usage(tmp_path, agent, key):
+    source = _write_jsonl(tmp_path / "mixed.jsonl", [
+        {key: "assistant", "message": {"usage": {"input_tokens": "unknown", "output_tokens": 7}, "content": [
+            {"type": "text", "text": "Before"},
+            {"type": "thinking", "thinking": "hidden"},
+            {"type": "tool_use", "name": "Read", "input": {}},
+            {"type": "text", "text": "After"},
+        ]}},
+        {key: "user", "message": {"content": [
+            {"type": "tool_result", "content": "Failed", "is_error": True},
+            {"type": "text", "text": "Try again"},
+        ]}},
+        {key: "assistant", "message": {"content": {"type": "thinking", "text": "hidden"}}},
+    ])
+    events = DEFAULT_CONVERSATION_ADAPTERS.load("mixed", agent, source).events
+    assert [(event.type, event.content) for event in events] == [
+        ("response", "Before"), ("tool_call", "{}"), ("response", "After"),
+        ("tool_result", "Failed"), ("prompt", "Try again"),
+    ]
+    assert not events[3].success and not events[3].tool_name
+    assert sum(event.output_tokens for event in events) == 7
