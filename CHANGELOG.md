@@ -130,6 +130,8 @@
 
 ### Fixed
 
+- Retain snapshot predecessors by explicit publication lineage instead of filesystem timestamps. Metadata-preserving macOS clones no longer keep an older released generation or discard the immediate predecessor. Older manifests upgrade atomically without rewriting evidence; ambiguous old predecessors remain until the next publication.
+
 - Let slow History scans finish across polling intervals and prevent published metadata from requeuing unchanged native sessions.
 - Narrow idle-time checks with existing timestamp indexes while retaining cross-session work, missing timestamps and full checks for large scopes.
 

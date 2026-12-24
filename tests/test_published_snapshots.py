@@ -1,3 +1,6 @@
+import json
+import os
+import shutil
 import sqlite3
 
 import pytest
@@ -134,16 +137,111 @@ def test_nested_explicit_generation_mismatch_is_rejected(tmp_path):
             assert nested.snapshot == first
 
 
-def test_noop_reclaims_released_generation_and_abandoned_partial(tmp_path):
+@pytest.mark.parametrize('copy_mode', ['backup', 'metadata_clone'])
+def test_noop_reclaims_released_generation_and_abandoned_partial(tmp_path, monkeypatch, copy_mode):
     snapshots = PublishedSnapshotStore(store(tmp_path), reserve_bytes=0)
+    if copy_mode == 'metadata_clone':
+        def clone(target):
+            # Model clonefile's preserved metadata without requiring a Mac.
+            shutil.copy2(snapshots.db_path, target)
+            return True
+
+        monkeypatch.setattr(snapshots, '_clone', clone)
     first = snapshots.publish(evidence_revision='first')
     with snapshots.acquire(first):
         second = snapshots.publish(evidence_revision='second')
         current = snapshots.publish(evidence_revision='third')
         assert snapshots.publish(evidence_revision='third') == current
         assert first.path.exists()
+        assert second.path.exists(), 'The immediate predecessor must survive an older lease'
     partial = snapshots.directory / 'interrupted.partial'
     partial.write_bytes(b'unfinished')
     assert snapshots.publish(evidence_revision='third') == current
     assert not partial.exists() and not first.path.exists()
     assert current.path.exists() and second.path.exists()
+
+
+def test_retention_uses_publication_order_after_file_times_change(tmp_path):
+    snapshots = PublishedSnapshotStore(store(tmp_path), reserve_bytes=0)
+    first = snapshots.publish(evidence_revision='first')
+    with snapshots.acquire(first):
+        second = snapshots.publish(evidence_revision='second')
+        current = snapshots.publish(evidence_revision='third')
+    stamp = current.path.stat().st_mtime_ns
+    os.utime(first.path, ns=(stamp + 60_000_000_000, stamp + 60_000_000_000))
+    assert snapshots.publish(evidence_revision='third') == current
+    assert not first.path.exists()
+    assert second.path.exists() and current.path.exists()
+
+
+def test_legacy_manifest_keeps_uncertain_predecessors_until_next_publication(tmp_path):
+    snapshots = PublishedSnapshotStore(store(tmp_path), reserve_bytes=0)
+    first = snapshots.publish(evidence_revision='first')
+    with snapshots.acquire(first):
+        second = snapshots.publish(evidence_revision='second')
+        current = snapshots.publish(evidence_revision='third')
+    data = json.loads(snapshots.manifest.read_text())
+    data.pop('retained_generations', None)
+    snapshots.manifest.write_text(json.dumps(data))
+    for path in (first.path, second.path, current.path):
+        os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+    assert snapshots.publish(evidence_revision='third') == current
+    assert all(path.exists() for path in (first.path, second.path, current.path))
+    upgraded = snapshots.manifest.read_bytes()
+    assert snapshots.publish(evidence_revision='third') == current
+    assert snapshots.manifest.read_bytes() == upgraded, 'Upgrade runs once, without renewing publication'
+    newest = snapshots.publish(evidence_revision='fourth')
+    assert not first.path.exists() and not second.path.exists()
+    assert current.path.exists() and newest.path.exists()
+
+
+def test_legacy_manifest_upgrade_failure_preserves_readable_generations(tmp_path, monkeypatch):
+    snapshots = PublishedSnapshotStore(store(tmp_path), reserve_bytes=0)
+    first = snapshots.publish(evidence_revision='first')
+    current = snapshots.publish(evidence_revision='second')
+    data = json.loads(snapshots.manifest.read_text())
+    data.pop('retained_generations', None)
+    snapshots.manifest.write_text(json.dumps(data))
+
+    def fail_sync():
+        raise OSError('directory sync failed')
+
+    monkeypatch.setattr(snapshots, '_sync_directory', fail_sync)
+    with pytest.raises(OSError, match='directory sync failed'):
+        snapshots.publish(evidence_revision='second')
+    assert snapshots.current() == current
+    assert not (snapshots.directory / 'current.partial').exists()
+    for path in (first.path, current.path):
+        with sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True) as reader:
+            assert reader.execute('SELECT value FROM facts').fetchone() == ('old',)
+
+
+@pytest.mark.parametrize('invalid', [None, 'not-a-list', ['../unexpected']])
+def test_invalid_retention_manifest_does_not_collect_generations(tmp_path, invalid):
+    snapshots = PublishedSnapshotStore(store(tmp_path), reserve_bytes=0)
+    first = snapshots.publish(evidence_revision='first')
+    current = snapshots.publish(evidence_revision='second')
+    data = json.loads(snapshots.manifest.read_text())
+    data['retained_generations'] = invalid
+    snapshots.manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match='retained generations'):
+        snapshots.publish(evidence_revision='second')
+    assert first.path.exists() and current.path.exists()
+
+
+def test_legacy_upgrade_validates_references_before_persisting(tmp_path):
+    snapshots = PublishedSnapshotStore(store(tmp_path), reserve_bytes=0)
+    first = snapshots.publish(evidence_revision='first')
+    current = snapshots.publish(evidence_revision='second')
+    data = json.loads(snapshots.manifest.read_text())
+    data.pop('retained_generations')
+    snapshots.manifest.write_text(json.dumps(data))
+    original_manifest = snapshots.manifest.read_bytes()
+    unexpected = snapshots.directory / 'unexpected.db'
+    unexpected.write_bytes(b'unknown artifact')
+    with pytest.raises(ValueError, match='retained generations'):
+        snapshots.publish(evidence_revision='second')
+    assert snapshots.manifest.read_bytes() == original_manifest
+    assert first.path.exists() and current.path.exists() and unexpected.exists()
+    unexpected.unlink()
+    assert snapshots.publish(evidence_revision='second') == current
