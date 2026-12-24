@@ -49,9 +49,9 @@ class HistoryService:
             self.request_sync()
         result = self.store.status(workspace)
         with self.store.open() as db:
-            scopes = db.execute("SELECT workspace,include_content,include_tools FROM scopes ORDER BY workspace LIMIT 200").fetchall()
+            scopes = db.execute("SELECT workspace,include_content,include_tools FROM scopes ORDER BY include_content DESC,workspace LIMIT 201").fetchall()
         workspaces = []
-        for row in scopes:
+        for row in scopes[:200]:
             candidate = [*workspaces, dict(row)]
             if len(_json_dumps(candidate).encode()) > 64 * 1024:
                 break

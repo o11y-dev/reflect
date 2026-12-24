@@ -49,10 +49,17 @@ class HistoryBrowser {
     controls.setAttribute('aria-label', 'History scope and settings');
     const scopes = [...new Set([this.workspace, ...(this.status.workspaces || []).map(row => row.workspace)])];
     controls.innerHTML = `<label>Workspace<select id="history-workspace" aria-label="History workspace">${scopes.map(root => `<option value="${escHtml(root)}" ${root === this.workspace ? 'selected' : ''}>${escHtml(root.split('/').filter(Boolean).pop() || root)}</option>`).join('')}</select></label>
+      <label>Match<select id="history-match" aria-label="Search match"><option value="lexical">All words</option><option value="phrase">Exact phrase</option><option value="substring">Literal substring</option></select></label>
       <span class="history-freshness" id="history-status" role="status"></span>
       <details><summary>History settings</summary><form id="history-settings"><label><input name="content" type="checkbox" ${this.status.policy.include_content ? 'checked' : ''}>Index redacted conversation text</label><label><input name="tools" type="checkbox" ${this.status.policy.include_tools ? 'checked' : ''}>Include redacted tool excerpts</label><label>Keep content for <input name="retention" type="number" min="1" max="3650" value="${this.status.policy.retention_days}" style="width:70px"> days</label><p class="history-meta">Content stays on this machine. Turning content off removes its History index.</p><button class="ledger-button" type="submit">Save History settings</button></form></details>`;
     document.getElementById('tab-sessions').prepend(controls);
     this.controls = controls;
+    this.mode = controls.querySelector('#history-match');
+    this.mode.value = currentParams().get('history_match') || 'lexical';
+    this.mode.addEventListener('change', () => {
+      updateUrlParams(params => this.mode.value === 'lexical' ? params.delete('history_match') : params.set('history_match', this.mode.value));
+      this.reload();
+    });
     this.syncSettings();
     controls.querySelector('#history-workspace').addEventListener('change', async event => {
       this.workspace = event.target.value;
@@ -132,7 +139,7 @@ class HistoryBrowser {
     this.search.addEventListener('input', () => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => {
-        updateUrlParams(params => {this.search.value.trim() ? params.set('q', this.search.value.trim()) : params.delete('q'); params.delete('history_session'); params.delete('history_ordinal'); params.delete('history_revision');});
+        updateUrlParams(params => {params.set('history_workspace', this.workspace); this.search.value.trim() ? params.set('q', this.search.value.trim()) : params.delete('q'); params.delete('history_session'); params.delete('history_ordinal'); params.delete('history_revision');});
         this.route();
         this.reload();
       }, 200);
@@ -143,7 +150,8 @@ class HistoryBrowser {
     });
     document.getElementById('filter-clear').addEventListener('click', () => {
       this.search.value = '';
-      updateUrlParams(params => {for (const key of ['q','agents','agent','range','model','status','history_session','history_ordinal','history_revision']) params.delete(key);});
+      this.mode.value = 'lexical';
+      updateUrlParams(params => {for (const key of ['history_match','q','agents','agent','range','model','status','history_session','history_ordinal','history_revision']) params.delete(key);});
       document.getElementById('filter-range').value = 'all'; this.route(); this.reload();
     });
     document.getElementById('sb-agent-pills').addEventListener('click', event => {
@@ -159,6 +167,7 @@ class HistoryBrowser {
     });
     window.addEventListener('popstate', () => {
       if ((currentParams().get('history_workspace') || this.initialWorkspace) !== this.workspace) {window.location.reload(); return;}
+      this.mode.value = currentParams().get('history_match') || 'lexical';
       this.search.value = currentParams().get('q') || ''; this.route(); this.reload();
     });
     document.addEventListener('reflect-snapshot-published', () => {
@@ -170,6 +179,7 @@ class HistoryBrowser {
     this.renderStatus();
     this.renderList();
     this.route();
+    if (this.search.value || Object.keys(this.filters()).length) this.reload();
     this.poll();
   }
   filters() {
@@ -183,8 +193,14 @@ class HistoryBrowser {
   async reload(more = false) {
     const generation = ++this.generation;
     const query = this.search.value.trim();
+    const mode = this.mode.value || 'lexical';
+    if (query && (!this.status.policy.include_content || (mode === 'substring' && [...query].length < 3))) {
+      this.rows = []; this.nextOffset = null; this.matches = true;
+      this.renderList();
+      return;
+    }
     try {
-      const result = await this.api(query ? 'search' : 'sessions', {...this.filters(), ...(query ? {query, limit:40} : {limit:100}), offset:more ? this.nextOffset : 0}, {slot:'list'});
+      const result = await this.api(query ? 'search' : 'sessions', {...this.filters(), ...(query ? {query, mode, limit:40} : {limit:100}), offset:more ? this.nextOffset : 0}, {slot:'list'});
       if (generation !== this.generation) return;
       const rows = result.matches || result.sessions || [];
       this.matches = Boolean(query);
@@ -214,8 +230,12 @@ class HistoryBrowser {
   }
   renderList() {
     const scroll = window.scrollY;
+    const empty = !this.matches ? 'No conversations in this workspace yet. History indexes available local sources automatically.'
+      : !this.status.policy.include_content ? 'Metadata only. Enable redacted conversation text in History settings to search messages.'
+      : this.mode.value === 'substring' && [...this.search.value.trim()].length < 3 ? 'Enter at least three characters for substring search.'
+      : 'No matching messages. Try fewer words or a wider date range.';
     document.getElementById('sb-list-head').textContent = `${this.rows.length} ${this.matches ? 'matching messages' : 'sessions'}${this.nextOffset !== null ? ' · more available' : ''}`;
-    this.list.innerHTML = this.rows.map(row => `<button type="button" class="history-list-row${this.matches ? ' history-search-match' : ''}" data-history-session="${escHtml(row.session_id)}" ${this.matches ? `data-history-ordinal="${row.ordinal}" data-history-revision="${escHtml(row.revision)}"` : ''}><span class="history-list-copy"><strong>${escHtml(this.title(row))}</strong><span class="history-meta">${escHtml(formatAgentLabel(row.agent))} · ${escHtml(row.updated_at || row.timestamp || (row.started_at ? 'Started ' + row.started_at : 'Time not captured'))}${this.matches ? ` · Message ${row.ordinal}` : ''}</span>${this.matches ? `<span class="history-search-preview">${this.highlight(row.content.slice(0, 700))}</span>` : ''}</span><span class="history-availability">${escHtml(row.availability || row.role || '')}</span></button>`).join('') || '<p class="history-meta">No conversations in this workspace yet. History indexes available local sources automatically.</p>';
+    this.list.innerHTML = this.rows.map(row => `<button type="button" class="history-list-row${this.matches ? ' history-search-match' : ''}" data-history-session="${escHtml(row.session_id)}" ${this.matches ? `data-history-ordinal="${row.ordinal}" data-history-revision="${escHtml(row.revision)}"` : ''}><span class="history-list-copy"><strong>${escHtml(this.title(row))}</strong><span class="history-meta">${escHtml(formatAgentLabel(row.agent))} · ${escHtml(row.updated_at || row.timestamp || (row.started_at ? 'Started ' + row.started_at : 'Time not captured'))}${this.matches ? ` · Message ${row.ordinal}` : ''}</span>${this.matches ? `<span class="history-search-preview">${this.highlight(row.content.slice(0, 700))}</span>` : ''}</span><span class="history-availability">${escHtml(row.availability || row.role || '')}</span></button>`).join('') || `<p class="history-meta">${empty}</p>`;
     if (this.nextOffset !== null) this.list.insertAdjacentHTML('beforeend', '<button class="ledger-button" type="button" data-history-more>Load more</button>');
     const unique = [...new Map(this.rows.map(row => [row.session_id, row])).values()];
     document.getElementById('session-navigation-list').innerHTML = unique.map(row => `<div class="session-navigation-row"><button class="session-navigation-item" type="button" data-history-session="${escHtml(row.session_id)}" aria-current="${this.selected === row.session_id ? 'page' : 'false'}"><span class="session-navigation-title">${escHtml(this.title(row))}</span><span class="session-navigation-meta">${escHtml(formatAgentLabel(row.agent))}</span></button></div>`).join('');
@@ -352,7 +372,16 @@ class HistoryBrowser {
     }
   }
   async poll() {
-    try {if (!document.hidden) {await this.refreshStatus(); await this.reload();}} catch {this.notice('History sync status is temporarily unavailable.');}
+    try {
+      if (!document.hidden) {
+        const previous = this.status;
+        await this.refreshStatus();
+        if (previous.workspace === this.workspace && (previous.last_sync !== this.status.last_sync
+            || previous.policy.epoch !== this.status.policy.epoch || JSON.stringify(previous.sessions) !== JSON.stringify(this.status.sessions))) {
+          await this.reload();
+        }
+      }
+    } catch {this.notice('History sync status is temporarily unavailable.');}
     if (dashboardDocumentActive) this.timer = setTimeout(() => this.poll(), 5000);
   }
 }

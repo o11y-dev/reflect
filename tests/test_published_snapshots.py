@@ -132,3 +132,18 @@ def test_nested_explicit_generation_mismatch_is_rejected(tmp_path):
             pass
         with SnapshotReadContext(path, snapshot=first) as nested:
             assert nested.snapshot == first
+
+
+def test_noop_reclaims_released_generation_and_abandoned_partial(tmp_path):
+    snapshots = PublishedSnapshotStore(store(tmp_path), reserve_bytes=0)
+    first = snapshots.publish(evidence_revision='first')
+    with snapshots.acquire(first):
+        second = snapshots.publish(evidence_revision='second')
+        current = snapshots.publish(evidence_revision='third')
+        assert snapshots.publish(evidence_revision='third') == current
+        assert first.path.exists()
+    partial = snapshots.directory / 'interrupted.partial'
+    partial.write_bytes(b'unfinished')
+    assert snapshots.publish(evidence_revision='third') == current
+    assert not partial.exists() and not first.path.exists()
+    assert current.path.exists() and second.path.exists()

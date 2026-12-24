@@ -130,6 +130,10 @@
 
 ### Fixed
 
+- Keep unchanged History lists stable during polling, distinguish disabled search from empty results, and expose word, phrase and substring matching in Sessions. When the launch directory has no sessions, an unscoped Sessions view can open the sole content-enabled workspace.
+
+- Reclaim interrupted snapshot builds and released older generations on unchanged publications while preserving the current and previous snapshots and active leases.
+
 - Preserve interleaved text and tools in Claude Code and Cursor conversations. Keep missing tool IDs unpaired, distinguish redacted IDs across batches, and tolerate malformed token counts. Existing opted-in Claude and Cursor History indexes rebuild once to restore source order.
 
 - Recover History text from screenshot-heavy JSONL records up to 8 MiB. For the size change, recheck sources with earlier skips or unfinished oversized records and count oversized tails once across restarts.

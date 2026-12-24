@@ -338,10 +338,20 @@ async function loadDashboardData(){
         const historyScope = params.get('history_workspace') || '';
         const headers = {Accept:'application/json', 'X-Reflect-API-Version':'14'};
         try {
-          const statusResponse = await fetch('/api/history/status?' + new URLSearchParams({workspace:historyScope}),
+          const readStatus = workspace => fetch('/api/history/status?' + new URLSearchParams({workspace}),
             {headers, cache:'no-store', signal:AbortSignal.timeout(3000)});
+          const statusResponse = await readStatus(historyScope);
           if (statusResponse.ok) {
-            const status = await statusResponse.json();
+            let status = await statusResponse.json();
+            // A launch agent often starts outside any project. Never redirect
+            // a scoped link, a search, or a choice between several projects.
+            const enabled = (status.workspaces || []).filter(row => row.include_content);
+            if (!params.has('history_workspace') && !params.has('history_session') && !params.has('q')
+                && !status.workspaces_truncated && !Object.keys(status.sessions || {}).length
+                && enabled.length === 1 && enabled[0].workspace !== status.workspace) {
+              const preferred = await readStatus(enabled[0].workspace);
+              if (preferred.ok) status = await preferred.json();
+            }
             const listResponse = await fetch('/api/history/sessions?' + new URLSearchParams({workspace:status.workspace}),
               {headers, cache:'no-store', signal:AbortSignal.timeout(3000)});
             if (listResponse.ok) {
