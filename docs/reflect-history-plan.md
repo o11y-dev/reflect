@@ -1,8 +1,11 @@
 # Reflect History — independent conversation retrieval
 
-**Status** — Implementation on the History branch. See [usage](history.md) and
-[synthetic validation](history-validation.md). The targets below remain release
-criteria; the exact-workspace content pilot and legacy-reader retirement are pending.
+**Status** — Implemented and locally validated on the History branch. See
+[usage](history.md) and [synthetic validation](history-validation.md), including
+review fixes, upgrade/replay checks and the matched AgentsView tradeoffs. The
+targets below remain release criteria; the exact-workspace content pilot and
+legacy-reader retirement are pending. Synthetic retrieval performance does not
+establish engineering savings.
 
 ## Goal
 
