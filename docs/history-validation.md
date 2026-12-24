@@ -1,8 +1,8 @@
 # History validation
 
 These are synthetic engineering checks, not evidence of improved agent productivity
-or lower model costs. An exact-workspace pilot still needs explicit History content
-consent. No new paid agent/model trial or learned-skill deployment was performed.
+or lower model costs. The [later workspace pilot](reflect-history-plan.md)
+is tracked separately. No new paid agent/model trial or learned-skill deployment was performed.
 The final measurements use product commit `db59c75`, History schema 4 and backend
 API 14. Subsequent test/documentation changes do not alter that runtime.
 

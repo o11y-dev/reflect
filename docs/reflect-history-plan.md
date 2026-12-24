@@ -3,9 +3,60 @@
 **Status** — Implemented and locally validated on the History branch. See
 [usage](history.md) and [synthetic validation](history-validation.md), including
 review fixes, upgrade/replay checks and measured backfill tradeoffs. The
-targets below remain release criteria; the exact-workspace content pilot and
-legacy-reader retirement are pending. Synthetic retrieval performance does not
-establish engineering savings.
+targets below remain release criteria. The single-workspace content pilot
+started on 2026-12-24. Legacy-reader retirement awaits parity checks.
+Synthetic retrieval performance does not establish engineering savings.
+
+## Next work after 56bb795 (2026-12-24)
+
+**Start here.** Capture one complete scheduled refresh and its next unchanged
+run. Record stage timings, changed sources, affected sessions and rows processed.
+The last observation was mid-refresh in Improvements. The 35-session measurement
+benchmark improved from 1.10 s to 0.29 s with warm caches and identical results
+across 301 turns. End-to-end refresh time is still unknown.
+
+The API 14 pilot enabled redacted messages for 90 days in one workspace with
+tool excerpts disabled. At one check, 854 of 1,052 sessions had native history,
+198 were metadata-only, and backlog and failures were zero. Search took 38 ms
+and opening the cited message took 26 ms. Recheck these counts with
+`reflect history status --workspace "$WORKSPACE"` before investigating.
+Keep local paths, identifiers and transcript content out of shared reports.
+
+### P0 — Incremental refresh and coverage
+
+1. Trace invalidation from `store/refresh_plan.py` through
+   `preparation_pipeline.py` into Improvements and graph processing. Compare
+   unchanged, single-append and interrupted/resumed runs on the same archive.
+   Optimize the largest measured repeat cost first. Target under 60 seconds
+   for routine incremental refreshes. Report initial builds separately.
+   Compare evidence, eligibility and Impact against a full rebuild on a copy.
+   Verify History stays responsive during refresh and time the first status
+   request after restart again, as one took 18.46 seconds.
+2. Reconcile the current metadata-only population by provider and reason using
+   discovery, policy, retention and index checkpoints. Separate unavailable
+   sources, telemetry-only records, policy exclusions, pending work and parser
+   failures. Keep unknowns explicit and reconcile counts to the scoped total.
+   Add redacted regression fixtures for recoverable gaps across adapters.
+   Finish when each record has an evidenced explanation or a tracked unresolved
+   case. Preserve consent and retention throughout.
+
+### P1 — Retrieval usability, then intent
+
+1. Repeat the matched AgentsView tasks and release gates below. Verify search
+   opens the cited revision, navigation survives refresh, and missing content
+   has an actionable explanation in Sessions, CLI and MCP.
+2. After retrieval passes, evaluate completed tasks under separate project
+   consent and the existing model budget. Keep recurring unverified patterns
+   separate from promoted workflows and inferred comparisons separate from
+   measured Impact.
+
+### P2 — Delivery attribution and cleanup
+
+1. Reconcile local commits, including rewritten history, with read-only PR/MR
+   evidence from selected repositories. Distinguish attempted access, authorship,
+   review and agent links. Explain missing verification before claiming impact.
+2. Remove redundant readers and processing paths only after parity tests cover
+   native and telemetry-only detail, scope isolation and analytics outages.
 
 ## Goal
 
