@@ -366,6 +366,12 @@ class Element {
   append(...children){children.forEach(child=>this.appendChild(child));}
   replaceChildren(...children){this.children=[];this.append(...children);}
   prepend(child){child.parentElement=this;this.children.unshift(child);}
+  after(...siblings){
+    if(!this.parentElement)return;
+    const parent=this.parentElement,index=parent.children.indexOf(this);
+    siblings.forEach(sibling=>sibling.parentElement=parent);
+    parent.children.splice(index+1,0,...siblings);
+  }
   remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(child=>child!==this);}
   showModal(){this.open=true;}
   close(){this.open=false;}
@@ -380,7 +386,7 @@ class Element {
 function element(id){
   if(!elements.has(id)){
     const item=new Element(id);elements.set(id,item);
-    if(id.endsWith('Chart'))new Element().appendChild(item);
+    if(id.endsWith('Chart') || id==='sb-list-head')new Element().appendChild(item);
   }
   return elements.get(id);
 }
@@ -515,6 +521,12 @@ vm.createContext(context);vm.runInContext(bundle,context);
   assert.match(element('sb-detail').innerHTML,/Captured activity available; analysis is refreshing/);
   assert.ok(!/Duration:|Events:|Cost:|quality-score-value/.test(element('sb-detail').innerHTML));
   assert.match(element('sb-list-head').textContent,/Session list is preparing/);
+  const listHead=element('sb-list-head'), siblings=listHead.parentElement.children;
+  const historyLink=siblings[siblings.indexOf(listHead)+1];
+  assert.equal(historyLink.textContent,'Browse workspace History');
+  const historyUrl=new URL(historyLink.href,location.href);
+  assert.equal(historyUrl.searchParams.get('tab'),'sessions');
+  assert.ok(historyUrl.searchParams.has('history_workspace'));
   for(const view of ['usage','tools','graph','context']) {
     assert.equal(element(view+'-content').hidden,view!=='graph');
     assert.match(element(view+'-view-status').textContent,/Loading .*This view updates automatically/);
