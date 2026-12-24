@@ -14,10 +14,10 @@ and its evidence requirements still apply.
 2. Fetch and check out `feat/guidance-efficiency`; preserve local edits and use a
    fast-forward pull. PR [#75](https://github.com/o11y-dev/reflect/pull/75) remains open
    at this checkpoint. Do not merge or release as part of this plan.
-3. Inspect the latest HEAD and its checks. This document records the code baseline
-   `be2577b7070fb6eece52d2bbef3a169d1ce0274f`; later documentation commits do not
-   change that runtime. Do not assume an older green run validates a new head.
-4. Fix the macOS snapshot-retention failure below before extending the product.
+3. Inspect the latest HEAD and its checks. The original handoff was documentation
+   only, above code baseline `be2577b7070fb6eece52d2bbef3a169d1ce0274f`.
+   Do not assume an older green run validates a new head.
+4. Verify the snapshot-retention correction below before extending the product.
 5. Continue with the representative workspace and recall checks below.
 
 ## Progress already made
@@ -93,6 +93,26 @@ preserve the source file's modification time. `_collect` currently sorts snapsho
 files by `st_mtime_ns`; equal or preserved times may select the wrong predecessor.
 Check lease behavior too. Do not weaken the retention assertion or add sleeps to
 hide ordering problems.
+
+### Implemented correction; closing validation pending
+
+A portable metadata-preserving copy reproduces the macOS failure: file timestamps
+can select an older leased generation as the predecessor and delete the immediate
+previous generation. The collector now retains predecessor identities recorded in
+the private publication manifest. Active leases remain authoritative; file times,
+UUID order and directory iteration no longer decide retention.
+
+Old manifests undergo a one-time atomic metadata upgrade under the publication
+lock. Because their predecessor order can be ambiguous, existing predecessor
+candidates remain until a new material publication establishes the exact previous
+generation. This can temporarily keep an extra old generation. Existing admission
+bounds remain, immutable evidence files are not rewritten, and canonical/History
+schemas and public snapshot fields do not change.
+
+Regression coverage exercises metadata-preserving copies, changed file times,
+legacy ambiguity, failed directory sync, invalid metadata and retry after a rejected
+upgrade. Keep the original macOS contract and complete the current-head validation;
+the preceding CI failure describes the baseline rather than a completed fix claim.
 
 Execution steps:
 

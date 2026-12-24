@@ -115,17 +115,46 @@ class PublishedSnapshotStore:
         return True
 
     def _collect(self, current: PublishedSnapshot | None, *, admission: bool) -> None:
-        paths = sorted(self.directory.glob('*.db'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+        paths = list(self.directory.glob('*.db'))
         retained = {current.path} if current else set()
-        if not admission:
-            previous = next((p for p in paths if p not in retained), None)
-            if previous:
-                retained.add(previous)
+        if current and not admission:
+            retained.update(self.directory / f'{generation}.db'
+                            for generation in self._retained_generations(current, paths))
         for path in paths:
             if path not in retained:
                 self._remove_unleased(path)
         if admission and len(list(self.directory.glob('*.db'))) >= 3:
             raise SnapshotCapacityError('Older snapshot generations are still leased')
+
+    def _retained_generations(self, current: PublishedSnapshot, paths: list[Path]) -> list[str]:
+        data = _json_loads(self.manifest.read_text())
+        upgrading = 'retained_generations' not in data
+        if upgrading:
+            # Old clonefile publications may have identical source mtimes. Upgrade
+            # once, retaining every possible predecessor until a new publication.
+            data['retained_generations'] = sorted(path.stem for path in paths if path != current.path)
+        generations = data['retained_generations']
+        if not isinstance(generations, list) or any(
+            not isinstance(value, str) or len(value) != 32
+            or any(char not in '0123456789abcdef' for char in value)
+            for value in generations
+        ):
+            raise ValueError('Invalid retained generations in publication manifest')
+        if upgrading:
+            self._write_manifest(data)
+        return generations
+
+    def _write_manifest(self, data: dict) -> None:
+        partial = self.directory / 'current.partial'
+        try:
+            with partial.open('w') as handle:
+                handle.write(_json_dumps(data))
+                handle.flush()
+                os.fsync(handle.fileno())
+            partial.replace(self.manifest)
+            self._sync_directory()
+        finally:
+            partial.unlink(missing_ok=True)
 
     def _clone(self, target: Path) -> bool:
         if sys.platform != 'darwin':
@@ -191,12 +220,8 @@ class PublishedSnapshotStore:
             snapshot = PublishedSnapshot(generation, target, datetime.now(UTC).isoformat(), evidence_revision)
             data = asdict(snapshot)
             data.pop('path')
-            with manifest_partial.open('w') as handle:
-                handle.write(_json_dumps(data))
-                handle.flush()
-                os.fsync(handle.fileno())
-            manifest_partial.replace(self.manifest)
-            self._sync_directory()
+            data['retained_generations'] = [current.generation] if current else []
+            self._write_manifest(data)
         except BaseException:
             partial.unlink(missing_ok=True)
             manifest_partial.unlink(missing_ok=True)
