@@ -1,5 +1,9 @@
 # Engineer and harness learning cycle
 
+The current computer handoff, verified progress and next execution steps are in
+[Reflect continuation](2026-12-24-reflect-continuation.md). The original goal and
+evidence requirements below remain authoritative.
+
 The approved goal is to turn verified engineering work into better future runs through scoped memory, graph evidence and reusable skills. The loop is work → capture → consolidate → retrieve/assess → use or abstain → verify → measure → refine/retire. It must demonstrate two successive learning cycles and at least 10% improvement in the same predeclared elapsed-time or verified-priced-cost metric across two separate realistic held-out task sets, without reduced correctness or safety regressions. All source and runtime overhead counts; older negative results retain their original criteria.
 
 ## Decide what to do with skills
