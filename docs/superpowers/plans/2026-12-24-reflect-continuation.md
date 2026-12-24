@@ -88,13 +88,13 @@ the older released generation is reclaimed.
 Relevant owner: `PublishedSnapshotStore` in `src/reflect/store/snapshots.py`,
 especially `_clone`, `_collect`, `_remove_unleased` and the no-op `publish` path.
 
-Investigation hypothesis, **not a confirmed diagnosis**: macOS `clonefile` can
-preserve the source file's modification time. `_collect` currently sorts snapshot
-files by `st_mtime_ns`; equal or preserved times may select the wrong predecessor.
-Check lease behavior too. Do not weaken the retention assertion or add sleeps to
-hide ordering problems.
+The initial hypothesis is now confirmed by a deterministic portable reproduction:
+macOS `clonefile` can preserve the source file's modification time. The baseline
+collector sorted snapshots by `st_mtime_ns`; equal or preserved times selected the
+wrong predecessor. The correction below removes that dependency. The original
+retention assertion remains; no sleeps or timestamp manipulation hide the failure.
 
-### Implemented correction; closing validation pending
+### Implemented correction
 
 A portable metadata-preserving copy reproduces the macOS failure: file timestamps
 can select an older leased generation as the predecessor and delete the immediate
@@ -111,24 +111,52 @@ schemas and public snapshot fields do not change.
 
 Regression coverage exercises metadata-preserving copies, changed file times,
 legacy ambiguity, failed directory sync, invalid metadata and retry after a rejected
-upgrade. Keep the original macOS contract and complete the current-head validation;
-the preceding CI failure describes the baseline rather than a completed fix claim.
+upgrade. The preceding macOS CI failure describes the baseline; the latest head
+still needs its own complete CI matrix before continuing with product work.
 
-Execution steps:
+### Validation checkpoint at publication
 
-1. Reproduce the failing test on macOS. Add a portable deterministic regression
-   for equal/preserved file times or the actual cause found during diagnosis.
-2. Establish which generations are logically current, previous and leased.
-   Verify that all active leases protect their snapshots.
-3. Make the smallest correction to publication/collection ordering or lease
-   handling. Keep current/previous retention and crash/partial cleanup intact.
-4. Run the complete snapshot tests, then the full suite and required checks from
-   AGENTS.md. Test both clone and backup paths; do not replace a logical ordering
-   guarantee with incidental UUID or directory iteration order.
-5. Push normally to the existing branch. Recheck the latest head's complete CI
-   matrix. Retry an allocation-cancelled job only after its run is complete and
-   only if that run still validates the current head. Do not rerun successful jobs
-   or keep retrying an actual test failure unchanged.
+- The strengthened original contract fails on the old metadata-preserving clone
+  path while the backup case passes. New contracts also fail before the fix.
+- All **48** targeted snapshot, preparation, SQLite-reliability and dashboard
+  read-executor checks pass.
+- All **20** installed Chromium tests pass against isolated synthetic publications.
+- The full source regression suite is running at publication. Its completed result
+  and the new head's CI outcome belong in PR #75's validation record. Both gates
+  remain pending until their commands/jobs complete; the preceding local full run
+  does not validate this correction.
+- Lint, generated dashboard/demo parity and release-note checks pass. Wheel and
+  source-distribution builds and Twine checks pass. All **234** Reflect Python
+  modules in the installation and both package archives match the authored source.
+  Installed dashboard HTML matches the generated dashboard.
+
+A single synthetic populated-upgrade probe used a **105.4 MiB** generated store with
+**20,000 events, 200 sessions and 20,000 steps**. A Linux metadata-preserving copy
+simulated the relevant macOS timestamp property. These are single-run local
+diagnostics, not a physical macOS benchmark or engineering-value measurement:
+
+| Stage | Elapsed |
+|---|---:|
+| Fixture backup, excluded from upgrade | 745 ms |
+| No-op publication performing the one-time old-manifest upgrade | 16 ms |
+| First unchanged refresh | 10 ms |
+| Next material publication | 125 ms |
+
+The upgrade preserves immutable evidence hashes and row counts. The unchanged
+refresh leaves manifest bytes unchanged; the next material publication restores
+exact current/previous retention. The original generated source remains unchanged.
+There are no decoded/replayed rows, schema/index changes or affected row-query
+plans to benchmark: this upgrade changes only private publication metadata.
+
+### Remaining closing gate
+
+Push normally to the existing branch and inspect the latest head's complete CI
+matrix, including both macOS jobs. Local simulation is not a substitute for those
+jobs. Retry an allocation-cancelled job only after its run is complete and only if
+that run still validates the current head. Do not rerun successful jobs or retry
+an actual test failure unchanged. Treat CI status recorded here as a publication
+checkpoint; PR [#75](https://github.com/o11y-dev/reflect/pull/75) is the live source
+for subsequent exact-head outcomes.
 
 Useful initial command:
 
@@ -220,9 +248,10 @@ the latest native-processing changes; do not present them as fresh measurements 
 this head. Existing consumed provider/model scopes stay closed. This plan authorizes
 no new paid model starts, merge, release or global instruction deployment.
 
-## Completion checklist for this continuation
+## Completion checklist at publication
 
-- [ ] Resolve the macOS snapshot-retention failure without weakening coverage.
+- [x] Implement and locally verify the snapshot-retention correction without
+      weakening coverage.
 - [ ] Verify the full current-head matrix and publish reviewable commits normally.
 - [ ] Complete representative local conversation/search/refresh parity checks.
 - [ ] Record the bounded useful-recall results and controls, including abstentions.
