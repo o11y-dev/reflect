@@ -143,3 +143,19 @@ The UI now exposes the declared treatment, precise USD estimates, task-time tota
 and coverage, with workflow comparisons counted separately. Project Knowledge
 connects earlier decisions, current facts and reviewed procedures. These changes
 explain the available workflow without asserting savings.
+
+The installed wheel passed 20 Chromium scenarios plus inspection against the four
+new native recordings. Source, wheel and installed package matched across 350
+files. A fresh whole-phase review found no critical or important issues. One minor
+build-validation edge remains: an annotated reassignment of `API_VERSION` could
+escape the AST ambiguity check; the current single plain assignment and generated
+API 15 headers agree. Harden that guard before changing the constant's declaration
+shape.
+
+Two complete local source runs retained their failures: the first exposed six
+test-adapter contracts that were corrected and passed focused checks; the second
+passed 2,971 tests but hit the unchanged 2 GiB snapshot disk reserve in seven
+tests as synthetic fixtures accumulated. Preserve those failed fixtures and logs.
+The final full rerun uses pytest's standard `tmp_path_retention_policy=failed` so
+passed temporary files do not fill the volume. Require its actual green result,
+current-head CI and representative office checks before declaring release readiness.
