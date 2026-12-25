@@ -150,6 +150,12 @@ and coverage, with workflow comparisons counted separately. Project Knowledge
 connects earlier decisions, current facts and reviewed procedures. These changes
 explain the available workflow without asserting savings.
 
+The evaluation guide now puts the runnable engineer workflow before technical
+contracts and maintenance internals. Existing section anchors remain available;
+the model-free demo, inspection and Markdown/HTML report commands were exercised
+against the installed package. The reference demo remains a simulation, not value
+evidence.
+
 The final installed wheel passed 20 Chromium scenarios plus desktop/mobile
 inspection of the repaired source-checked fact and three session file observations.
 Source, wheel and installed package matched across 350 files; wheel/sdist metadata,
