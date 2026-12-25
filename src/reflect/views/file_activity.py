@@ -90,7 +90,11 @@ def read_file_activity(conn, session_id: str, *, limit: int = 100) -> FileActivi
         failed = (str(attrs.get('gen_ai.client.status') or attrs.get('status') or '').lower()
                   in {'error', 'failed', 'failure'} or explicit_exit({'raw_attrs_json': attrs}) not in (None, 0))
         confirmed = event == 'AfterFileEdit' and not failed
-        page.items.append(FileActivityItem(operation='read' if event == 'BeforeReadFile' else 'edit',
+        operation = 'read' if event == 'BeforeReadFile' else 'edit'
+        recorded_operation = attrs.get('reflect.file.operation')
+        if event == 'AfterFileEdit' and isinstance(recorded_operation, str) and recorded_operation in {'write', 'edit', 'delete'}:
+            operation = recorded_operation
+        page.items.append(FileActivityItem(operation=operation,
             path=path, state='failed' if failed else 'observed' if confirmed else 'attempted', mutation_confirmed=confirmed,
             evidence_ref={'step_id': step_id}))
     page.truncated |= len(page.items) > limit

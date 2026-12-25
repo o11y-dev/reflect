@@ -180,7 +180,6 @@ class CapturedCodexSessions:
 
     def refresh(self, db_path: Path) -> dict:
         from reflect.backend_runtime import action_store_path
-        from reflect.evaluation.models import content_hash
         from reflect.preparation_pipeline import prepare_sql_report_db
         from reflect.store.snapshots import PublishedSnapshotStore
         from reflect.store.user_state import UserStateStore
@@ -193,9 +192,7 @@ class CapturedCodexSessions:
             db_path, otlp_traces=None, include_native_sessions=True, native_sources=sources
         )
         UserStateMigration(db_path, UserStateStore(action_store_path(db_path))).run()
-        publication = PublishedSnapshotStore(db_path).publish(
-            evidence_revision="evaluation-" + content_hash(json.loads(self.manifest.read_text()))
-        )
+        publication = PublishedSnapshotStore(db_path).publish_prepared()
         return {
             "generation": publication.generation,
             "source_count": len(sources),

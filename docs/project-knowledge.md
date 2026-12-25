@@ -43,10 +43,15 @@ question. Unobserved files, other languages and ordinary prose queries can yield
 no extra context. See the [availability check](evaluation.md#plan-a-bounded-live-trial)
 before planning a memory comparison.
 
-Some native recordings expose file work only as shell commands. History can
-search their opted-in text, but those commands do not establish source-checked
-file locations. An empty memory check means there is no additional file context
-to test; it does not mean earlier conversations are unavailable.
+Completed native Codex `FileChange` items supply file observations automatically
+on refresh. Their current Python definitions can become source-checked locations;
+patch text does not become instructions. Failed changes and unsupported shapes do
+not seed facts. Some shell-only edits still have no structured file event. History
+can search opted-in text, but commands alone do not establish file locations.
+
+An empty memory check means there is no additional file context to test; it does
+not mean earlier conversations are unavailable. A supplied filename or module
+location is also withheld as redundant context.
 
 Skills hold exact procedure versions with supporting evidence. Inspect the
 mechanism, target, prerequisites and abstention conditions before choosing one.

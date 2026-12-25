@@ -1,7 +1,7 @@
 """Immutable, leased publications of a completed working SQLite database.
 
-Publishing requires the caller's PreparationLock. Readers take only the short
-publication lock, never the preparation lock. This module does not redirect
+Explicit-revision publishing requires the caller's PreparationLock; prepared
+publication acquires it here. Readers take only the short publication lock. This module does not redirect
 working-store connections: callers must explicitly acquire a read generation.
 """
 from __future__ import annotations
@@ -23,6 +23,7 @@ from uuid import uuid4
 from reflect.store.sqlite import (
     SnapshotNotReadyError,
     SQLiteBackupService,
+    connect_sqlite,
     connect_sqlite_read_only,
 )
 from reflect.utils import _json_dumps, _json_loads
@@ -177,6 +178,21 @@ class PublishedSnapshotStore:
             os.fsync(directory_fd)
         finally:
             os.close(directory_fd)
+
+    def publish_prepared(self) -> PublishedSnapshot:
+        """Publish the actual material revision, including decoder/derived changes."""
+        from reflect.preparation import PreparationLock
+
+        with PreparationLock(self.db_path), closing(connect_sqlite(self.db_path)) as conn:
+            mutation = conn.execute("SELECT value FROM store_metadata WHERE key='canonical_mutation_revision'").fetchone()
+            if mutation is None:
+                raise RuntimeError('Canonical evidence revision tracking is missing')
+            schema = conn.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0]
+            revision = f'canonical-{mutation[0]}-schema-{schema}'
+            conn.execute("INSERT INTO store_metadata(key,value,updated_at) VALUES ('material_evidence_revision',?,?) "
+                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (revision, datetime.now(UTC).isoformat()))
+            conn.commit()
+            return self.publish(evidence_revision=revision)
 
     def publish(self, *, evidence_revision: str) -> PublishedSnapshot:
         """Publish completed evidence while the caller owns PreparationLock."""

@@ -318,4 +318,11 @@ exposes the configured mode and endpoint hash, not a credential or proof of a
 successful native run. Previously frozen pilots retain their recorded behavior
 and consumed budgets.
 
-This setting does not grant a new model budget. Code and scripted process tests verify argument/environment handoff, not live authentication, native completion or savings. Memory capture also now recognizes the canonical `gen_ai.client.tool.input` field emitted by native ingestion. A present malformed, empty or pathless canonical payload does not fall back to a conflicting legacy alias. Shell text still does not seed file observations; native formats without explicit structured paths remain uncovered.
+This setting does not grant a new model budget. Code and scripted process tests verify argument/environment handoff, not live authentication, native completion or savings. Memory capture recognizes the canonical `gen_ai.client.tool.input` field emitted by native ingestion. A present malformed, empty or pathless canonical payload does not fall back to a conflicting legacy alias. Native Codex completed `FileChange` items now supply structured file observations as well. Shell text still does not seed observations; native formats without explicit paths remain uncovered.
+
+After installing an updated branch, restart an existing backend before refreshing
+its data. Native Codex decoder 9 reparses available Codex sources once to recover
+these observations; other providers and History checkpoints remain unchanged.
+Scoped evaluation refresh publishes repaired derived data even when the saved
+recording hashes are unchanged. Inspect the [dated checkpoint](evaluation-results.md)
+before treating available facts as evidence of savings.
