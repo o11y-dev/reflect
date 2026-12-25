@@ -119,17 +119,23 @@ four independently accepted repairs, with no observed guidance benefit. The
 bounded AI diagnosis cited available evidence and abstained from creating a skill.
 Neither result completes the fresh held-out learning-cycle criterion.
 
-The next intervention must address the observed native capture gap before paying
-for another memory comparison:
+Follow-up inspection fixed the observed capture/publication gap: native Codex
+`FileChange` items now produce file observations, and scoped refresh uses the
+canonical material revision. An offline replay of the four new recordings
+recovered three observations and one current source-checked fact, with unchanged
+tool/token totals and no model calls. CLI/API and scripted MCP delivery agree;
+this is not a native reuse or productivity trial.
 
-1. Prefer explicit file observations from the harness's structured events. Shell
-   command text remains insufficient; avoid another command-pattern classifier.
+Before paying for another memory comparison:
+
+1. Use the recovered structured events and the existing write-side memory owner.
+   Check that the actual target receives useful additional context. Shell command
+   text remains insufficient; avoid another command-pattern classifier.
 2. Where a harness supplies only shell activity, assess an explicit, scoped
    filesystem-observation adapter. Bind a real Git root, record before/after file
    hashes and distinguish verified workspace changes from agent-attributed reads.
    Do not manufacture native events or silently scan unrelated repository files.
-3. Reuse the existing write-side repository-memory owner and source checks. Keep
-   History search independent. Record uncovered, stale, conflicting and already
+3. Keep History search independent. Record uncovered, stale, conflicting and already
    supplied facts as empty or unavailable, with zero paid starts.
 4. Only after a real additional fact or exact reviewed procedure is available,
    freeze fresh representative source and target sets. Check relevant, irrelevant,
@@ -144,9 +150,14 @@ and coverage, with workflow comparisons counted separately. Project Knowledge
 connects earlier decisions, current facts and reviewed procedures. These changes
 explain the available workflow without asserting savings.
 
-The installed wheel passed 20 Chromium scenarios plus inspection against the four
-new native recordings. Source, wheel and installed package matched across 350
-files. A fresh whole-phase review found no critical or important issues. One minor
+The final installed wheel passed 20 Chromium scenarios plus desktop/mobile
+inspection of the repaired source-checked fact and three session file observations.
+Source, wheel and installed package matched across 350 files; wheel/sdist metadata,
+Ruff, release notes and generated HTML parity passed. The full source suite passed
+2,997 tests with 22 authenticated-agent skips and two upstream deprecation warnings.
+A fresh whole-phase review of the earlier checkpoint found no critical or
+important issues. The subsequent native-data fixes were an executor TDD fix pass,
+verified by the final suite and replay rather than a second review. One minor
 build-validation edge remains: an annotated reassignment of `API_VERSION` could
 escape the AST ambiguity check; the current single plain assignment and generated
 API 15 headers agree. Harden that guard before changing the constant's declaration
@@ -156,6 +167,22 @@ Two complete local source runs retained their failures: the first exposed six
 test-adapter contracts that were corrected and passed focused checks; the second
 passed 2,971 tests but hit the unchanged 2 GiB snapshot disk reserve in seven
 tests as synthetic fixtures accumulated. Preserve those failed fixtures and logs.
-The final full rerun uses pytest's standard `tmp_path_retention_policy=failed` so
-passed temporary files do not fill the volume. Require its actual green result,
-current-head CI and representative office checks before declaring release readiness.
+The final full rerun used pytest's standard `tmp_path_retention_policy=failed` so
+passed temporary files did not fill the volume. Current-head CI and representative
+office checks remain required before declaring release readiness.
+
+The subsequent native data fix adds Codex decoder 9, a shared prepared-publication
+owner and quiet bulk memory validation. Canonical 73, History 4 and API 15 stay the
+same. Direct fields supply observations; patch/stdout text supplies no instruction
+authority. A source with only shell activity remains uncovered. New integration
+checks cover malformed/failed events, workspace boundaries, add/update/delete/move,
+publication after unchanged recording hashes, read-time staleness and unchanged
+snapshot reuse. The final 2,997-test run and installed verification above include
+this fix; the earlier 2,978-test pass precedes it.
+
+A synthetic populated decoder upgrade covered 65 sessions, 8.49 MB of source data
+and one 8.43 MB session. Old-decoder baseline/upgrade/idle times were
+1.84/1.22/0.48 seconds; 128 file observations were recovered while session/tool
+counts stayed at 65/128. The unchanged refresh reused its publication, and the
+per-source event query used `idx_raw_events_source_hash`. These single Linux
+measurements are upgrade diagnostics, not production or engineering-value claims.

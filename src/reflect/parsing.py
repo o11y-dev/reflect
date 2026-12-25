@@ -901,6 +901,42 @@ def _iter_codex_context_spans(file_path: Path, *, start_offset: int = 0, end_off
     }, trace_id, f'context:coverage:{start_offset}')
 
 
+def _codex_file_change_attrs(item: object) -> Iterable[dict]:
+    """Project explicit native file observations without parsing shell/diff text."""
+    if not isinstance(item, dict) or item.get('type') != 'FileChange':
+        return
+    status, changes = item.get('status'), item.get('changes')
+    if status not in ('completed', 'failed') or not isinstance(changes, dict):
+        return
+    for index, (path, change) in enumerate(changes.items()):
+        if index >= 128:
+            break
+        if (not isinstance(path, str) or not path or len(path) > 4096
+                or any(ord(char) < 32 for char in path) or not isinstance(change, dict)):
+            continue
+        kind = change.get('type')
+        operation = {'add': 'write', 'update': 'edit', 'delete': 'delete'}.get(kind) if isinstance(kind, str) else None
+        if operation is None:
+            continue
+        paths = [(path, operation)]
+        destination = change.get('move_path')
+        if destination is not None:
+            if (operation != 'edit' or not isinstance(destination, str) or not destination
+                    or len(destination) > 4096 or any(ord(char) < 32 for char in destination)):
+                continue
+            if destination != path:
+                paths = [(path, 'delete'), (destination, 'write')]
+        for observed_path, observed_operation in paths:
+            yield {
+                'gen_ai.client.hook.event': 'AfterFileEdit',
+                'gen_ai.client.file_path': observed_path,
+                'gen_ai.client.status': 'ok' if status == 'completed' else 'error',
+                'reflect.file.operation': observed_operation,
+                'reflect.file.evidence': 'native_item_completed',
+                'reflect.native.file_change.call_id': str(item.get('id') or '')[:512],
+            }
+
+
 def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
     meta = next((r.get("payload") or {} for r in _load_json_lines(file_path)
                  if r.get("type") == "session_meta"), {})
@@ -938,6 +974,16 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
             continue
         base_attrs["reflect.time.provenance"] = "observed" if ts_ns else "unavailable"
         base_attrs["reflect.native.record_id"] = f"codex:{index}"
+        if record_type == 'event_msg' and payload.get('type') == 'item_completed':
+            for file_index, file_attrs in enumerate(_codex_file_change_attrs(payload.get('item'))):
+                # These are side-effect observations of the existing call, not
+                # additional invocations or model exchanges. Do not carry model
+                # fields into a source-owned file hook.
+                observed_attrs = {key: value for key, value in base_attrs.items()
+                                  if not key.startswith('gen_ai.request.')}
+                yield _make_flat_span('gen_ai.client.hook.AfterFileEdit', ts_ns, ts_ns,
+                    {**observed_attrs, **file_attrs}, trace_id, f'{index}:file_change:{file_index}')
+            continue
         if record_type == "event_msg" and payload.get("type") in {"task_started", "turn_started"} and payload.get("turn_id"):
             base_attrs["gen_ai.client.turn_id"] = str(payload["turn_id"])
         if record_type == "event_msg" and payload.get("type") in {"task_complete", "task_completed", "turn_complete", "turn_completed"}:

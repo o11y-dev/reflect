@@ -67,9 +67,34 @@ dollar-budget feature.
 
 Reflect ingested the four new native sessions and 18 tool calls. History search
 found both task subjects and linked all four records to the exact canonical
-sessions. The source-checked memory preflight returned **empty**: shell command
-text does not establish structured file observations. A passing native repair,
-searchable History and available repository memory are distinct results.
+sessions. The initial source-checked memory preflight returned **empty**. Later
+inspection found three structured native `FileChange` items that the decoder had
+ignored. The initial shell-only explanation was incomplete; shell command text
+itself still does not establish file observations.
+
+An offline upgrade replay over exact copies of those recordings now produces
+three file observations and one current source-checked Python location
+automatically. Physical tool count and all token totals stay unchanged. The
+relevant lookup returns one fact; already supplied, unrelated and wrong-workspace
+queries return none. The four-source repair took 0.70 seconds and an unchanged
+refresh took 0.27 seconds on this runtime, with no model calls. These are small
+data-repair measurements, not production latency targets or a new live comparison.
+
+The replay also exposed stale scoped publication: recording hashes stayed the
+same when derived data changed. Scoped capture now shares the backend's canonical
+revision publisher. Quiet bulk validation preserves the published generation;
+actual stale state and explicit operator inspections still update. Original
+recordings, frozen trials, usage receipts and the negative comparison above remain
+unchanged. A repaired fact is not proof of agent selection or time/cost savings.
+
+A separate synthetic decoder-upgrade check used 65 sessions and 8.49 MB of
+recordings, including one 8.43 MB session. The old-decoder baseline took 1.84
+seconds (4.61 MB/s); the one-time upgrade took 1.22 seconds (6.96 MB/s), recovering
+128 file observations without changing 65 sessions or 128 physical tool calls.
+An unchanged refresh took 0.48 seconds and reused the published generation.
+These single Linux measurements exercise different decoding work and are not a
+speedup claim, production latency target or engineering-benefit result. Per-source
+event lookup used the existing source-hash index; no model was called.
 
 This checkpoint establishes native coding, capture and reporting feasibility.
 It provides no positive evidence for generic guidance or the full learning/reuse

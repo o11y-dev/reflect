@@ -71,7 +71,7 @@ History owns conversation retrieval. The evidence engine owns measurements, veri
 
 ### 3. Search, API and agent interfaces
 
-Use one typed History service behind the authenticated local backend. Advance the backend and bundled clients together to API 14. History reads bypass the analytics snapshot readiness gate.
+Use one typed History service behind the authenticated local backend. The initial integration advanced the backend and bundled clients together to API 14; see the [usage guide](history.md) for the current protocol version. History reads bypass the analytics snapshot readiness gate.
 
 Support ranked lexical search, phrases, exact substrings and filters for workspace, agent, date, role, tool and session relationship.
 

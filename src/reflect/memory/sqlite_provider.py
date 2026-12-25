@@ -310,7 +310,7 @@ class LocalSQLiteMemoryProvider:
         self.conn.commit()
         return cursor.rowcount > 0
 
-    def validate(self, memory_id: str) -> MemoryValidationResult:
+    def validate(self, memory_id: str, *, persist_unchanged: bool = True) -> MemoryValidationResult:
         memory = self.inspect(memory_id)
         if not memory:
             return MemoryValidationResult(memory_id, "missing", error="Memory not found")
@@ -322,6 +322,11 @@ class LocalSQLiteMemoryProvider:
         result = self.check_source(memory)
         stale_reason = result.stale_reason
         status = result.status
+        if (not persist_unchanged and memory.get('validated_at')
+                and memory.get('validation_status') == status
+                and (memory.get('stale_reason') or '') == (stale_reason or '')
+                and memory.get('validation_error') is None):
+            return result
         timestamp = utc_now()
         self.conn.execute(
             """
@@ -401,10 +406,10 @@ class LocalSQLiteMemoryProvider:
         return MemoryValidationResult(memory_id, "validated")
 
     def validate_sources(self) -> dict[str, int]:
-        """Refresh stored source freshness using the existing validation lifecycle."""
+        """Check every source; persist transitions without invalidating quiet snapshots."""
         counts: dict[str, int] = {}
         for (memory_id,) in self.conn.execute("SELECT id FROM memories").fetchall():
-            result = self.validate(str(memory_id))
+            result = self.validate(str(memory_id), persist_unchanged=False)
             counts[result.status] = counts.get(result.status, 0) + 1
         return counts
 

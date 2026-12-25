@@ -7,7 +7,6 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
@@ -186,16 +185,7 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
         snapshot_started = perf_counter()
         if job.kind == "refresh":
             registry.update(job_id, owner=owner, progress={"stage":"publishing_snapshot","message":"Publishing report snapshot…"})
-        with PreparationLock(db_path), closing(connect_sqlite(db_path)) as conn:
-            mutation = conn.execute("SELECT value FROM store_metadata WHERE key='canonical_mutation_revision'").fetchone()
-            if mutation is None:
-                raise RuntimeError("Canonical evidence revision tracking is missing")
-            schema_version = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
-            revision = f"canonical-{mutation[0]}-schema-{schema_version}"
-            conn.execute("INSERT INTO store_metadata(key,value,updated_at) VALUES ('material_evidence_revision',?,?) "
-                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (revision, datetime.now(UTC).isoformat()))
-            conn.commit()
-            publication = PublishedSnapshotStore(db_path).publish(evidence_revision=revision)
+        publication = PublishedSnapshotStore(db_path).publish_prepared()
         from reflect.task_inbox import TaskEventInbox
         inbox = TaskEventInbox(db_path)
         inbox.acknowledge_publication(publication.path)

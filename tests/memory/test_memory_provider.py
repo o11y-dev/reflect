@@ -110,7 +110,7 @@ def test_sync_resets_stale_validation_state_for_updated_source(tmp_path):
         conn.close()
 
 
-def test_refresh_and_read_only_reuse_validate_sources_without_user_flow(tmp_path):
+def test_refresh_and_read_only_reuse_validate_sources_without_user_flow(tmp_path, monkeypatch):
     conn, service = _service(tmp_path)
     root = tmp_path / "repo"
     root.mkdir()
@@ -119,6 +119,15 @@ def test_refresh_and_read_only_reuse_validate_sources_without_user_flow(tmp_path
     try:
         service.sync_path(root, home_root=tmp_path / "home")
         assert service.local.validate_sources() == {"validated": 1}
+        memory_id, validated_at = conn.execute('SELECT id,validated_at FROM memories').fetchone()
+        monkeypatch.setattr('reflect.memory.sqlite_provider.utc_now', lambda: '2040-01-01T00:00:00+00:00')
+        before = conn.total_changes
+        assert service.local.validate_sources() == {"validated": 1}
+        assert conn.total_changes == before
+        assert conn.execute('SELECT validated_at FROM memories').fetchone()[0] == validated_at
+        # Explicit operator validation still records its inspection time.
+        service.local.validate(memory_id)
+        assert conn.execute('SELECT validated_at FROM memories').fetchone()[0] == '2040-01-01T00:00:00+00:00'
         source.write_text("Changed release gate instructions\n")
         conn.execute("PRAGMA query_only = ON")
         context = service.select_context("release gate", path=root)

@@ -138,6 +138,9 @@
 
 ### Fixed
 
+- Preserve structured Codex `FileChange` observations for completed edits, additions, deletions and moves. Reuse them for source-checked Python locations without parsing shell text or counting extra tool/model calls; failed and malformed changes cannot seed memory.
+- Publish scoped evaluation refreshes using the same canonical material revision as the backend, so unchanged recordings can expose repaired decoder and derived facts. Bulk memory validation avoids rewriting unchanged state, preserving quiet publications and read-time freshness checks.
+
 - Retain snapshot predecessors by explicit publication lineage instead of filesystem timestamps. Metadata-preserving macOS clones no longer keep an older released generation or discard the immediate predecessor. Older manifests upgrade atomically without rewriting evidence; ambiguous old predecessors remain until the next publication.
 
 - Let slow History scans finish across polling intervals and prevent published metadata from requeuing unchanged native sessions.
@@ -438,6 +441,8 @@
 ## 0.9.7 (2026-08-11)
 
 ### Changed
+
+- Advance the native Codex decoder to 9. Refresh reparses available Codex sources once; other provider checkpoints, canonical schema 73, History schema 4 and API 15 remain unchanged.
 
 - Quality scores now normalize only across dimensions backed by observed evidence, expose coverage explicitly, and withhold low-coverage scores instead of rewarding or penalizing missing telemetry as zero.
 - Consolidated durable architecture, MCP execution, and review contracts in the public contribution guide; removed completed implementation notes; and rewrote the public telemetry schema around current normalization and capability ownership.
