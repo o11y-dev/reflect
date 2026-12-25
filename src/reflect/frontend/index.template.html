@@ -392,10 +392,10 @@
 <div class="tab-panel" id="tab-impact" role="tabpanel" aria-labelledby="tab-button-impact" hidden>
   <section class="panel product-section" id="inferred-impact" hidden></section>
   <div class="product-hero view-intro">
-    <div><h2>Impact</h2><p>Check whether later, comparable tasks support a workflow improvement.</p><p class="view-scope">Each comparison uses its recorded task cohorts. Expand a row to see eligibility and evidence.</p></div>
-    <div class="product-count" id="measurement-count">0<small>impact checks</small></div>
+    <div><h2>Impact</h2><p>See whether a reviewed procedure makes repeated tasks faster or cheaper while preserving correctness.</p><p class="view-scope">Controlled tests compare the same tasks with and without guidance. Workflow comparisons use their recorded task cohorts. Missing checks or usage stay unknown.</p></div>
+    <div class="product-count" id="measurement-count">0<small>workflow checks</small></div>
   </div>
-  <section class="panel product-section"><h3 class="product-section-title">Controlled evaluations</h3><div id="impact-controlled-evaluations"><p class="product-section-copy">Open the local dashboard to inspect controlled task comparisons.</p></div></section>
+  <section class="panel product-section"><h3 class="product-section-title">Controlled evaluations</h3><p class="product-section-copy">Test one repeated engineering task. Inspect independent acceptance, time, priced usage and preparation costs before keeping the procedure.</p><div id="impact-controlled-evaluations"><p class="product-section-copy">Open the local dashboard to inspect saved tests and their supporting evidence.</p></div></section>
   <section class="panel product-section"><h3 class="product-section-title">AI diagnosis</h3><div id="impact-ai-diagnostics"><p class="product-section-copy">Open the local dashboard to inspect recorded AI hypotheses and proposed skill decisions.</p></div></section>
   <details class="impact-help"><summary>How comparisons work</summary><div class="impact-explainer" aria-label="How impact checks work">
     <div class="impact-step"><strong>1. Install</strong><span>Review the exact workflow, then explicitly install its versioned skill.</span></div>
@@ -410,7 +410,7 @@
 <div class="tab-panel" id="tab-inbox" role="tabpanel" aria-labelledby="tab-button-inbox" hidden>
   <section class="panel product-section" id="inferred-inbox" hidden></section>
   <div class="product-hero view-intro">
-    <div><h2>Inbox</h2><p>Inspect findings and repeated behavior before choosing a workflow.</p><p class="view-scope"><span id="inbox-analysis-window">Analysis window not supplied by this report.</span> Retained evidence may include older sessions.</p></div>
+    <div><h2>Inbox</h2><p>Find repeated failures and effort worth investigating. Inspect the source before choosing a change.</p><p class="view-scope"><span id="inbox-analysis-window">Analysis window not supplied by this report.</span> Retained evidence may include older sessions.</p></div>
     <div class="product-count" id="inbox-signal-count">0<small>needs attention</small></div>
   </div>
   <div class="inbox-view-switch" role="tablist" aria-label="Inbox evidence views">
@@ -439,7 +439,7 @@
 <div class="tab-panel" id="tab-workflows" role="tabpanel" aria-labelledby="tab-button-workflows" hidden>
   <section class="panel product-section" id="inferred-workflows" hidden></section>
   <div class="product-hero view-intro">
-    <div><h2>Workflows</h2><p>Choose a useful procedure, inspect the changes, and enable it for one project.</p><p class="view-scope">Each workflow shows the tasks that support it.</p></div>
+    <div><h2>Workflows</h2><p>Make a recurring engineering task easier to repeat. Review the evidence and exact project changes before enabling a procedure.</p><p class="view-scope">Each workflow shows the tasks that support it.</p></div>
     <div class="product-count" id="workflow-total-count">0<small>workflow contracts</small></div>
   </div>
   <section class="panel product-section" id="workflow-candidates-section">
@@ -457,7 +457,7 @@
 <!-- ════════════════════ SKILL REGISTRY ════════════════════ -->
 <div class="tab-panel" id="tab-skills" role="tabpanel" aria-labelledby="tab-button-skills" hidden>
   <div class="product-hero view-intro">
-    <div><h2>Skills</h2><p>Review suggestions and track the skills you use.</p></div>
+    <div><h2>Skills</h2><p>Review the evidence, choose an exact procedure version, and reuse it on future tasks.</p></div>
     <div class="skill-heading-actions">
       <button type="button" class="ledger-button primary" id="skill-discovery-toggle" aria-controls="skill-discovery-form" aria-expanded="false" hidden>Discover skills</button>
       <div class="product-count" id="skill-count">0<small>registry entries</small></div>

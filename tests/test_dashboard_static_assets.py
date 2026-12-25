@@ -570,6 +570,17 @@ def test_dashboard_report_copy_matches_canonical_asset():
     assert source.read_text(encoding="utf-8") == render_dashboard()
 
 
+def test_browser_request_versions_are_generated_from_the_backend_contract(tmp_path, monkeypatch):
+    render = runpy.run_path(REPO_ROOT / 'scripts/build_dashboard.py')['render_dashboard']
+    backend = tmp_path / 'src/reflect/backend_client.py'
+    backend.parent.mkdir(parents=True)
+    backend.write_text('API_VERSION = 481\n')
+    monkeypatch.setitem(render.__globals__, 'REPO_ROOT', tmp_path)
+    html = render()
+    versions = set(re.findall(r"'X-Reflect-API-Version'\s*:\s*'(\d+)'", html))
+    assert versions == {'481'}
+
+
 @pytest.mark.parametrize("path", DASHBOARD_HTML_FILES)
 def test_dashboard_workflows_and_skills_use_evidence_tables(path: Path):
     text = path.read_text(encoding="utf-8")

@@ -331,15 +331,17 @@ def pilot():
 @click.option('--output', required=True, type=click.Path(path_type=Path))
 @click.option('--source-root', required=True, type=click.Path(exists=True, path_type=Path))
 @click.option('--model', default='gpt-6.1-sol', show_default=True)
+@click.option('--authentication', type=click.Choice(['current', 'openai_api_key']),
+              default='current', show_default=True)
 @click.option('--db-path', type=click.Path(path_type=Path))
 @click.option('--timeout', type=click.FloatRange(min=0, min_open=True, max=1800), default=180)
 @_errors
-def prepare_pilot(output, source_root, model, db_path, timeout):
+def prepare_pilot(output, source_root, model, authentication, db_path, timeout):
     database = (db_path or output.with_name(output.name + '.db')).expanduser().resolve()
     backend.prepare_scoped_evaluation(database)
     echo_json(backend.request(database, 'POST', '/api/evaluation-pilots', body={
         'root': str(output.resolve()), 'source_root': str(source_root.resolve()), 'model': model,
-        'timeout_seconds': timeout, 'max_invocations': 10}))
+        'timeout_seconds': timeout, 'max_invocations': 10, 'authentication': authentication}))
 
 
 @pilot.command('collect')

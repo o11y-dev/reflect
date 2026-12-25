@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from reflect.backend_client import API_VERSION
+
 
 def run_rendering(scenario):
     node = shutil.which('node')
@@ -15,6 +17,7 @@ def run_rendering(scenario):
     rendering = source[source.index('  function getEventNodeColor('):source.index('  function pickTelemetryMoments(')]
     normalization = source[source.index('  function parseEventTs('):source.index('  function telemetryMatchBeat(')]
     demo = Path('src/reflect/frontend/js_demo.js').read_text().split('function setupDemoNavigation(')[0]
+    demo = demo.replace('{{ reflect_api_version }}', str(API_VERSION))
     normalization += '\n' + demo
     for name in ('roughTokenCount', 'getEstimatedSessionTokens', 'wantsReader'):
         start = source.find(f'  function {name}(')
@@ -24,13 +27,14 @@ def run_rendering(scenario):
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const input = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const apiVersion = String(input.apiVersion);
 const context = {escHtml:String,fmt:String,fmtDur:v=>`${v}ms`,fmtRelTime:v=>`${v}ms`,fmtTokenShort:String,
   EVENT_COLORS:{prompt:'orange',response:'gray',tool_call:'orange'},
   highlightConversationText:String,conversationSearchText:event=>event.preview||''};
 vm.createContext(context);
 vm.runInContext(input.source,context);
 """ + scenario
-    result = subprocess.run([node, '-e', script], input=json.dumps({'source': rendering+'\n'+normalization}),
+    result = subprocess.run([node, '-e', script], input=json.dumps({'source': rendering+'\n'+normalization, 'apiVersion': API_VERSION}),
                             text=True, capture_output=True, timeout=10)
     assert result.returncode == 0, result.stderr or result.stdout
 
@@ -106,7 +110,7 @@ def test_local_browser_requests_declare_the_api_contract_without_changing_other_
 context.window = {location:{origin:'http://localhost'}};
 context.fetch = (url,options)=>({url,options});
 const local = context.reportReadResponse('http://localhost/api/data',{headers:{Accept:'application/json'},method:'GET'});
-assert.equal(local.options.headers['X-Reflect-API-Version'],'14');
+assert.equal(local.options.headers['X-Reflect-API-Version'],apiVersion);
 assert.equal(local.options.headers.Accept,'application/json');
 assert.equal(local.options.method,'GET');
 const external = context.reportReadResponse('https://example.com/report.json',{headers:{Accept:'application/json'}});

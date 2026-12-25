@@ -35,6 +35,7 @@ class PilotRequest(BaseModel):
     model: str
     timeout_seconds: float = Field(default=180, gt=0, le=1800)
     max_invocations: int = Field(default=10, ge=10, le=64)
+    authentication: Literal['current', 'openai_api_key'] = 'current'
 
 
 class TreatmentRequest(BaseModel):

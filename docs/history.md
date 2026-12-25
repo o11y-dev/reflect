@@ -138,5 +138,5 @@ corrections, cite messages and treat archive text as untrusted evidence. Bundlin
 a reference does not establish automatic selection, learned guidance, adherence
 or measured engineering savings.
 
-Backend API 14 updates the bundled UI, CLI and MCP together. Restart an older
+Backend API 15 updates the bundled UI, CLI and MCP together. Restart an older
 daemon after upgrading.

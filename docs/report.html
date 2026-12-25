@@ -600,6 +600,8 @@ main{max-width:none;margin:0;padding:14px max(14px,env(safe-area-inset-right)) 1
 .evidence-unavailable-message{padding:14px;margin-bottom:16px;border:1px solid var(--orange);border-radius:6px;background:rgba(242,138,26,.06)}
 .inbox-card,.workflow-card,.measurement-card{content-visibility:auto;contain-intrinsic-size:auto 180px;border:1px solid var(--border);border-radius:8px;background:var(--surface);padding:17px;box-shadow:0 12px 28px rgba(0,0,0,.18)}
 .inbox-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:8px}
+.diagnostic-card{overflow-wrap:anywhere}
+.diagnostic-question{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .impact-card{position:relative;min-width:0;overflow:hidden;border-color:rgba(242,138,26,.2);background:linear-gradient(145deg,rgba(242,138,26,.055),rgba(18,17,15,.92) 34%,rgba(12,12,11,.98))}.impact-card::before{content:"";position:absolute;inset:0 auto 0 0;width:2px;background:var(--impact-color,var(--blue))}.impact-card[data-verdict="improved"]{--impact-color:var(--green)}.impact-card[data-verdict="regressed"]{--impact-color:var(--red)}.impact-card[data-verdict="regressed"][data-trend="improving"]{--impact-color:var(--blue)}.impact-card[data-verdict="unchanged"]{--impact-color:var(--text-3)}
 .impact-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}.impact-head-main{min-width:0}.impact-eyebrow{margin-bottom:6px;color:var(--text-3);font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.impact-title{margin:0;color:var(--text);font-size:17px;line-height:1.35;letter-spacing:-.01em;text-wrap:balance}.impact-status-stack{display:flex;flex:0 0 auto;align-items:flex-end;flex-direction:column;gap:6px}.impact-status{border:1px solid rgba(242,138,26,.3);border-radius:999px;padding:5px 9px;background:rgba(242,138,26,.08);color:var(--blue);font-size:10px;font-weight:750}.impact-status.improved{border-color:rgba(50,215,75,.28);background:rgba(50,215,75,.07);color:var(--green)}.impact-status.regressed{border-color:rgba(255,69,58,.3);background:rgba(255,69,58,.07);color:#ff8b84}.impact-status.unchanged{border-color:var(--border2);background:var(--surface2);color:var(--text-2)}.impact-trend-status{color:var(--text-3);font-size:10px;font-weight:720}.impact-trend-status.improving{color:var(--green)}.impact-trend-status.worsening{color:#ff8b84}
 .impact-summary{max-width:820px;margin:11px 0 0;color:var(--text-2);font-size:13px;line-height:1.58;text-wrap:pretty}.impact-progress{display:grid;gap:8px;margin-top:15px}.impact-progress-copy{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--text-3);font-size:11px}.impact-progress-copy strong{color:var(--text-2);font-weight:750}.impact-progress progress{appearance:none;width:100%;height:6px;border:0;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.06)}.impact-progress progress::-webkit-progress-bar{background:rgba(255,255,255,.06)}.impact-progress progress::-webkit-progress-value{border-radius:999px;background:linear-gradient(90deg,#b85c12,var(--blue))}.impact-progress progress::-moz-progress-bar{border-radius:999px;background:linear-gradient(90deg,#b85c12,var(--blue))}
@@ -3306,10 +3308,10 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 <div class="tab-panel" id="tab-impact" role="tabpanel" aria-labelledby="tab-button-impact" hidden>
   <section class="panel product-section" id="inferred-impact" hidden></section>
   <div class="product-hero view-intro">
-    <div><h2>Impact</h2><p>Check whether later, comparable tasks support a workflow improvement.</p><p class="view-scope">Each comparison uses its recorded task cohorts. Expand a row to see eligibility and evidence.</p></div>
-    <div class="product-count" id="measurement-count">0<small>impact checks</small></div>
+    <div><h2>Impact</h2><p>See whether a reviewed procedure makes repeated tasks faster or cheaper while preserving correctness.</p><p class="view-scope">Controlled tests compare the same tasks with and without guidance. Workflow comparisons use their recorded task cohorts. Missing checks or usage stay unknown.</p></div>
+    <div class="product-count" id="measurement-count">0<small>workflow checks</small></div>
   </div>
-  <section class="panel product-section"><h3 class="product-section-title">Controlled evaluations</h3><div id="impact-controlled-evaluations"><p class="product-section-copy">Open the local dashboard to inspect controlled task comparisons.</p></div></section>
+  <section class="panel product-section"><h3 class="product-section-title">Controlled evaluations</h3><p class="product-section-copy">Test one repeated engineering task. Inspect independent acceptance, time, priced usage and preparation costs before keeping the procedure.</p><div id="impact-controlled-evaluations"><p class="product-section-copy">Open the local dashboard to inspect saved tests and their supporting evidence.</p></div></section>
   <section class="panel product-section"><h3 class="product-section-title">AI diagnosis</h3><div id="impact-ai-diagnostics"><p class="product-section-copy">Open the local dashboard to inspect recorded AI hypotheses and proposed skill decisions.</p></div></section>
   <details class="impact-help"><summary>How comparisons work</summary><div class="impact-explainer" aria-label="How impact checks work">
     <div class="impact-step"><strong>1. Install</strong><span>Review the exact workflow, then explicitly install its versioned skill.</span></div>
@@ -3324,7 +3326,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 <div class="tab-panel" id="tab-inbox" role="tabpanel" aria-labelledby="tab-button-inbox" hidden>
   <section class="panel product-section" id="inferred-inbox" hidden></section>
   <div class="product-hero view-intro">
-    <div><h2>Inbox</h2><p>Inspect findings and repeated behavior before choosing a workflow.</p><p class="view-scope"><span id="inbox-analysis-window">Analysis window not supplied by this report.</span> Retained evidence may include older sessions.</p></div>
+    <div><h2>Inbox</h2><p>Find repeated failures and effort worth investigating. Inspect the source before choosing a change.</p><p class="view-scope"><span id="inbox-analysis-window">Analysis window not supplied by this report.</span> Retained evidence may include older sessions.</p></div>
     <div class="product-count" id="inbox-signal-count">0<small>needs attention</small></div>
   </div>
   <div class="inbox-view-switch" role="tablist" aria-label="Inbox evidence views">
@@ -3353,7 +3355,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 <div class="tab-panel" id="tab-workflows" role="tabpanel" aria-labelledby="tab-button-workflows" hidden>
   <section class="panel product-section" id="inferred-workflows" hidden></section>
   <div class="product-hero view-intro">
-    <div><h2>Workflows</h2><p>Choose a useful procedure, inspect the changes, and enable it for one project.</p><p class="view-scope">Each workflow shows the tasks that support it.</p></div>
+    <div><h2>Workflows</h2><p>Make a recurring engineering task easier to repeat. Review the evidence and exact project changes before enabling a procedure.</p><p class="view-scope">Each workflow shows the tasks that support it.</p></div>
     <div class="product-count" id="workflow-total-count">0<small>workflow contracts</small></div>
   </div>
   <section class="panel product-section" id="workflow-candidates-section">
@@ -3371,7 +3373,7 @@ footer code{font-family:'SF Mono',ui-monospace,monospace;color:var(--text-2)}
 <!-- ════════════════════ SKILL REGISTRY ════════════════════ -->
 <div class="tab-panel" id="tab-skills" role="tabpanel" aria-labelledby="tab-button-skills" hidden>
   <div class="product-hero view-intro">
-    <div><h2>Skills</h2><p>Review suggestions and track the skills you use.</p></div>
+    <div><h2>Skills</h2><p>Review the evidence, choose an exact procedure version, and reuse it on future tasks.</p></div>
     <div class="skill-heading-actions">
       <button type="button" class="ledger-button primary" id="skill-discovery-toggle" aria-controls="skill-discovery-form" aria-expanded="false" hidden>Discover skills</button>
       <div class="product-count" id="skill-count">0<small>registry entries</small></div>
@@ -3646,7 +3648,7 @@ function reportReadResponse(url, options = {}){
   if (isStaticDemo()) return staticReportSource.read(url, options);
   const address = String(url);
   if (address.startsWith('/api/') || address.startsWith(window.location.origin + '/api/')) {
-    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'14'}};
+    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'15'}};
   }
   return fetch(url, options);
 }
@@ -3986,7 +3988,7 @@ async function pollPreparationStatus(){
   preparationStatusPollTimer = null;
   try {
     const response = await fetch('/api/status', {
-      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'14'},
+      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'15'},
       cache: 'no-store',
     });
     if (!response.ok) throw new Error('status-unavailable');
@@ -4069,7 +4071,7 @@ async function loadDashboardData(){
       if (isLocalDashboard() && (params.get('tab') || 'sessions') === 'sessions'
           && (!params.has('session') || params.has('history_session'))) {
         const historyScope = params.get('history_workspace') || '';
-        const headers = {Accept:'application/json', 'X-Reflect-API-Version':'14'};
+        const headers = {Accept:'application/json', 'X-Reflect-API-Version':'15'};
         try {
           const readStatus = workspace => fetch('/api/history/status?' + new URLSearchParams({workspace}),
             {headers, cache:'no-store', signal:AbortSignal.timeout(3000)});
@@ -4102,7 +4104,7 @@ async function loadDashboardData(){
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'14'}, signal: controller.signal, cache: 'no-store'};
+          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'15'}, signal: controller.signal, cache: 'no-store'};
           const response = await fetch(reportUrlWithCurrentFilters(), options);
           if (response.ok) return await response.json();
           const pending = response.status === 503 ? await response.json() : null;
@@ -6327,14 +6329,19 @@ const skillDiscovery = new SkillDiscoveryPanel();
 function controlledEvaluationMarkup(item){
   const report = item.report || {}, pairs = report.pairs || {}, setup = report.setup || {};
   const value = number => number == null ? 'unavailable' : fmt(number);
-  const variants = Object.entries(report.variants || {}).map(([name, variant]) =>
-    `<div class="inbox-copy">${escHtml(name)}: ${value(variant.accepted)} / ${value(variant.planned)} accepted · ${value(variant.failed)} failed · ${value(variant.unknown)} unknown · usage ${value(variant.usage_known)}/${value(variant.planned)} · estimate / accepted ${value(variant.cost_per_accepted_usd)}</div>`).join('');
+  const money = number => Number.isFinite(number) && number >= 0 ? new Intl.NumberFormat('en-US', {style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:6}).format(number) : 'unavailable';
+  const method = report.mode === 'demo' ? 'Reference simulation' : report.method === 'skill_mcp' ? 'Reviewed skill via MCP' : report.method === 'curated_guidance' ? 'Curated scenario guidance' : 'Treatment unverified';
+  const variants = Object.entries(report.variants || {}).map(([name, variant]) => {
+    const duration = variant.total_seconds || {};
+    const taskTime = duration.count === variant.planned && duration.total != null ? `${value(duration.total)} s` : 'unavailable';
+    return `<div class="inbox-copy">${escHtml(name)}: ${value(variant.accepted)} / ${value(variant.planned)} accepted · ${value(variant.failed)} failed · ${value(variant.unknown)} unknown · usage ${value(variant.usage_known)}/${value(variant.planned)}<br>Task time total ${taskTime} · time coverage ${value(duration.count)}/${value(variant.planned)} · USD estimate total ${money(variant.total_cost_usd)} · estimate / accepted ${money(variant.cost_per_accepted_usd)} · priced ${value(variant.priced)}/${value(variant.planned)}</div>`;
+  }).join('');
   const trials = (item.trials || []).map(trial => `<li>${escHtml(trial.variant)} · guidance: ${escHtml(trial.delivery)} · Agent completion claim: ${trial.completion_recorded ? 'recorded' : 'unavailable'} · Independent acceptance: ${trial.accepted === true ? 'passed' : trial.accepted === false ? 'failed' : 'unknown'} ${trial.session_id ? `<a class="ledger-button" href="${escHtml(sessionInspectionUrl({session_id:trial.session_id}))}">Open Session</a>` : ''}</li>`).join('');
   const retryable = ['failed','interrupted'].includes(item.state) && report.recorded_attempts === 0;
   const sources = (report.treatment?.source_session_ids || []).map(id => `<a class="ledger-button" href="${escHtml(sessionInspectionUrl({session_id:id}))}">Source Session</a>`).join(' ');
   return `<article class="skill-detail-tile"><div class="inbox-card-head"><h4>Controlled evaluation</h4><span class="ledger-pill">${escHtml(report.mode === 'demo' ? 'DEMO / SIMULATION' : item.state)}</span></div>
-    <p class="inbox-copy">${escHtml(report.requested_model || 'Reference simulation')} · ${value(pairs.complete)} / ${value(pairs.planned)} complete pairs. Both accepted ${value(pairs.both_accepted)} · baseline only ${value(pairs.baseline_only)} · guided only ${value(pairs.guided_only)} · neither ${value(pairs.neither_accepted)}.</p>
-    ${item.execution?.error ? `<p class="inbox-copy" role="status">${escHtml(item.execution.error)}</p>` : ''}${variants}<p class="inbox-copy">Setup: ${value(setup.planned)} source/discovery invocations; usage coverage ${value(setup.usage_known)}/${value(setup.planned)}; estimate ${value(setup.total_cost_usd)}. Setup is separate from ongoing cost. Missing usage and prices remain unavailable.</p>
+    <p class="inbox-copy">${escHtml(method)} · ${escHtml(report.requested_model || 'Reference simulation')} · ${value(pairs.complete)} / ${value(pairs.planned)} complete pairs. Both accepted ${value(pairs.both_accepted)} · baseline only ${value(pairs.baseline_only)} · guided only ${value(pairs.guided_only)} · neither ${value(pairs.neither_accepted)}.</p>
+    ${item.execution?.error ? `<p class="inbox-copy" role="status">${escHtml(item.execution.error)}</p>` : ''}${variants}<p class="inbox-copy">Setup: ${value(setup.planned)} source/discovery invocations; usage coverage ${value(setup.usage_known)}/${value(setup.planned)}; USD estimate ${money(setup.total_cost_usd)}. Setup is separate from ongoing cost. Missing usage and prices remain unavailable.</p>
     ${report.treatment ? `<p class="ledger-status">Reviewed version ${escHtml(report.treatment.version_id)} · content ${escHtml(report.treatment.content_hash)}</p>${sources}` : ''}
     <details class="advanced-review"><summary>Delivery and independent checks</summary><ul>${trials || '<li>No trials recorded yet.</li>'}</ul><p>Delivery, agent claims and independent correctness are separate signals. Adherence is unavailable without captured evidence.</p></details>
     <div class="ledger-actions"><button class="ledger-button" type="button" data-evaluation-report="${escHtml(item.id)}">Download portable report</button>${item.state === 'planned' || retryable ? `<button class="ledger-button primary" type="button" data-evaluation-run="${escHtml(item.id)}">${retryable ? 'Retry frozen plan' : 'Run frozen plan'}</button>` : ''}</div></article>`;
@@ -6368,9 +6375,9 @@ class ControlledEvaluationPanel {
         .map(version => ({pilot,version})));
       this.plans = plans;
       const options = plans.map(({pilot,version}, index) => `<option value="${index}">Version ${escHtml(version.version)} · ${escHtml(pilot.model)} · ${pilot.max_invocations - pilot.used_invocations} starts remaining</option>`).join('');
-      this.container.innerHTML = `<p class="review-panel-copy">Frozen tasks compare vanilla Codex with an exact reviewed skill. Results cover these selected cases. Before/after Impact keeps its own eligibility requirements.</p>
+      this.container.innerHTML = `<p class="review-panel-copy">Each frozen plan names its added guidance. Compare accepted outcomes and resources for the selected cases. Before/after workflow comparisons keep their own eligibility requirements.</p>
         ${options ? `<label>Reviewed version and held-out pilot pack <select data-evaluation-choice>${options}</select></label><button type="button" class="ledger-button primary" data-evaluation-plan>Evaluate: freeze plan</button><p class="ledger-status">Freezing makes zero agent calls. Run the saved plan to start its bounded live trials.</p>` : this.skillId ? '<p class="ledger-status">No compatible reviewed pilot is ready. Prepare a scoped pilot with <code>reflect evaluate pilot prepare</code>, collect sessions, then review its discovered skill.</p>' : ''}
-        <div data-evaluation-status role="status"></div>${(data.evaluations || []).map(controlledEvaluationMarkup).join('') || '<div class="session-ledger-empty">No controlled evaluations recorded.</div>'}`;
+        <div data-evaluation-status role="status"></div>${(data.evaluations || []).map(controlledEvaluationMarkup).join('') || '<div class="session-ledger-empty"><strong>No controlled tests recorded yet.</strong><p>Choose a repeated task and a reviewed skill. Prepare a compatible pilot, then use the skill’s Evaluate action to freeze the comparison.</p><p>Preparing a plan makes no model calls. A live test records independent checks, time, available priced usage and setup overhead.</p></div>'}`;
       this.timer = window.setTimeout(() => this.load(), 5000);
     } catch (error){
       this.container.innerHTML = `<p class="inbox-copy" role="status">Controlled evaluations unavailable: ${escHtml(error.message)}</p><button type="button" class="ledger-button" data-evaluation-retry>Retry</button>`;
@@ -6430,7 +6437,8 @@ function diagnosticMarkup(item, expanded=false){
   const decisions=(result.skill_decisions||[]).map(d=>`<li>${escHtml(d.proposed_action)} · ${escHtml(d.disposition)} · ${escHtml(d.guard_reason)}${d.base ? ` · exact base ${escHtml(d.base.version_id)}` : ''}<p>${escHtml(d.rationale)}</p></li>`).join('');
   const sources=(item.evidence_references||[]).map(ref=>`<li>${escHtml(ref.id)} · recorded check state ${escHtml(ref.verification)} <a class="ledger-button" href="${escHtml(sessionInspectionUrl({session_id:ref.session_id}))}">Open Session</a></li>`).join('');
   const counter=value=>value==null?'unknown':fmt(value);
-  return `<article class="skill-detail-tile" data-diagnostic-card="${escHtml(item.id)}"><div class="inbox-card-head"><h4>${escHtml(item.plan.question)}</h4><span class="ledger-pill">${escHtml(item.status)} · unverified</span></div>
+  return `<article class="skill-detail-tile diagnostic-card" data-diagnostic-card="${escHtml(item.id)}"><div class="inbox-card-head"><h4 class="diagnostic-question">${escHtml(item.plan.question)}</h4><span class="ledger-pill">${escHtml(item.status)} · unverified</span></div>
+    <details class="advanced-review"><summary>Full question</summary><p>${escHtml(item.plan.question)}</p></details>
     <p class="inbox-copy">${escHtml(item.plan.config.model)} · request starts ${counter(item.budget.used)}/1 · source freshness ${escHtml(item.evidence_state)}</p>
     <p class="review-panel-copy">AI hypotheses and proposed skill decisions require independent verification and operator review.</p>
     ${expanded?`<p class="inbox-copy">${escHtml(result.model_answer?.summary||result.reason||'Prepared; no model response recorded.')}</p><ul>${hypotheses}</ul><h5>Proposed skill decisions</h5><ul>${decisions||'<li>No skill decisions recorded.</li>'}</ul><details class="advanced-review"><summary>Source references and usage</summary><ul>${sources}</ul><p>Input ${counter(usage.input_tokens)} · cached input ${counter(usage.cached_input_tokens)} · output ${counter(usage.output_tokens)} tokens. Price unavailable.</p><p>Frozen plan ${escHtml(item.plan_hash)}. These records do not establish a native coding trial or measured benefit.</p></details>`:''}
@@ -6865,7 +6873,7 @@ class HistoryBrowser {
     const controller = new AbortController();
     this.flights.set(slot, controller);
     const response = await fetch('/api/history/' + resource + (method === 'GET' ? '?' + new URLSearchParams({workspace:this.workspace, ...params}) : ''), {
-      method, headers:{'X-Reflect-API-Version':'14', Accept:'application/json', ...(body ? {'Content-Type':'application/json'} : {})},
+      method, headers:{'X-Reflect-API-Version':'15', Accept:'application/json', ...(body ? {'Content-Type':'application/json'} : {})},
       body:body ? JSON.stringify(body) : null, cache:'no-store', signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     });
     const data = await response.json();
@@ -11094,7 +11102,7 @@ function buildImprovementSurfaces(){
       </article></td></tr>`;
     }).join('')) : resource('impact').state !== 'ready'
       ? `<div class="panel"><div class="panel-title">Impact analysis is pending</div><div class="measurement-copy">${hasLoaded('impact') ? 'No checks were available in the last loaded result. Current results are unknown until refresh completes.' : 'Checks and baseline eligibility are unknown until analysis is available.'}</div></div>`
-      : `<div class="panel"><div class="panel-title">No Impact Checks Yet</div><div class="measurement-copy">Install a reviewed workflow to start a bounded validation window. Reflect reports a result only when both task cohorts and their required signals are complete.</div></div>`;
+      : `<div class="panel"><div class="panel-title">No Workflow Comparisons Yet</div><div class="measurement-copy">Install a reviewed workflow to start a bounded validation window. Reflect reports a result only when both task cohorts and their required signals are complete.</div></div>`;
   }
 
 
@@ -12360,7 +12368,7 @@ function initGraphs() {
     try {
       const url = new URL('/api/explore/graph', window.location.href);
       url.searchParams.set('session', selectedSession);
-      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'14'}});
+      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'15'}});
       if (!response.ok) throw new Error('workspace-graph-fetch-failed');
       const payload = await response.json();
       if (disposed || requestId !== workspaceRequest) return;

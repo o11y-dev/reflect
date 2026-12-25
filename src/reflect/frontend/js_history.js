@@ -23,7 +23,7 @@ class HistoryBrowser {
     const controller = new AbortController();
     this.flights.set(slot, controller);
     const response = await fetch('/api/history/' + resource + (method === 'GET' ? '?' + new URLSearchParams({workspace:this.workspace, ...params}) : ''), {
-      method, headers:{'X-Reflect-API-Version':'14', Accept:'application/json', ...(body ? {'Content-Type':'application/json'} : {})},
+      method, headers:{'X-Reflect-API-Version':'{{ reflect_api_version }}', Accept:'application/json', ...(body ? {'Content-Type':'application/json'} : {})},
       body:body ? JSON.stringify(body) : null, cache:'no-store', signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     });
     const data = await response.json();

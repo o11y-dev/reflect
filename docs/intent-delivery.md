@@ -1,6 +1,6 @@
 # Task interpretation and delivery
 
-Use the Delivery tab with a checkout root. This version uses backend API 13. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect.
+Use the Delivery tab with a checkout root. This version uses backend API 15. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect.
 
 ## Start with local Git
 

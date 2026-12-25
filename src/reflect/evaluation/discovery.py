@@ -9,7 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from reflect.evaluation.agents import usage_from_codex
+from reflect.evaluation.agents import (
+    codex_authentication_configuration,
+    codex_child_environment,
+    usage_from_codex,
+)
 from reflect.evaluation.models import AcquisitionReceipt, EvaluationUsage, content_hash
 from reflect.evaluation.process import EvaluationProcess
 from reflect.store.evaluations import EvaluationIndex
@@ -25,6 +29,8 @@ class DiscoveryInvocation:
         timeout_seconds: float = 180,
         receipt_id: str | None = None,
         before_invocation=None,
+        authentication: str | None = None,
+        api_endpoint: str | None = None,
     ):
         self.index = index
         self.receipt_id = receipt_id or "discovery_" + uuid4().hex
@@ -36,6 +42,7 @@ class DiscoveryInvocation:
         self.before_invocation = before_invocation
         self.requested_model = requested_model
         self.timeout_seconds = timeout_seconds
+        self.agent_configuration = codex_authentication_configuration(authentication, api_endpoint)
         self.receipt: AcquisitionReceipt | None = None
 
     def run(
@@ -49,6 +56,11 @@ class DiscoveryInvocation:
         output_format: str,
         expected_model_label: str | None = None,
     ):
+        if self.agent_configuration.get('authentication') == 'openai_api_key' and (
+            not bounded or output_format != 'codex_jsonl'
+        ):
+            raise ValueError('API-key authentication requires a bounded native Codex invocation')
+        env = codex_child_environment(self.agent_configuration)
         self.index.migrate()
         self.directory.mkdir(parents=True, mode=0o700)
         (self.directory / "prompt.txt").write_text(prompt, encoding="utf-8")
@@ -73,6 +85,7 @@ class DiscoveryInvocation:
                     "timeout_seconds": self.timeout_seconds,
                     "output_format": output_format,
                     "expected_model_label": expected_model_label,
+                    "authentication": self.agent_configuration,
                 }
             ),
         )
@@ -86,7 +99,7 @@ class DiscoveryInvocation:
             if bounded:
                 outcome = EvaluationProcess(
                     self.directory, timeout_seconds=self.timeout_seconds
-                ).run(command, cwd=cwd, prompt=prompt)
+                ).run(command, cwd=cwd, prompt=prompt, env=env)
                 capture_failed = outcome.capture_failed
                 stdout = self.directory / "stdout.log"
                 stderr = self.directory / "stderr.log"
@@ -117,6 +130,7 @@ class DiscoveryInvocation:
                     timeout=self.timeout_seconds,
                     check=False,
                     cwd=cwd,
+                    env=env,
                 )
                 receipt.status = "completed" if result.returncode == 0 else "failed"
                 (self.directory / "stdout.log").write_text(result.stdout, encoding="utf-8")

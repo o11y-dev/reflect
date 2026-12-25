@@ -315,7 +315,7 @@ def test_cursor_auto_authoring_preserves_evidence_and_review_gates(evidence_serv
     elif response == 'wrong_model':
         events[0]['model'] = 'Different'
 
-    def fake_process(process, argv, *, cwd, prompt):
+    def fake_process(process, argv, *, cwd, prompt, env):
         assert cwd == repo
         assert argv[-2:] == ['--model', 'auto']
         assert argv[argv.index('--mode') + 1] == 'ask'

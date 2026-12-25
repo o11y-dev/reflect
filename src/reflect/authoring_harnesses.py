@@ -47,10 +47,21 @@ def _cursor_model_label(binary: str, model: str) -> str:
 
 
 def build_authoring_command(
-    capability: AgentCapability, model: str | None, *, reasoning_effort: str = 'low'
+    capability: AgentCapability, model: str | None, *, reasoning_effort: str = 'low',
+    authentication: str | None = None, api_endpoint: str | None = None,
 ) -> AuthoringCommand:
     if capability.skill_cli is None:
         raise ValueError('This agent does not support skill authoring')
+    if (authentication not in (None, 'current') or api_endpoint is not None) and capability.skill_cli_output != 'codex_jsonl':
+        raise ValueError('Explicit API-key authentication is supported only for Codex authoring')
+    if authentication == 'openai_api_key' and model is None:
+        raise ValueError('API-key authoring requires an explicit Codex model')
+    if capability.skill_cli_output == 'codex_jsonl':
+        from reflect.evaluation.agents import codex_authentication_configuration
+
+        configuration = codex_authentication_configuration(authentication, api_endpoint)
+        authentication = configuration.get('authentication')
+        api_endpoint = configuration.get('api_base_url')
     command = [capability.skill_cli, *capability.skill_cli_flags]
     if model is None:
         return AuthoringCommand(tuple(command))
@@ -59,7 +70,8 @@ def build_authoring_command(
     if capability.skill_cli_output == 'codex_jsonl':
         from reflect.evaluation.agents import CodexAgent
 
-        command = CodexAgent(model, executable=capability.skill_cli).spec.command
+        command = CodexAgent(model, executable=capability.skill_cli,
+                             authentication=authentication, api_endpoint=api_endpoint).spec.command
         command[command.index('workspace-write')] = 'read-only'
         command.extend(['--config', f'model_reasoning_effort="{reasoning_effort}"'])
     elif capability.skill_cli_output == 'cursor_jsonl':

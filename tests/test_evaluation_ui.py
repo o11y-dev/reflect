@@ -31,6 +31,16 @@ const failed = {id:'saved',state:'failed',execution:{state:'failed',error:'Apply
 const retry = context.controlledEvaluationMarkup(failed);
 assert.match(retry,/Apply exact reviewed skill/); assert.match(retry,/Retry frozen plan/);
 assert.doesNotMatch(context.controlledEvaluationMarkup({...failed,report:{...failed.report,recorded_attempts:1}}),/Retry frozen plan/);
+const measured = context.controlledEvaluationMarkup({id:'measured',state:'completed',report:{mode:'agent',method:'curated_guidance',
+ variants:{baseline:{accepted:2,planned:2,total_seconds:{count:2,total:32.0406},total_cost_usd:0.01693215,priced:2,cost_per_accepted_usd:0.008466075},
+ guided:{accepted:1,planned:2,total_seconds:{count:1,total:8},total_cost_usd:null,priced:1,cost_per_accepted_usd:null}}}});
+assert.match(measured,/Curated scenario guidance/);
+assert.match(measured,/\$0\.016932/); assert.match(measured,/\$0\.008466/);
+assert.match(measured,/32\.0406 s/);
+assert.match(measured,/task time total unavailable/i);
+assert.match(measured,/priced 1\/2/);
+assert.doesNotMatch(measured,/\b8 s\b/);
+assert.match(context.controlledEvaluationMarkup({report:{method:'skill_mcp',variants:{baseline:{planned:1,total_seconds:{count:1,total:0},total_cost_usd:0,cost_per_accepted_usd:0}}}}),/\$0\.00/);
 """
     result = subprocess.run(
         [node, "-e", script],

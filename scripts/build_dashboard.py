@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +49,17 @@ def _bundle(sources: tuple[str, ...]) -> str:
     ).rstrip("\n")
 
 
+def _backend_api_version() -> str:
+    module = ast.parse((REPO_ROOT / 'src/reflect/backend_client.py').read_text(encoding='utf-8'))
+    versions = [node.value for node in module.body if isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == 'API_VERSION'
+                        for target in node.targets)]
+    if (len(versions) != 1 or not isinstance(versions[0], ast.Constant)
+            or type(versions[0].value) is not int or versions[0].value < 1):
+        raise ValueError('Backend API_VERSION must be one positive integer literal')
+    return str(versions[0].value)
+
+
 def render_dashboard() -> str:
     template = (FRONTEND_ROOT / "index.template.html").read_text(encoding="utf-8")
     replacements = {
@@ -58,7 +70,10 @@ def render_dashboard() -> str:
         if template.count(marker) != 1:
             raise ValueError(f"Expected exactly one {marker!r} marker")
         template = template.replace(marker, content)
-    return template
+    marker = '{{ reflect_api_version }}'
+    if marker not in template:
+        raise ValueError('The dashboard must bind its request headers to the backend API version')
+    return template.replace(marker, _backend_api_version())
 
 
 def build_dashboard() -> tuple[Path, ...]:
