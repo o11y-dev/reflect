@@ -114,6 +114,33 @@ reflect evaluate run --agent external --runner-config ./runner.json \
 
 There is no shell interpolation. Configure isolation, noninteractive execution and model selection in your adapter. External configuration is unverified. Filesystem guards check the workspace identity, links, protected files, unreadable paths and unexpected trial-directory writes. They are not an OS sandbox: a malicious external command can write elsewhere on your machine. Use trusted commands and configure their own containment. Inherited environment/authentication is available to the selected process; it is not copied into reports. Plain output provides no supported usage counts. Use `codex_jsonl` only for an adapter that actually emits Codex's native turn/completion/usage protocol; those counters are labelled external-reported in private evidence. A JSON answer claiming success never replaces acceptance.
 
+## Claude Code through LiteLLM and OpenAI
+
+Claude Code can use the existing OpenAI key through a LiteLLM gateway. The tested
+route is **Claude Code → LiteLLM Messages-to-Responses translation → OpenAI**.
+Keep the harness name separate from the underlying provider/model; a Claude Code
+run on this route does not use an Anthropic Claude model.
+
+Follow [LiteLLM's integration setup](https://docs.litellm.ai/docs/proxy/client_setup/claude_code)
+to pin a gateway model alias, endpoint and local credential. Keep the OpenAI key
+in the gateway/upstream owner rather than the coding child. Use the existing
+external argv/stdin runner for a compatibility plan, with `output_format: "plain"`.
+Do not label Claude's stream as `codex_jsonl`: its counters use a different format.
+Native terminal success and independent acceptance remain separate requirements.
+
+The ordinary external report leaves usage/USD unavailable. Retain the native
+recording and upstream usage receipt separately, verify cache buckets and actual
+model identity, and use prices for the provider that executed the request. A
+native client's cost estimate for an unrecognized routed model can be inaccurate;
+it is also not a hard pre-request spending limit.
+
+Before a live run, verify effective sandboxing with the selected CLI and its
+dependencies. The tested CLI can fall back to unsandboxed shell execution when a
+dependency is missing, despite enabled sandbox settings. Use a fresh bounded
+scope and isolate the two arms' native state. The [dated gateway checkpoint](evaluation-results.md#claude-code-through-litellm--25-december-2026)
+records the passing transport checks, three accepted repairs and one incomplete
+attempt. Its curated cases do not establish learned-memory or skill-reuse savings.
+
 ## Optional explicit cost estimates
 
 Without a rate card, USD totals stay unavailable. Supply your own quote, including its source; these example numbers are illustrative, not provider prices:

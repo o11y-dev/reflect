@@ -1,0 +1,162 @@
+{
+  "schema": "reflect.litellm-checkpoint.v1",
+  "date": "2026-12-25",
+  "purpose": "exposed curated compatibility pairs; not a learned-memory/skill or full learning-value test",
+  "harness": "Claude Code",
+  "harness_version": "2.1.358",
+  "gateway": "LiteLLM",
+  "gateway_version": "1.115.1",
+  "model_provider": "OpenAI",
+  "model": "gpt-5.4-mini-2026-03-17",
+  "authentication": "existing OpenAI API key at bounded upstream owner; local-only credentials in children",
+  "budget": {
+    "maximum_usd": 1.0,
+    "maximum_provider_requests": 40,
+    "maximum_top_level_native_starts": 5,
+    "scope_closed": true
+  },
+  "price_quote": {
+    "input_per_million": 0.75,
+    "cached_input_per_million": 0.075,
+    "output_per_million": 4.5,
+    "service_tier": "default",
+    "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+    "estimated_not_invoice": true
+  },
+  "feasibility": {
+    "accepted": true,
+    "provider_requests": 1,
+    "estimated_usd": 0.00113175
+  },
+  "generation_requests": 29,
+  "estimated_usd_including_feasibility": 0.0562569,
+  "scope_lifetime_seconds": 61.221225,
+  "timing_limit": "scope lifetime excludes initial script import/Git setup, earlier scripted probes and later inspection",
+  "independently_accepted_tasks": 3,
+  "complete_accepted_pairs": 1,
+  "learning_goal_met": false,
+  "aggregate_benefit_established": false,
+  "arms": [
+    {
+      "scenario": "change-verification",
+      "variant": "baseline",
+      "status": "completed",
+      "acceptance": "passed",
+      "accepted": true,
+      "native_terminal": "success",
+      "provider_requests": 7,
+      "provider_usage": {
+        "input_tokens_including_cached": 53190,
+        "cached_input_tokens": 44288,
+        "output_tokens": 568
+      },
+      "provider_estimated_usd": 0.0125541,
+      "native_client_usd": 0.080854,
+      "native_client_usd_trusted": false,
+      "agent_seconds": 9.764984115001425,
+      "check_seconds": 0.11361424300048384,
+      "task_total_seconds": 9.910413956000411,
+      "native_usage_matches_provider": true
+    },
+    {
+      "scenario": "change-verification",
+      "variant": "guided",
+      "status": "completed",
+      "acceptance": "passed",
+      "accepted": true,
+      "native_terminal": "success",
+      "provider_requests": 6,
+      "provider_usage": {
+        "input_tokens_including_cached": 46248,
+        "cached_input_tokens": 39296,
+        "output_tokens": 597
+      },
+      "provider_estimated_usd": 0.0108477,
+      "native_client_usd": 0.069333,
+      "native_client_usd_trusted": false,
+      "agent_seconds": 8.044699181999022,
+      "check_seconds": 0.0848848169989651,
+      "task_total_seconds": 8.156898635003017,
+      "native_usage_matches_provider": true
+    },
+    {
+      "scenario": "retry-recovery",
+      "variant": "guided",
+      "status": "agent_error",
+      "acceptance": "unavailable",
+      "accepted": false,
+      "native_terminal": "error_max_turns",
+      "provider_requests": 8,
+      "provider_usage": {
+        "input_tokens_including_cached": 62797,
+        "cached_input_tokens": 55040,
+        "output_tokens": 884
+      },
+      "provider_estimated_usd": 0.01392375,
+      "native_client_usd": 0.08840500000000001,
+      "native_client_usd_trusted": false,
+      "agent_seconds": 11.62006793999899,
+      "check_seconds": null,
+      "task_total_seconds": 11.643489335001505,
+      "native_usage_matches_provider": true
+    },
+    {
+      "scenario": "retry-recovery",
+      "variant": "baseline",
+      "status": "completed",
+      "acceptance": "passed",
+      "accepted": true,
+      "native_terminal": "success",
+      "provider_requests": 7,
+      "provider_usage": {
+        "input_tokens_including_cached": 54232,
+        "cached_input_tokens": 39168,
+        "output_tokens": 792
+      },
+      "provider_estimated_usd": 0.0177996,
+      "native_client_usd": 0.114704,
+      "native_client_usd_trusted": false,
+      "agent_seconds": 10.064421366998431,
+      "check_seconds": 0.22875976500290562,
+      "task_total_seconds": 10.330233269000018,
+      "native_usage_matches_provider": true
+    }
+  ],
+  "capture": {
+    "canonical_sessions": 4,
+    "tool_calls": 25,
+    "llm_requests": 28,
+    "uncached_input_tokens": 38675,
+    "cached_input_tokens": 177792,
+    "output_tokens": 2841,
+    "native_counts_match_provider": true,
+    "history_sessions": 4,
+    "exact_history_links": 4,
+    "automatic_source_checked_facts": 2,
+    "relevant_query_facts": 1,
+    "already_supplied_unrelated_wrong_scope_empty": true,
+    "canonical_and_session_api_estimated_usd": 0.05512515,
+    "canonical_cost_matches_provider_receipt": true,
+    "prepare_seconds": 1.4874589950013615,
+    "idle_seconds": 0.23095764699974097,
+    "quiet_publication_reused": true,
+    "original_recordings_unchanged": true,
+    "installed_desktop_mobile_passed": true,
+    "native_agent_memory_reuse_tested": false,
+    "scripted_cli_api_mcp_delivery_verified": true
+  },
+  "known_limits": [
+    "one repetition on two previously exposed curated cases",
+    "guided recovery ended at eight provider turns after a python -I local-import failure; independent acceptance was not run",
+    "external evaluation usage/USD stays unavailable; the separately priced OpenAI receipt is retained",
+    "native client USD estimates for this routed model are unsupported and differ from the provider receipt",
+    "whole learning/setup/inspection productivity costs are not established by this compatibility run",
+    "original final summary writer failed after report persistence; independent read-only extraction recovered receipts without rerunning any native or provider call"
+  ],
+  "private_evidence_sha256": {
+    "scope.json": "5573386529283443bfd0b1fa8ef8487dca071001ffdabb66d0f24c47cbf3074f",
+    "protocol.json": "c1972bbc3d9fe16c021277dc163e5e08a9d44b6942b2276034aa791866b6506c",
+    "native-attribution.json": "b29b21aa21f44486af4a108ac286b626cf73c8ed93358964f497a300fcc696b7",
+    "report.json": "69396528d477c0b42f6db2502d487b447704d338c5ab83ab2c97fdd91bf5c4c2"
+  }
+}

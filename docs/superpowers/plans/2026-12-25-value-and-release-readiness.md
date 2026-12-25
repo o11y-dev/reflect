@@ -17,7 +17,10 @@ technical retrieval metrics.
 The requested harnesses are **Codex and Claude Code**. “Cloud” in the completed
 checkpoint describes where Codex ran; it is not a Claude Code result. Keep native
 setup, capture, intervention delivery and paired outcomes separate for each
-harness. The managed-cloud location is environment metadata.
+harness. Both use the existing OpenAI API key: Codex talks to OpenAI directly,
+and Claude Code uses LiteLLM to translate its Messages API to OpenAI Responses.
+The inexpensive requested model is pinned independently of the harness. The
+managed-cloud location is environment metadata.
 
 ## Constraints
 
@@ -45,8 +48,9 @@ harness. The managed-cloud location is environment metadata.
    engineering work.
    Freeze the explicit credential route through source capture, discovery and
    comparison; a working API key alone does not select that route for a pilot.
-   Check Codex and Claude Code independently: OpenAI credentials do not authenticate
-   Claude Code, and CLI installation does not establish account/model access.
+   Check Codex and Claude Code independently, including the LiteLLM translation
+   route. The gateway authenticates the frontend separately from its OpenAI
+   upstream credential; CLI installation alone does not establish model access.
 4. Keep actual macOS verification as a release gate when hosted runners are
    unavailable; do not substitute a Linux simulation for that result.
 
@@ -201,35 +205,64 @@ counts stayed at 65/128. The unchanged refresh reused its publication, and the
 per-source event query used `idx_raw_events_source_hash`. These single Linux
 measurements are upgrade diagnostics, not production or engineering-value claims.
 
-## Claude Code continuation
+## Claude Code through LiteLLM
 
-Claude Code 2.1.358 is installed in the owned workspace, with its native binary
-version and digest retained in the private readiness receipt. The isolated
-authentication check reports `loggedIn=false` / `authMethod=none`; no Claude
-generation, capture or value trial has run. Account authentication is the next
-external prerequisite. Existing home configuration and old native archives remain
-outside this preparation.
+The agreed route is **Claude Code → LiteLLM → OpenAI**, using the existing
+`OPENAI_API_KEY` and the inexpensive pinned `gpt-5.4-mini-2026-03-17` snapshot.
+A separate Anthropic key or subscription sign-in is not a prerequisite for this
+route. Keep existing readiness evidence and earlier experiments unchanged.
 
-1. Authenticate the dedicated test profile using a Claude subscription or a
-   separately configured Anthropic API key. Do not reuse the OpenAI credential.
-   Verify the native auth status without exposing account details or credentials.
-2. Confirm the inexpensive requested model against that account before freezing
-   it. [Claude Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview)
-   is the documented low-cost candidate, not verified entitlement or a fallback
-   permission. Retain actual model identity, cache buckets and price-tier coverage.
-3. Verify invocation isolation for the chosen authentication mode. The installed
-   CLI's `--bare` mode ignores OAuth/subscription credentials and ordinary hooks;
-   it cannot stand in for an authenticated subscription test. Inspect the actual
-   emitted capture before making a provider-coverage claim.
-4. Use the existing external-runner interface for an initial compatibility plan
-   if necessary. Its plain-output mode leaves Claude usage and USD unavailable;
-   never decode that output as Codex usage or treat a printed success as acceptance.
-   Validate native usage and cache-write pricing before reporting complete cost.
-5. Freeze a new bounded scope and repeat the two exposed compatibility scenarios
-   with fresh independent workspaces and the same acceptance checks. Keep these
+Claude Code 2.1.358 and LiteLLM 1.115.1 are installed in dedicated workspace
+locations. Version, native binary digest and package integrity are retained in
+private receipts. The actual model provider remains OpenAI; Claude Code identifies
+the harness. Do not attribute this test to an Anthropic Claude model.
+
+1. Give the frontend only a local gateway credential. Keep the real OpenAI key at
+   the bounded upstream owner, outside the Claude and LiteLLM child environments.
+   Use new per-trial native state, explicit source roots and unchanged parent HOME.
+2. Verify the Messages-to-Responses conversion with streaming and real native
+   Read/Edit/Bash round trips against a scripted local backend before spending.
+   A scripted repair proves transport mechanics, not model capability or value.
+3. Require actual native shell sandbox readiness. The installed CLI falls back to
+   unsandboxed commands when a dependency such as `socat` is missing, even with
+   sandbox settings enabled. Resolve dependencies and inspect effective execution;
+   settings alone cannot establish isolation.
+4. Freeze a fresh scope capped at $1, 40 upstream requests and five native starts
+   including feasibility. Reserve the full 400,000-token model window and at most
+   1,024 output tokens before each provider request; enforce the pinned model and
+   standard tier, retain failures and stop further spending on unknown usage.
+   Native client-side cost estimates are not this request-boundary guard.
+5. Run a tool-free live feasibility check, then the two exposed compatibility
+   scenarios with fresh paired workspaces and independent acceptance. Keep these
    results separate from Codex and from fresh held-out learning-value evidence.
-   The CLI's client-side budget estimate is not a hard pre-request dollar bound;
-   establish the actual request boundary before paid execution.
-6. Check only the newly generated Claude recordings across History, canonical
-   evidence, file memory, CLI/MCP and the UI. Proceed to fresh repository-memory
-   pairs only when a useful additional intervention and all controls are available.
+6. Validate actual provider usage against the translated stream and new native
+   recordings. Plain external-runner output leaves Claude usage/USD unavailable;
+   the Codex decoder must not be applied to it. Unknown frontend pricing is not
+   verified zero cost. Retain the OpenAI receipt and translation provenance.
+7. Check only the new recordings across History, canonical evidence, file memory,
+   CLI/MCP and the UI. Start fresh repository-memory value pairs only when a useful
+   additional intervention and relevant, stale, conflicting and no-match controls
+   are available. Old recordings, frozen trials and consumed budgets stay closed.
+
+The gateway setup follows [LiteLLM's Claude Code integration](https://docs.litellm.ai/docs/proxy/client_setup/claude_code)
+and [Messages-to-Responses mapping](https://docs.litellm.ai/docs/anthropic_unified/messages_to_responses_mapping).
+Gateway compatibility and accepted curated tasks do not complete the original
+successive learning/reuse goal.
+
+The [dated gateway result](../../evaluation-results.md#claude-code-through-litellm--25-december-2026)
+now verifies this route with the existing key. Native shell controls passed after
+installing the missing `socat` dependency into the owned workspace. The live scope
+is closed at 29 provider responses and an estimated $0.0562569 including feasibility.
+Three repairs passed; guided recovery reached the turn limit after a local import
+failure in its additional verification command. Only one pair has both accepted,
+so the two-case comparison does not establish a benefit. No failed attempt was
+repeated or reclassified as accepted.
+
+The four new recordings reconcile exactly: four canonical/History sessions,
+25 physical tools, 28 requests and matching input/cache/output counters. The
+canonical and session API estimate is $0.05512515 for coding, matching the OpenAI
+receipt rather than the native client's unsupported routed-model estimate.
+Two current location facts were captured automatically; CLI/API/scripted MCP
+delivery and installed desktop/mobile visibility pass. Already supplied, unrelated
+and wrong-scope controls stay empty. Native reuse and the fresh held-out learning
+cycles remain next work; this comparison supplied curated guidance.

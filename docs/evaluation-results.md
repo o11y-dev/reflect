@@ -117,6 +117,64 @@ managed-cloud relay with a frozen one-request limit. It checks provider
 compatibility and one evidence-cited abstention, not general diagnosis quality,
 semantic applicability or measured engineering value.
 
+## Claude Code through LiteLLM — 25 December 2026
+
+Claude Code 2.1.358 ran through LiteLLM 1.115.1 to the pinned OpenAI
+`gpt-5.4-mini-2026-03-17` model, using the existing OpenAI key. This tests the
+Claude Code harness with an OpenAI backend. A separate Anthropic sign-in was not
+needed. The [aggregate receipt](evaluations/claude-code-openai-2026-12-25.json)
+retains the measurements and their limits.
+
+A fresh scope allowed at most $1, 40 provider requests and five native starts,
+including a tool-free feasibility check. The request boundary reserved the full
+model window before each generation and retained actual usage. Native sandbox
+checks confirmed successful repository edits/test execution, blocked outside
+writes and blocked host-loopback access. The scope is closed. There were 29
+provider responses, an estimated **$0.0562569 including feasibility**; usage and
+cache counters match the native stream for all five starts. These are rate-based
+estimates, not provider invoices.
+
+The same two exposed curated cases were run once per variant with independent
+acceptance. Both variants had the same inputs, tools and limits. Guidance was the
+existing scenario procedure, rather than learned memory or a selected skill.
+
+| Case | Baseline | Guided | Baseline task seconds | Guided task seconds | Baseline USD | Guided USD |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Change verification | Accepted | Accepted | 9.910 | 8.157 | 0.0125541 | 0.0108477 |
+| Recovery | Accepted | Turn limit; acceptance unavailable | 10.330 | 11.643 | 0.0177996 | 0.01392375 |
+
+Three attempts passed independent acceptance; only one pair completed with both
+accepted. Guided recovery ran a successful public check, then used `python -I`
+with a stdin script that could not import the local module, and reached the
+eight-request turn limit. The original incomplete result remains unchanged. No
+model or native attempt was repeated to repair it. Failed-attempt cost is included;
+its missing independent-check time and acceptance remain unknown. The positive
+verification pair does not establish a benefit across the two cases or the full
+learning/reuse goal. Task times exclude earlier bridge preparation, proxy startup
+and later inspection; the 61.22-second scope lifetime also excludes initial import
+and Git setup. Complete engineering productivity overhead remains unmeasured.
+
+Reflect ingested only the four new coding recordings: four sessions, 25 physical
+tool calls and 28 model requests. Canonical usage is 38,675 uncached input, 177,792
+cached input and 2,841 output tokens. Canonical and session API costs both match
+the separately priced OpenAI receipt: **$0.05512515**, excluding feasibility.
+The native CLI's unsupported routed-model cost estimates total $0.353296 for
+those coding starts; they are not used as the verified price.
+
+All four History sessions link to canonical evidence. Refresh created two current
+source-checked Python location facts automatically. A relevant lookup delivers
+one; already supplied, unrelated and wrong-workspace lookups remain empty.
+CLI/API and scripted MCP delivery agree, and the installed desktop/mobile UI
+shows both facts. This proves availability and interface delivery; no native agent
+reused those facts in this comparison. Capture/publication took 1.49 seconds and
+an unchanged refresh 0.23 seconds, reusing its generation. Original recordings
+remain unchanged, and inspection made no model calls.
+
+The final summary writer hit an instrumentation field-name error after all trials
+and reports were persisted. A separate read-only extractor recovered the saved
+receipts; the failure and original artifacts remain retained. These results support
+the gateway route and data accounting, while leaving the original benefit goal open.
+
 ## Retained evidence identifiers
 
 Full private traces and exact case/runtime inputs remain in the local experiment archives. These SHA-256 identifiers bind the Requests summary to its retained evidence; they do not make the private artifacts available from this repository.
