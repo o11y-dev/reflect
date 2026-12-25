@@ -14,6 +14,11 @@ code locations and reusable procedures. History, Memory and Skills retain their
 existing responsibilities. This does not introduce a new navigation tab or rename
 technical retrieval metrics.
 
+The requested harnesses are **Codex and Claude Code**. “Cloud” in the completed
+checkpoint describes where Codex ran; it is not a Claude Code result. Keep native
+setup, capture, intervention delivery and paired outcomes separate for each
+harness. The managed-cloud location is environment metadata.
+
 ## Constraints
 
 - Keep original evidence, frozen experiments and consumed budgets unchanged.
@@ -40,6 +45,8 @@ technical retrieval metrics.
    engineering work.
    Freeze the explicit credential route through source capture, discovery and
    comparison; a working API key alone does not select that route for a pilot.
+   Check Codex and Claude Code independently: OpenAI credentials do not authenticate
+   Claude Code, and CLI installation does not establish account/model access.
 4. Keep actual macOS verification as a release gate when hosted runners are
    unavailable; do not substitute a Linux simulation for that result.
 
@@ -84,8 +91,9 @@ converted into a positive intervention or silently replaced by curated guidance.
 ## Task 4: execute, inspect and improve
 
 Under the fresh bounded scope, run native feasibility, verify capture and final
-checks, then run the frozen pairs. Native Codex, hosted execution and any second
-harness remain separately identified. Record every attempt, including rejected
+checks, then run the frozen pairs. Native Codex and native Claude Code remain
+separately identified, with execution location recorded independently. Record
+every attempt, including rejected
 provider requests, and verify shared UI/CLI/MCP projections against receipts.
 
 The original benefit goal requires two successive learning/reuse cycles and at
@@ -192,3 +200,36 @@ and one 8.43 MB session. Old-decoder baseline/upgrade/idle times were
 counts stayed at 65/128. The unchanged refresh reused its publication, and the
 per-source event query used `idx_raw_events_source_hash`. These single Linux
 measurements are upgrade diagnostics, not production or engineering-value claims.
+
+## Claude Code continuation
+
+Claude Code 2.1.358 is installed in the owned workspace, with its native binary
+version and digest retained in the private readiness receipt. The isolated
+authentication check reports `loggedIn=false` / `authMethod=none`; no Claude
+generation, capture or value trial has run. Account authentication is the next
+external prerequisite. Existing home configuration and old native archives remain
+outside this preparation.
+
+1. Authenticate the dedicated test profile using a Claude subscription or a
+   separately configured Anthropic API key. Do not reuse the OpenAI credential.
+   Verify the native auth status without exposing account details or credentials.
+2. Confirm the inexpensive requested model against that account before freezing
+   it. [Claude Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview)
+   is the documented low-cost candidate, not verified entitlement or a fallback
+   permission. Retain actual model identity, cache buckets and price-tier coverage.
+3. Verify invocation isolation for the chosen authentication mode. The installed
+   CLI's `--bare` mode ignores OAuth/subscription credentials and ordinary hooks;
+   it cannot stand in for an authenticated subscription test. Inspect the actual
+   emitted capture before making a provider-coverage claim.
+4. Use the existing external-runner interface for an initial compatibility plan
+   if necessary. Its plain-output mode leaves Claude usage and USD unavailable;
+   never decode that output as Codex usage or treat a printed success as acceptance.
+   Validate native usage and cache-write pricing before reporting complete cost.
+5. Freeze a new bounded scope and repeat the two exposed compatibility scenarios
+   with fresh independent workspaces and the same acceptance checks. Keep these
+   results separate from Codex and from fresh held-out learning-value evidence.
+   The CLI's client-side budget estimate is not a hard pre-request dollar bound;
+   establish the actual request boundary before paid execution.
+6. Check only the newly generated Claude recordings across History, canonical
+   evidence, file memory, CLI/MCP and the UI. Proceed to fresh repository-memory
+   pairs only when a useful additional intervention and all controls are available.
