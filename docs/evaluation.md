@@ -4,7 +4,7 @@ Reflect's local evaluation kit compares the same engineering task with and witho
 
 The original six packaged scenarios use curated procedures. The connected historical pilot below discovers a skill from actual native sessions. The kit measures the value of the supplied guidance; it does not measure the whole Reflect product, developer productivity or real-world savings automatically. A tie, regression or incomplete result is useful evidence too.
 
-See the [recorded pilot results](evaluation-results.md) for the unsuccessful API-harness experiment, blocked native feasibility attempt and current evidence limits.
+See the [recorded pilot results](evaluation-results.md) for the earlier unsuccessful API-harness experiment, current native checkpoint and remaining evidence limits.
 
 ## Start with one useful question
 
@@ -14,83 +14,21 @@ earlier work and check whether an additional fact or reviewed procedure is
 available. Freeze the task, independent checks, assignment order, resource scope
 and extra guidance before starting a live run.
 
-Use the [model-free demo](#pick-a-value-question) to inspect the report format,
+Use the [model-free demo](#start-without-model-calls) to inspect the report format,
 the [bounded live-trial steps](#plan-a-bounded-live-trial) to prepare a comparison,
 and [Read a result honestly](#read-a-result-honestly) to interpret it. All learning,
 lookup, inspection and execution costs count. An accepted task or a faster failed
 run alone does not establish a useful improvement.
 
-Repository location memory is automatic during normal refresh: Reflect indexes Python definitions in files identified by structured captured file operations, within the selected analysis sessions. It examines at most 5,000 steps and 100 files of at most 1 MiB per refresh; unchanged files reuse their existing index. It does not scan unobserved repository files or infer paths from shell commands. Other languages and observations without a structured file path currently produce no location memory.
+Before a memory trial, run the read-only [availability check](#plan-a-bounded-live-trial).
+Location facts currently cover observed Python definitions, and agents must request
+them through context; an available fact is not proof that it was used. Skills
+require inspection and explicit selection of an exact reviewed version.
 
-The existing CLI `ask`, API context and MCP context paths return compact locations when the question contains an indexed identifier with code syntax: capitals, underscores, backticks, a call or a dotted reference. Plain words such as “text” do not retrieve a same-named method. Retrieval is deterministic identifier matching, not semantic classification or a confidence estimate. Every returned fact retains its source session, step, repository-relative path and current file hash. Stale sources, missing source sessions, other workspaces and paths or dotted module names already present in the question are suppressed. Facts describe locations only; they do not select skills, prescribe fixes, or establish that a past change succeeded. Agents must still call the existing context interface to receive these facts. Real paired measurements are needed before claiming savings.
-
-Retrieved memory is untrusted reference data. Context and memory inspection expose `trust_level=untrusted_data` and `instruction_authority=none`; a validated source is fresh, not approved or safe instructions. MCP and the packaged skill prohibit promoting embedded text to higher-priority instructions or permission. Existing task authorization and the exact selected-skill rules continue to govern actions.
-
-Symbol context is bounded JSON containing only a relative path and current definition names; comments, docstrings, source bodies and stored prose are excluded. Symbol lookup verifies captured session/step/workspace lineage, the current file hash and AST definitions, so stored symbol/path metadata cannot invent locations. Source names are limited to 128 characters, returned JSON to 3,000 characters and relative paths to 512 characters. Paths accept alphanumeric characters, spaces, dots, underscores and hyphens; control characters, bidi controls, shell syntax and markup delimiters are excluded. Source reads use directory descriptors and no-follow opens to reject links and replacement races, and fail closed where those primitives are unavailable. The index is regenerated on refresh after a format change. These structural checks reduce injection risk; they do not prove that every consuming model will resist every malicious identifier or other untrusted input.
-
-Explicit session-source discovery retains bounded prompt context and recent tool inputs, results and observed exit codes. Source truncation and excerpt limits remain visible in the authoring evidence. A captured passing check does not establish task acceptance or promote a session-only draft into a verified procedure.
-
-When the authoring packet exceeds its byte limit, discovery first reduces intermediate invocation context across sessions while retaining opening and latest observations. Omission flags remain visible; whole source sessions are excluded only when the reduced context still cannot fit.
-
-For a complete captured invocation window, explicit discovery omits derived tool-flow/recovery summaries and shell-command summaries already represented by complete command text in the retained observations; the omission is marked. Unique commands and summaries covering a partial invocation window are retained. Under byte pressure the largest middle excerpt across sessions is removed first, keeping the opening and latest two observations. This favors retaining more bounded observations without classifying tool names or claiming that every edit or its full text can always fit.
-
-For an exact skill version, use `reflect skills show VERSION --view applicability --json`, `GET /api/entities/VERSION?view=applicability`, or `reflect_explain(entity_id=VERSION, view="applicability")` to inspect bounded preconditions and abstention conditions without loading the instruction body. The result is explicitly `unassessed`; a text match does not establish applicability. An incomplete preview requires inspection of the full version before deciding. The `instructions` view retrieves the exact stored Markdown and content hash without loading the evidence graph, usage or measurement payload. The default `full` view retains the complete review evidence.
-
-Discovery authoring requests a specific mechanism and target, a runtime body within 120 words without duplicated instruction arrays, and historical outcomes in the evidence object. This is an authoring instruction, not a measured improvement or a semantic classifier. Previously stored guidance and unfavorable evaluations are preserved.
-
-Cursor authoring requires a CLI with read-only ask mode, native sandboxing and `--output-format stream-json`. The shared discovery job captures output with a timeout and size limit. It requires one initialized session, a final assistant body and an explicit successful terminal record; plain text, truncated streams, mixed session IDs and tool-result bodies cannot substitute for completion. Native output is retained privately in the authoring receipt directory. A zero process exit with incomplete native output records a failed receipt while preserving the actual exit code.
-
-Discovery job arguments may set `agent="cursor-agent"` and `model="auto"`. An explicit route must match Cursor's read-only model catalog and reported initialization label. `Auto` describes the routing policy; its underlying model identity remains unknown. Authentication, catalog membership and a successful local sandbox check do not establish account entitlement or usage capacity. Raw usage metadata is retained but its semantics are unverified, so Reflect supplies no token totals or price for this transport. Receipt elapsed time covers the child invocation; complete experiments must also count catalog checks, evidence preparation, persistence and runtime delivery overhead.
-
-These authoring contract tests use scripted protocol fixtures. They do not establish successful native source capture, skill delivery, either learning/reuse cycle or savings. The authenticated Cursor Auto experiment remains blocked by the account usage limit; the earlier Composer entitlement rejection, failed starts and historical negative measurements remain unchanged. Full native Cursor capture and controlled evaluation still require live verification under a fresh bounded scope.
-
-Context ranking uses its lexical heuristic only to retrieve candidates. Before deciding whether to start a task, the caller can search `reflect_skills` and inspect an exact `current_version_id` with the compact applicability view. Use `match_mode="any_terms"` for task-language queries: it matches metadata words and ranks by distinct matched words, with exact-slug and name-prefix matches first. The default `all_terms` mode retains strict substring matching. The same mode is available through `GET /api/skill-search` and `reflect skills --query QUESTION --match-mode any_terms`. Both modes preserve registry filters, report matched terms and leave applicability unassessed; neither searches instruction bodies or selects a version. The caller assesses the mechanism, target, preconditions and abstention conditions against task context already available, then supplies `skill_version_id` to `reflect_context` or `POST /api/context`. Missing or truncated conditions require more inspection or abstention. With no explicit version, context contains no executable workflow steps or selected-skill reference. A frozen evaluation pin constrains the caller's choice; it does not select a skill implicitly. If no workflow applies and local context or tracking is not independently needed, the caller continues without context/completion calls. Once a task has started, it must still be completed even if context is empty.
-
-CLI `reflect ask --skill-version VERSION` and `POST /api/answers` use the same read-only selection path without starting a task. The server checks the exact version against the current reviewed workflow, active installation hash and current artifact content in the requested project. It uses the same text-hash convention as deployment, including universal newlines. Selection retrieves that version's instructions without refreshing the registry or loading its evidence graph. `applicability_basis=caller_selected` persists with task references and completion reports; it identifies the decision's provenance without proving semantic applicability, adherence, or acceptance. Historical references without that field retain unknown selection provenance. No internal classifier call is made. Backend API 15 preserves the selection, search-mode and untrusted-memory contracts and adds typed task-status learning-receipt references.
-
-Any subsequent paired experiment must include registry/preview/instruction requests, tool definitions and server instructions in guided overhead. This delivery change is not evidence of a resource or correctness benefit. The previous paid pilots and their unfavorable outcomes remain unchanged; new paid authoring or trial starts require separate authorization.
-
-## Propose skill maintenance
-
-After captured work has produced independent observed checks, opt into maintenance assessment:
-
-```bash
-reflect skills discover --maintenance --agent YOUR_AUTHENTICATED_AGENT \
-  --project-root /path/to/repository --period all --json
-```
-
-This uses the existing durable discovery job and selected authoring CLI. When authoring is needed it may use the harness's provider budget. Inspection skips authoring entirely for weak source evidence, a current version without a new independently checked session root, or an ineligible base. It does not create or expand an experiment budget. The mode requires canonical project evidence; explicit demo/OTLP/session-directory discovery remains separate.
-
-Inspect `maintenance_decisions` in the returned job or `reflect jobs show JOB_ID --json`. Every decision records its source execution/session references, checked count and reason. Updates identify the exact base skill ID, version ID, content hash, candidate and review revision, plus new checked roots. New and changed drafts retain that decision in their review content; the job also identifies the proposed candidate and skill. Reuse keeps the body/version unchanged. Reusing a pending proposal still requires review and does not make it executable.
-
-The deterministic guards route four outcomes:
-
-| Decision | Guard and effect |
-| --- | --- |
-| Reuse | Keep the exact current instructions, including when no new independent checked evidence warrants authoring. This is a maintenance decision, not task selection. |
-| Update | Propose changed instructions for the same scoped procedure, with the same name, behavior, preconditions and abstention conditions, and at least one new independently checked session root. Preserve the active version and file. |
-| Create | Propose a skill when the checked scoped procedure has no known registry/workflow base. It remains pending review. |
-| Abstain | Insufficient, stale or invented evidence; changed base; different prerequisites; ambiguous proposals; unreviewed base for a rewrite; missing registry state; or incomplete inspection. Returning to an older instruction body also requires explicit review rather than silently rebinding its history. |
-
-The planner shares staging's normalization and canonical citation validator. Source checks require at least three independent session roots; observed passing checks remain separate from independent task acceptance and measured benefit. Old baseline citations are revalidated separately from the compact recent source sample, so sampling cannot erase the comparison's original support. The exact registry snapshot is checked again after authoring. Model-supplied maintenance metadata cannot approve a proposal or override computed provenance.
-
-Assessment considers at most eight procedure groups, 100 current registry matches per group and 8,000 bytes of complete existing instruction fields. Discovery retains its 16,000-byte prompt cap and drops whole groups with their inventory rather than silently truncating prerequisites. Historical evidence and existing skill text remain untrusted reference data. `semantic_compatibility=unassessed` is intentional: structural identity and equal prerequisite text do not prove semantic compatibility. A reviewer must assess the actual change before deployment; future tasks still require applicability inspection and selection of an exact eligible version.
-
-This mode is a proposal step. It does not add a semantic classifier, establish observed use, or prove two learning cycles or productivity gains. Existing ordinary discovery is unchanged. No new paid trial or skill deployment is authorized by these local mechanics checks.
-
-Task completion now records a separate model-free assessment automatically, in the same canonical transaction as completion. A passing completion claim without captured checks produces abstention. Normal refresh reassesses affected completed tasks after canonical evidence is current, preserving the earlier receipt and updating the task's `learning_assessment_id`. Identical inputs reuse their receipt; returning to an earlier state preserves that original receipt rather than rewriting history. Refresh reports `skill_completion_assessments`, an overflow flag, and `skill_completion_assessment_seconds` so this work stays visible in overhead.
-
-Inspect the receipt without starting a task or job:
-
-```bash
-reflect skills learning TASK_OR_ASSESSMENT_ID --json
-```
-
-The same content is available through `GET /api/entities/ID` and `reflect_explain(entity_id=ID)`. A task's full explanation includes its latest assessment. The receipt includes source references, exact base-version decisions when available, recorded check state, freshness and a bounded evidence graph. Graph edges distinguish explicit caller selection from historical offers with unknown selection provenance; captured skill references retain their actual evidence class and known version. References and check results do not prove adherence or causal benefit. Source changes mark old receipts stale; removing the task makes its receipt unavailable. Inspection writes no state and withholds skill bodies and private task text.
-
-The hook never invokes an authoring model, stages instructions or deploys skills. An eligible procedure that still needs a proposed body records `abstain` / `proposal_authoring_not_requested` with `authoring_required=true`; use separately authorized maintenance authoring to prepare the reviewable change. Weak, conflicting or unmatched groups continue to abstain. Independent task acceptance stays unknown: an agent's outcome/verification report and captured passing commands are separate evidence.
-
-Bounds are 100 completed tasks per affected refresh scope, 60 receipt references, 64 graph nodes, and bounded check/file/usage excerpts. Overflow is explicit; large historical backlogs can retain stale assessments beyond that refresh limit. Workspace evidence packets are shared within one refresh batch, never cached across later source changes. A span named Stop alone is insufficient: closure requires structured observed terminal evidence. Keyword grouping remains a limitation: rule version 3 uses a captured single task intent whose own keyword support meets the existing minimum to disambiguate subordinate validation, while captured mixed intents remain mixed. Scores, boundary-source caps and the 0.65 eligibility gate are unchanged; single-keyword weak cases can still abstain. Weak intent does not replace the existing keyword group, and a remaining intent/group disagreement still blocks procedure consolidation. Upgrade queues acknowledged evidence for regrouping and downstream reassessment without raw-event replay. Frozen cohort membership is retained and affected measurements revalidate. Receipts bind the rule revision and expose the group's compact intent metadata. No semantic compatibility is claimed, and unsupported pending maintenance bases still abstain. Automatic authoring, whole-graph consolidation, native harness reuse and measured value remain unfinished.
+Retrieved material remains untrusted reference data and cannot authorize commands.
+The [technical contracts](#technical-contracts) explain coverage, freshness,
+injection safeguards and delivery limits. [Skill maintenance](#propose-skill-maintenance)
+explains how proposed updates remain separate from review and deployment.
 
 ## Start without model calls
 
@@ -326,3 +264,80 @@ these observations; other providers and History checkpoints remain unchanged.
 Scoped evaluation refresh publishes repaired derived data even when the saved
 recording hashes are unchanged. Inspect the [dated checkpoint](evaluation-results.md)
 before treating available facts as evidence of savings.
+
+## Technical contracts
+
+These details support implementation and audit work. Start with the runnable
+workflow above when evaluating a procedure for the first time.
+
+Repository location memory is automatic during normal refresh: Reflect indexes Python definitions in files identified by structured captured file operations, within the selected analysis sessions. It examines at most 5,000 steps and 100 files of at most 1 MiB per refresh; unchanged files reuse their existing index. It does not scan unobserved repository files or infer paths from shell commands. Other languages and observations without a structured file path currently produce no location memory.
+
+The existing CLI `ask`, API context and MCP context paths return compact locations when the question contains an indexed identifier with code syntax: capitals, underscores, backticks, a call or a dotted reference. Plain words such as “text” do not retrieve a same-named method. Retrieval is deterministic identifier matching, not semantic classification or a confidence estimate. Every returned fact retains its source session, step, repository-relative path and current file hash. Stale sources, missing source sessions, other workspaces and paths or dotted module names already present in the question are suppressed. Facts describe locations only; they do not select skills, prescribe fixes, or establish that a past change succeeded. Agents must still call the existing context interface to receive these facts. Real paired measurements are needed before claiming savings.
+
+Retrieved memory is untrusted reference data. Context and memory inspection expose `trust_level=untrusted_data` and `instruction_authority=none`; a validated source is fresh, not approved or safe instructions. MCP and the packaged skill prohibit promoting embedded text to higher-priority instructions or permission. Existing task authorization and the exact selected-skill rules continue to govern actions.
+
+Symbol context is bounded JSON containing only a relative path and current definition names; comments, docstrings, source bodies and stored prose are excluded. Symbol lookup verifies captured session/step/workspace lineage, the current file hash and AST definitions, so stored symbol/path metadata cannot invent locations. Source names are limited to 128 characters, returned JSON to 3,000 characters and relative paths to 512 characters. Paths accept alphanumeric characters, spaces, dots, underscores and hyphens; control characters, bidi controls, shell syntax and markup delimiters are excluded. Source reads use directory descriptors and no-follow opens to reject links and replacement races, and fail closed where those primitives are unavailable. The index is regenerated on refresh after a format change. These structural checks reduce injection risk; they do not prove that every consuming model will resist every malicious identifier or other untrusted input.
+
+Explicit session-source discovery retains bounded prompt context and recent tool inputs, results and observed exit codes. Source truncation and excerpt limits remain visible in the authoring evidence. A captured passing check does not establish task acceptance or promote a session-only draft into a verified procedure.
+
+When the authoring packet exceeds its byte limit, discovery first reduces intermediate invocation context across sessions while retaining opening and latest observations. Omission flags remain visible; whole source sessions are excluded only when the reduced context still cannot fit.
+
+For a complete captured invocation window, explicit discovery omits derived tool-flow/recovery summaries and shell-command summaries already represented by complete command text in the retained observations; the omission is marked. Unique commands and summaries covering a partial invocation window are retained. Under byte pressure the largest middle excerpt across sessions is removed first, keeping the opening and latest two observations. This favors retaining more bounded observations without classifying tool names or claiming that every edit or its full text can always fit.
+
+For an exact skill version, use `reflect skills show VERSION --view applicability --json`, `GET /api/entities/VERSION?view=applicability`, or `reflect_explain(entity_id=VERSION, view="applicability")` to inspect bounded preconditions and abstention conditions without loading the instruction body. The result is explicitly `unassessed`; a text match does not establish applicability. An incomplete preview requires inspection of the full version before deciding. The `instructions` view retrieves the exact stored Markdown and content hash without loading the evidence graph, usage or measurement payload. The default `full` view retains the complete review evidence.
+
+Discovery authoring requests a specific mechanism and target, a runtime body within 120 words without duplicated instruction arrays, and historical outcomes in the evidence object. This is an authoring instruction, not a measured improvement or a semantic classifier. Previously stored guidance and unfavorable evaluations are preserved.
+
+Cursor authoring requires a CLI with read-only ask mode, native sandboxing and `--output-format stream-json`. The shared discovery job captures output with a timeout and size limit. It requires one initialized session, a final assistant body and an explicit successful terminal record; plain text, truncated streams, mixed session IDs and tool-result bodies cannot substitute for completion. Native output is retained privately in the authoring receipt directory. A zero process exit with incomplete native output records a failed receipt while preserving the actual exit code.
+
+Discovery job arguments may set `agent="cursor-agent"` and `model="auto"`. An explicit route must match Cursor's read-only model catalog and reported initialization label. `Auto` describes the routing policy; its underlying model identity remains unknown. Authentication, catalog membership and a successful local sandbox check do not establish account entitlement or usage capacity. Raw usage metadata is retained but its semantics are unverified, so Reflect supplies no token totals or price for this transport. Receipt elapsed time covers the child invocation; complete experiments must also count catalog checks, evidence preparation, persistence and runtime delivery overhead.
+
+These authoring contract tests use scripted protocol fixtures. They do not establish successful native source capture, skill delivery, either learning/reuse cycle or savings. The authenticated Cursor Auto experiment remains blocked by the account usage limit; the earlier Composer entitlement rejection, failed starts and historical negative measurements remain unchanged. Full native Cursor capture and controlled evaluation still require live verification under a fresh bounded scope.
+
+Context ranking uses its lexical heuristic only to retrieve candidates. Before deciding whether to start a task, the caller can search `reflect_skills` and inspect an exact `current_version_id` with the compact applicability view. Use `match_mode="any_terms"` for task-language queries: it matches metadata words and ranks by distinct matched words, with exact-slug and name-prefix matches first. The default `all_terms` mode retains strict substring matching. The same mode is available through `GET /api/skill-search` and `reflect skills --query QUESTION --match-mode any_terms`. Both modes preserve registry filters, report matched terms and leave applicability unassessed; neither searches instruction bodies or selects a version. The caller assesses the mechanism, target, preconditions and abstention conditions against task context already available, then supplies `skill_version_id` to `reflect_context` or `POST /api/context`. Missing or truncated conditions require more inspection or abstention. With no explicit version, context contains no executable workflow steps or selected-skill reference. A frozen evaluation pin constrains the caller's choice; it does not select a skill implicitly. If no workflow applies and local context or tracking is not independently needed, the caller continues without context/completion calls. Once a task has started, it must still be completed even if context is empty.
+
+CLI `reflect ask --skill-version VERSION` and `POST /api/answers` use the same read-only selection path without starting a task. The server checks the exact version against the current reviewed workflow, active installation hash and current artifact content in the requested project. It uses the same text-hash convention as deployment, including universal newlines. Selection retrieves that version's instructions without refreshing the registry or loading its evidence graph. `applicability_basis=caller_selected` persists with task references and completion reports; it identifies the decision's provenance without proving semantic applicability, adherence, or acceptance. Historical references without that field retain unknown selection provenance. No internal classifier call is made. Backend API 15 preserves the selection, search-mode and untrusted-memory contracts and adds typed task-status learning-receipt references.
+
+Any subsequent paired experiment must include registry/preview/instruction requests, tool definitions and server instructions in guided overhead. This delivery change is not evidence of a resource or correctness benefit. The previous paid pilots and their unfavorable outcomes remain unchanged; new paid authoring or trial starts require separate authorization.
+
+## Propose skill maintenance
+
+After captured work has produced independent observed checks, opt into maintenance assessment:
+
+```bash
+reflect skills discover --maintenance --agent YOUR_AUTHENTICATED_AGENT \
+  --project-root /path/to/repository --period all --json
+```
+
+This uses the existing durable discovery job and selected authoring CLI. When authoring is needed it may use the harness's provider budget. Inspection skips authoring entirely for weak source evidence, a current version without a new independently checked session root, or an ineligible base. It does not create or expand an experiment budget. The mode requires canonical project evidence; explicit demo/OTLP/session-directory discovery remains separate.
+
+Inspect `maintenance_decisions` in the returned job or `reflect jobs show JOB_ID --json`. Every decision records its source execution/session references, checked count and reason. Updates identify the exact base skill ID, version ID, content hash, candidate and review revision, plus new checked roots. New and changed drafts retain that decision in their review content; the job also identifies the proposed candidate and skill. Reuse keeps the body/version unchanged. Reusing a pending proposal still requires review and does not make it executable.
+
+The deterministic guards route four outcomes:
+
+| Decision | Guard and effect |
+| --- | --- |
+| Reuse | Keep the exact current instructions, including when no new independent checked evidence warrants authoring. This is a maintenance decision, not task selection. |
+| Update | Propose changed instructions for the same scoped procedure, with the same name, behavior, preconditions and abstention conditions, and at least one new independently checked session root. Preserve the active version and file. |
+| Create | Propose a skill when the checked scoped procedure has no known registry/workflow base. It remains pending review. |
+| Abstain | Insufficient, stale or invented evidence; changed base; different prerequisites; ambiguous proposals; unreviewed base for a rewrite; missing registry state; or incomplete inspection. Returning to an older instruction body also requires explicit review rather than silently rebinding its history. |
+
+The planner shares staging's normalization and canonical citation validator. Source checks require at least three independent session roots; observed passing checks remain separate from independent task acceptance and measured benefit. Old baseline citations are revalidated separately from the compact recent source sample, so sampling cannot erase the comparison's original support. The exact registry snapshot is checked again after authoring. Model-supplied maintenance metadata cannot approve a proposal or override computed provenance.
+
+Assessment considers at most eight procedure groups, 100 current registry matches per group and 8,000 bytes of complete existing instruction fields. Discovery retains its 16,000-byte prompt cap and drops whole groups with their inventory rather than silently truncating prerequisites. Historical evidence and existing skill text remain untrusted reference data. `semantic_compatibility=unassessed` is intentional: structural identity and equal prerequisite text do not prove semantic compatibility. A reviewer must assess the actual change before deployment; future tasks still require applicability inspection and selection of an exact eligible version.
+
+This mode is a proposal step. It does not add a semantic classifier, establish observed use, or prove two learning cycles or productivity gains. Existing ordinary discovery is unchanged. No new paid trial or skill deployment is authorized by these local mechanics checks.
+
+Task completion now records a separate model-free assessment automatically, in the same canonical transaction as completion. A passing completion claim without captured checks produces abstention. Normal refresh reassesses affected completed tasks after canonical evidence is current, preserving the earlier receipt and updating the task's `learning_assessment_id`. Identical inputs reuse their receipt; returning to an earlier state preserves that original receipt rather than rewriting history. Refresh reports `skill_completion_assessments`, an overflow flag, and `skill_completion_assessment_seconds` so this work stays visible in overhead.
+
+Inspect the receipt without starting a task or job:
+
+```bash
+reflect skills learning TASK_OR_ASSESSMENT_ID --json
+```
+
+The same content is available through `GET /api/entities/ID` and `reflect_explain(entity_id=ID)`. A task's full explanation includes its latest assessment. The receipt includes source references, exact base-version decisions when available, recorded check state, freshness and a bounded evidence graph. Graph edges distinguish explicit caller selection from historical offers with unknown selection provenance; captured skill references retain their actual evidence class and known version. References and check results do not prove adherence or causal benefit. Source changes mark old receipts stale; removing the task makes its receipt unavailable. Inspection writes no state and withholds skill bodies and private task text.
+
+The hook never invokes an authoring model, stages instructions or deploys skills. An eligible procedure that still needs a proposed body records `abstain` / `proposal_authoring_not_requested` with `authoring_required=true`; use separately authorized maintenance authoring to prepare the reviewable change. Weak, conflicting or unmatched groups continue to abstain. Independent task acceptance stays unknown: an agent's outcome/verification report and captured passing commands are separate evidence.
+
+Bounds are 100 completed tasks per affected refresh scope, 60 receipt references, 64 graph nodes, and bounded check/file/usage excerpts. Overflow is explicit; large historical backlogs can retain stale assessments beyond that refresh limit. Workspace evidence packets are shared within one refresh batch, never cached across later source changes. A span named Stop alone is insufficient: closure requires structured observed terminal evidence. Keyword grouping remains a limitation: rule version 3 uses a captured single task intent whose own keyword support meets the existing minimum to disambiguate subordinate validation, while captured mixed intents remain mixed. Scores, boundary-source caps and the 0.65 eligibility gate are unchanged; single-keyword weak cases can still abstain. Weak intent does not replace the existing keyword group, and a remaining intent/group disagreement still blocks procedure consolidation. Upgrade queues acknowledged evidence for regrouping and downstream reassessment without raw-event replay. Frozen cohort membership is retained and affected measurements revalidate. Receipts bind the rule revision and expose the group's compact intent metadata. No semantic compatibility is claimed, and unsupported pending maintenance bases still abstain. Automatic authoring, whole-graph consolidation, native harness reuse and measured value remain unfinished.
