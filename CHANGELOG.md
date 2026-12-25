@@ -100,7 +100,7 @@
 
 - Give the report writer a 64 MiB SQLite page cache and request utility priority on macOS when normalizing at least 1,000 pending events.
 
-- Record pilot measurements and current evaluation limits in repository documentation, preserving the unsuccessful memory result separately from implementation validation and native feasibility.
+- Record pilot measurements and current evaluation limits in repository documentation, preserving the unsuccessful memory result separately from implementation validation and native feasibility. Document Claude Code through LiteLLM with an OpenAI key, including its incomplete paired result and verified accounting limits.
 
 - Use captured task intent to disambiguate subordinate validation in keyword execution groups. Rule version 3 preserves score and evidence gates, retains mixed requests, and rechecks acknowledged stores without replaying raw telemetry. Frozen cohort membership is retained while affected measurements revalidate.
 

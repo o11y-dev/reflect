@@ -64,6 +64,9 @@ variants. It demonstrates the workflow, not a measured benefit. See the
 [engineer quickstart and team pilot](docs/evaluation.md) for bounded live trials,
 custom cases, portable reports and the connected Codex → discovery → reviewed skill → held-out evaluation cycle. Choose a model explicitly and inspect the frozen plan before running it. The pilot's invocation limit counts harness starts, not provider requests or a dollar budget.
 
+For Claude Code using an OpenAI key, see the [LiteLLM evaluation route](docs/evaluation.md#claude-code-through-litellm-and-openai).
+Keep the coding harness, actual model provider and verified usage separate.
+
 Use [bounded AI diagnosis](docs/diagnostics.md) to propose evidence-cited explanations for recorded work. Each prepared scope permits one text-only request; results require independent verification and cannot deploy skills.
 
 ## Quick Start
