@@ -3,11 +3,39 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from reflect.agent_output import decode_codex_output, native_usage_counters
 from reflect.api_endpoints import api_base_url
 from reflect.evaluation.models import EvaluationAgentSpec, EvaluationUsage, Scenario
+
+
+def codex_authentication_configuration(
+    authentication: str | None = None, api_endpoint: str | None = None,
+) -> dict[str, str]:
+    if authentication not in (None, 'current', 'openai_api_key'):
+        raise ValueError('Choose current or openai_api_key authentication')
+    if api_endpoint is not None and authentication != 'openai_api_key':
+        raise ValueError('An API endpoint requires openai_api_key authentication')
+    configuration = {'authentication': authentication} if authentication is not None else {}
+    if authentication == 'openai_api_key':
+        configuration['api_base_url'] = api_base_url(
+            api_endpoint or os.environ.get('OPENAI_BASE_URL') or 'https://api.openai.com/v1'
+        )
+    return configuration
+
+
+def codex_child_environment(
+    configuration: Mapping[str, object], environment: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    env = dict(os.environ if environment is None else environment)
+    if configuration.get('authentication') == 'openai_api_key':
+        key = env.get('OPENAI_API_KEY', '').strip()
+        if not key:
+            raise ValueError('Configure OPENAI_API_KEY before this native Codex run')
+        env['CODEX_API_KEY'] = key
+    return env
 
 
 def usage_from_codex(stdout: str) -> EvaluationUsage:
@@ -46,7 +74,8 @@ class ExternalAgent:
 
 
 class CodexAgent(ExternalAgent):
-    def __init__(self, model: str, *, executable: str = "codex", authentication: str | None = None):
+    def __init__(self, model: str, *, executable: str = "codex", authentication: str | None = None,
+                 api_endpoint: str | None = None):
         if not model.strip():
             raise ValueError("Choose --model to pin the requested model for both variants")
         super().__init__(
@@ -69,13 +98,9 @@ class CodexAgent(ExternalAgent):
             output_format="codex_jsonl",
         )
         self.spec.kind = "codex"
-        if authentication not in (None, 'current', 'openai_api_key'):
-            raise ValueError('Choose current or openai_api_key authentication')
-        if authentication is not None:
-            self.spec.configuration['authentication'] = authentication
+        self.spec.configuration.update(codex_authentication_configuration(authentication, api_endpoint))
         if authentication == 'openai_api_key':
-            endpoint = api_base_url(os.environ.get('OPENAI_BASE_URL') or 'https://api.openai.com/v1')
-            self.spec.configuration['api_base_url'] = endpoint
+            endpoint = self.spec.configuration['api_base_url']
             self.spec.command.extend(['--config', 'openai_base_url=' + json.dumps(endpoint)])
             self.spec.command.extend(['--config', 'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_API_KEY"]'])
         self.spec.isolation = [
@@ -122,8 +147,10 @@ class CycleCodexAgent(CodexAgent):
         reasoning_effort: str = "medium",
         executable="codex",
         authentication: str | None = None,
+        api_endpoint: str | None = None,
     ):
-        super().__init__(model, executable=executable, authentication=authentication)
+        super().__init__(model, executable=executable, authentication=authentication,
+                         api_endpoint=api_endpoint)
         self.spec.command.remove("--ephemeral")
         self.spec.command.extend(["--config", f'model_reasoning_effort="{reasoning_effort}"'])
         self.spec.configuration.update({

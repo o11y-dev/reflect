@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from reflect.agent_output import decode_codex_output
-from reflect.evaluation.agents import ExternalAgent, usage_from_codex
+from reflect.evaluation.agents import ExternalAgent, codex_child_environment, usage_from_codex
 from reflect.evaluation.models import (
     EvaluationCaseRef,
     EvaluationPlan,
@@ -257,11 +257,7 @@ class EvaluationRunner:
                     if not key.startswith(("REFLECT_", "OTEL_"))
                 }
                 env["NO_COLOR"] = "1"
-                if plan.agent.configuration.get('authentication') == 'openai_api_key':
-                    key = os.environ.get('OPENAI_API_KEY', '').strip()
-                    if not key:
-                        raise ValueError('Configure OPENAI_API_KEY before this native Codex run')
-                    env['CODEX_API_KEY'] = key
+                env = codex_child_environment(plan.agent.configuration, env)
                 preflight.require_guided(assignment, case)
                 if self.before_invocation:
                     self.before_invocation(assignment, prompt, directory, workspace)

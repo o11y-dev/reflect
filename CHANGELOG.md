@@ -16,7 +16,11 @@
 
 ### Added
 
-- Browse and search local conversation History independently of analytics through Sessions, `reflect history`, four read-only MCP tools and the bundled `reflect-history` reference skill. Native indexing uses private SQLite/FTS storage, incremental checkpoints, revision-bound message windows and explicit workspace content/tool consent. Backend API 14 requires restarting older daemons.
+- Freeze explicit OpenAI-key authentication across native pilot source capture, discovery and comparison. Pilot preparation records the credential mode and endpoint fingerprint; missing keys stop before reserving a model start. Backend API 15 requires restarting older daemons.
+
+- Add a Project Knowledge guide connecting earlier-work search, current code locations, reviewed procedures and controlled benefit checks.
+
+- Browse and search local conversation History independently of analytics through Sessions, `reflect history`, four read-only MCP tools and the bundled `reflect-history` reference skill. Native indexing uses private SQLite/FTS storage, incremental checkpoints, revision-bound message windows and explicit workspace content/tool consent. Backend API 15 requires restarting older daemons.
 
 - Load session Summary, Execution, Changes and Evidence on demand from bounded canonical queries without reloading the conversation.
 
@@ -26,11 +30,11 @@
 
 - Read Cursor skill-authoring output as bounded native streams. Require a matching session and successful terminal record, extract the final assistant body, and support an explicit catalog-checked model route through discovery job arguments. Draft evidence and review gates still apply; native usage remains unverified.
 
-- Add explicit per-execution OpenAI-key authentication for native Codex evaluations. Freeze the endpoint and credential source, keep keys out of plans/arguments, and expose the configured mode separately from authentication success. Backend API 12 requires restarting older daemons.
+- Add explicit per-execution OpenAI-key authentication for native Codex evaluations. Freeze the endpoint and credential source, keep keys out of plans/arguments, and expose the configured mode separately from authentication success. Backend API 15 requires restarting older daemons.
 
-- Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection. Backend API 12 requires restarting older daemons.
+- Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection. Backend API 15 requires restarting older daemons.
 
-- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 12 requires restarting older daemons.
+- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 15 requires restarting older daemons.
 
 - Automatically record model-free skill-maintenance assessments when tasks complete and reassess them after captured evidence refreshes. Inspect immutable receipts and bounded provenance graphs through CLI, API and MCP; distinguish reported completion, explicit selection, historical offers, observed references and check results. Authoring and deployment remain separate reviewed steps.
 
@@ -83,6 +87,10 @@
 - Guidance comparisons expose cache token mix, observed cache-read share, verified success rate, and cost per verified success to show cost drivers alongside outcome.
 
 ### Changed
+
+- Show the actual controlled-evaluation treatment, precise USD estimates, task-time totals and measurement coverage in Impact. Keep workflow comparison counts distinct, and make long AI questions readable on mobile without hiding the complete question.
+
+- Explain the engineering value and evidence requirements in the Inbox, Workflows, Skills and Impact views, including a useful next step when no controlled tests are recorded.
 
 - Reuse per-session tool counts and graph nodes during refresh. Decode step attributes once when grouping workflow activity into turns.
 

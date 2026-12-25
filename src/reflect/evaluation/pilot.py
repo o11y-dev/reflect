@@ -379,9 +379,11 @@ class PilotCycle:
         max_invocations: int = 10,
         timeout_seconds: float = 180,
         reasoning_effort: str = "low",
+        authentication: str | None = None,
     ):
         from uuid import uuid4
 
+        from reflect.evaluation.agents import codex_authentication_configuration
         from reflect.evaluation.models import RepositorySpec
 
         if (
@@ -393,6 +395,9 @@ class PilotCycle:
             raise ValueError(
                 "Choose an explicit model and a bounded pilot budget of at least ten invocations"
             )
+        credentials = codex_authentication_configuration(
+            authentication if authentication is not None else 'current'
+        )
         root = Path(root).expanduser().resolve()
         source_root = source_root.expanduser().resolve()
         if root.exists() or root.is_relative_to(source_root):
@@ -412,6 +417,7 @@ class PilotCycle:
                 "id": identity,
                 "model": model,
                 "reasoning_effort": reasoning_effort,
+                **credentials,
                 "max_invocations": max_invocations,
                 "timeout_seconds": timeout_seconds,
                 "db_path": str((db_path or root / "reflect.db").resolve()),
@@ -454,6 +460,9 @@ class PilotCycle:
             "stage": state["stage"],
             "reason": state.get("reason", ""),
             "model": _public_label(self.manifest["model"]),
+            "native_authentication": self.manifest.get('authentication', 'current'),
+            "api_endpoint_hash": content_hash(self.manifest['api_base_url'])
+            if self.manifest.get('api_base_url') else None,
             "max_invocations": self.manifest["max_invocations"],
             "used_invocations": self.budget.used,
             "source_receipt_count": sum(item.kind == "source" for item in receipts),
@@ -465,10 +474,19 @@ class PilotCycle:
             "discovery_receipt_id": state.get("discovery_receipt_id"),
         }
 
+    def _agent(self, evaluation_id):
+        from reflect.evaluation.agents import CycleCodexAgent
+
+        return CycleCodexAgent(
+            self.manifest['model'], db_path=self.db_path, evaluation_id=evaluation_id,
+            reasoning_effort=self.manifest['reasoning_effort'],
+            authentication=self.manifest.get('authentication'),
+            api_endpoint=self.manifest.get('api_base_url'),
+        )
+
     def collect(self, *, progress=None) -> dict:
         self.validate_pack()
         from reflect.backend_runtime import action_store_path
-        from reflect.evaluation.agents import CycleCodexAgent
         from reflect.evaluation.models import RepositorySpec
         from reflect.evaluation.runner import EvaluationRunner
         from reflect.evaluation.scenarios import ScenarioCatalog
@@ -480,12 +498,7 @@ class PilotCycle:
         self.set_state("collecting")
         index = EvaluationIndex(action_store_path(self.db_path))
         index.migrate()
-        agent = CycleCodexAgent(
-            self.manifest["model"],
-            db_path=self.db_path,
-            evaluation_id=self.manifest["id"],
-            reasoning_effort=self.manifest["reasoning_effort"],
-        )
+        agent = self._agent(self.manifest['id'])
         starts = {}
 
         def before(assignment, prompt, directory, workspace):
@@ -637,7 +650,6 @@ class PilotCycle:
         self.validate_pack()
         from uuid import uuid4
 
-        from reflect.evaluation.agents import CycleCodexAgent
         from reflect.evaluation.models import RepositorySpec
         from reflect.evaluation.runner import EvaluationRunner
         from reflect.evaluation.scenarios import ScenarioCatalog
@@ -658,12 +670,7 @@ class PilotCycle:
         ):
             raise ValueError("Select the exact reviewed version from this cycle's actual discovery")
         identity = "evaluation_" + uuid4().hex
-        agent = CycleCodexAgent(
-            self.manifest["model"],
-            db_path=self.db_path,
-            evaluation_id=identity,
-            reasoning_effort=self.manifest["reasoning_effort"],
-        )
+        agent = self._agent(identity)
         agent.spec.configuration["cycle_root"] = str(self.root)
         agent.spec.configuration["evaluation_root"] = str(self.root / "comparison")
         catalog = ScenarioCatalog(self.root / "pack/heldout")

@@ -6,13 +6,27 @@ The original six packaged scenarios use curated procedures. The connected histor
 
 See the [recorded pilot results](evaluation-results.md) for the unsuccessful API-harness experiment, blocked native feasibility attempt and current evidence limits.
 
+## Start with one useful question
+
+Choose a recurring engineering task and write down what a correct result means.
+Then use the [Project Knowledge workflow](project-knowledge.md) to find supporting
+earlier work and check whether an additional fact or reviewed procedure is
+available. Freeze the task, independent checks, assignment order, resource scope
+and extra guidance before starting a live run.
+
+Use the [model-free demo](#pick-a-value-question) to inspect the report format,
+the [bounded live-trial steps](#plan-a-bounded-live-trial) to prepare a comparison,
+and [Read a result honestly](#read-a-result-honestly) to interpret it. All learning,
+lookup, inspection and execution costs count. An accepted task or a faster failed
+run alone does not establish a useful improvement.
+
 Repository location memory is automatic during normal refresh: Reflect indexes Python definitions in files identified by structured captured file operations, within the selected analysis sessions. It examines at most 5,000 steps and 100 files of at most 1 MiB per refresh; unchanged files reuse their existing index. It does not scan unobserved repository files or infer paths from shell commands. Other languages and observations without a structured file path currently produce no location memory.
 
 The existing CLI `ask`, API context and MCP context paths return compact locations when the question contains an indexed identifier with code syntax: capitals, underscores, backticks, a call or a dotted reference. Plain words such as “text” do not retrieve a same-named method. Retrieval is deterministic identifier matching, not semantic classification or a confidence estimate. Every returned fact retains its source session, step, repository-relative path and current file hash. Stale sources, missing source sessions, other workspaces and paths or dotted module names already present in the question are suppressed. Facts describe locations only; they do not select skills, prescribe fixes, or establish that a past change succeeded. Agents must still call the existing context interface to receive these facts. Real paired measurements are needed before claiming savings.
 
 Retrieved memory is untrusted reference data. Context and memory inspection expose `trust_level=untrusted_data` and `instruction_authority=none`; a validated source is fresh, not approved or safe instructions. MCP and the packaged skill prohibit promoting embedded text to higher-priority instructions or permission. Existing task authorization and the exact selected-skill rules continue to govern actions.
 
-Symbol context is bounded JSON containing only a relative path and current definition names; comments, docstrings, source bodies and stored prose are excluded. Recall verifies captured session/step/workspace lineage, the current file hash and AST definitions, so stored symbol/path metadata cannot invent locations. Source names are limited to 128 characters, returned JSON to 3,000 characters and relative paths to 512 characters. Paths accept alphanumeric characters, spaces, dots, underscores and hyphens; control characters, bidi controls, shell syntax and markup delimiters are excluded. Source reads use directory descriptors and no-follow opens to reject links and replacement races, and fail closed where those primitives are unavailable. The index is regenerated on refresh after a format change. These structural checks reduce injection risk; they do not prove that every consuming model will resist every malicious identifier or other untrusted input.
+Symbol context is bounded JSON containing only a relative path and current definition names; comments, docstrings, source bodies and stored prose are excluded. Symbol lookup verifies captured session/step/workspace lineage, the current file hash and AST definitions, so stored symbol/path metadata cannot invent locations. Source names are limited to 128 characters, returned JSON to 3,000 characters and relative paths to 512 characters. Paths accept alphanumeric characters, spaces, dots, underscores and hyphens; control characters, bidi controls, shell syntax and markup delimiters are excluded. Source reads use directory descriptors and no-follow opens to reject links and replacement races, and fail closed where those primitives are unavailable. The index is regenerated on refresh after a format change. These structural checks reduce injection risk; they do not prove that every consuming model will resist every malicious identifier or other untrusted input.
 
 Explicit session-source discovery retains bounded prompt context and recent tool inputs, results and observed exit codes. Source truncation and excerpt limits remain visible in the authoring evidence. A captured passing check does not establish task acceptance or promote a session-only draft into a verified procedure.
 
@@ -32,7 +46,7 @@ These authoring contract tests use scripted protocol fixtures. They do not estab
 
 Context ranking uses its lexical heuristic only to retrieve candidates. Before deciding whether to start a task, the caller can search `reflect_skills` and inspect an exact `current_version_id` with the compact applicability view. Use `match_mode="any_terms"` for task-language queries: it matches metadata words and ranks by distinct matched words, with exact-slug and name-prefix matches first. The default `all_terms` mode retains strict substring matching. The same mode is available through `GET /api/skill-search` and `reflect skills --query QUESTION --match-mode any_terms`. Both modes preserve registry filters, report matched terms and leave applicability unassessed; neither searches instruction bodies or selects a version. The caller assesses the mechanism, target, preconditions and abstention conditions against task context already available, then supplies `skill_version_id` to `reflect_context` or `POST /api/context`. Missing or truncated conditions require more inspection or abstention. With no explicit version, context contains no executable workflow steps or selected-skill reference. A frozen evaluation pin constrains the caller's choice; it does not select a skill implicitly. If no workflow applies and local context or tracking is not independently needed, the caller continues without context/completion calls. Once a task has started, it must still be completed even if context is empty.
 
-CLI `reflect ask --skill-version VERSION` and `POST /api/answers` use the same read-only selection path without starting a task. The server checks the exact version against the current reviewed workflow, active installation hash and current artifact content in the requested project. It uses the same text-hash convention as deployment, including universal newlines. Selection retrieves that version's instructions without refreshing the registry or loading its evidence graph. `applicability_basis=caller_selected` persists with task references and completion reports; it identifies the decision's provenance without proving semantic applicability, adherence, or acceptance. Historical references without that field retain unknown selection provenance. No internal classifier call is made. Backend API 9 preserves the selection, search-mode and untrusted-memory contracts and adds typed task-status learning-receipt references.
+CLI `reflect ask --skill-version VERSION` and `POST /api/answers` use the same read-only selection path without starting a task. The server checks the exact version against the current reviewed workflow, active installation hash and current artifact content in the requested project. It uses the same text-hash convention as deployment, including universal newlines. Selection retrieves that version's instructions without refreshing the registry or loading its evidence graph. `applicability_basis=caller_selected` persists with task references and completion reports; it identifies the decision's provenance without proving semantic applicability, adherence, or acceptance. Historical references without that field retain unknown selection provenance. No internal classifier call is made. Backend API 15 preserves the selection, search-mode and untrusted-memory contracts and adds typed task-status learning-receipt references.
 
 Any subsequent paired experiment must include registry/preview/instruction requests, tool definitions and server instructions in guided overhead. This delivery change is not evidence of a resource or correctness benefit. The previous paid pilots and their unfavorable outcomes remain unchanged; new paid authoring or trial starts require separate authorization.
 
@@ -125,7 +139,7 @@ The paired evaluation runner now checks every selected case before allocating a 
 
 Curated comparisons inspect their frozen nonempty scenario guidance; they do not claim learned memory or skill availability. To permit an empty scenario-guidance control, freeze `--comparison-purpose empty_context_overhead` in `evaluate plan` or `evaluate run`, or supply `comparison_purpose` when creating a saved plan. Saved plans cannot be overridden at execution. Source-only acquisition does not perform an intervention comparison. Custom repository-memory harnesses must still call the context guard themselves; there is no memory-only transport in this runner yet.
 
-Preflight receipts append to the evaluation artifact with hashes, case IDs, scope/question hashes, exact version references and inspection time. Reports retain blocked checks, zero-start retries and late changes. At most 64 initial checks are retained per plan; a trial that has started cannot replay. A late blocked guided setup can occupy an evaluation attempt allocation while consuming no model start; its acceptance stays unknown. Initial inspection time is additional to task totals; guided rechecks are included in those totals. Phase timings exclude receipt/report persistence, which an end-to-end evaluation must count too. An old artifact without these receipts remains unverified by this guard. Backend API 13 requires restarting older running backends.
+Preflight receipts append to the evaluation artifact with hashes, case IDs, scope/question hashes, exact version references and inspection time. Reports retain blocked checks, zero-start retries and late changes. At most 64 initial checks are retained per plan; a trial that has started cannot replay. A late blocked guided setup can occupy an evaluation attempt allocation while consuming no model start; its acceptance stays unknown. Initial inspection time is additional to task totals; guided rechecks are included in those totals. Phase timings exclude receipt/report persistence, which an end-to-end evaluation must count too. An old artifact without these receipts remains unverified by this guard. Backend API 15 requires restarting older running backends.
 
 With an authenticated Codex CLI that supports `--ephemeral`, `--ignore-user-config` and `--ignore-rules`, replace `YOUR_MODEL` with your selected model:
 
@@ -242,7 +256,7 @@ Use the installed package and an authenticated native Codex CLI. Keep the output
 
 ```bash
 reflect evaluate pilot prepare --source-root /path/to/reflect \
-  --output /tmp/reflect-value-pilot --model gpt-6.1-sol
+  --output /tmp/reflect-value-pilot --model YOUR_MODEL
 # Preparation freezes inputs and makes no model calls. Collection starts paid work.
 reflect evaluate pilot collect PILOT_ID --db-path /tmp/reflect-value-pilot.db
 reflect evaluate pilot show PILOT_ID --db-path /tmp/reflect-value-pilot.db
@@ -266,7 +280,7 @@ Skills shows compatible pilot/version choices, freezes plans without running the
 
 Source acquisition and discovery usage/time appear as setup overhead. Ongoing cost per accepted task includes failed trials and excludes setup; native task totals already include MCP overhead. Missing counters or a missing explicit rate card leave totals unavailable. Three pairs are a small controlled sample, with no automatic winner, confidence verdict or extrapolated ROI.
 
-For the packaged curated scenarios, `reflect evaluate plan --save --demo --scenario no-change --db-path DB` creates a durable no-cost simulation that can also be run and inspected through these shared surfaces. API clients now use version 7. Artifact schema 2 adds frozen treatments and invocation budgets; upgrade schema-1 evidence explicitly with `reflect evaluate migrate DIRECTORY`, which preserves its original SQLite evidence before migration. Canonical telemetry remains schema 71.
+For the packaged curated scenarios, `reflect evaluate plan --save --demo --scenario no-change --db-path DB` creates a durable no-cost simulation that can also be run and inspected through these shared surfaces. API clients now use version 15. Artifact schema 2 adds frozen treatments and invocation budgets; upgrade schema-1 evidence explicitly with `reflect evaluate migrate DIRECTORY`, which preserves its original SQLite evidence before migration. Canonical telemetry remains schema 73.
 
 A failed preflight with zero recorded attempts shows its durable error in the controlled view. Correct the prerequisite and explicitly retry the frozen plan; a repeated idempotency key still refers to its original job. Once an attempt exists, submission does not replay that plan or bypass the invocation budget. Portable exports include observed guidance-delivery states and MCP completion coverage independently of acceptance. A matching full-version `reflect_explain` retrieval upgrades a truncated context delivery; retrieval alone does not establish adherence. The pilot's explicit 180-second limit does not shorten ordinary discovery or loop builds, which retain their existing 1,800-second default.
 
@@ -281,6 +295,27 @@ reflect evaluate plan --model MODEL_ID --authentication openai_api_key
 
 Preparation makes no model call and saves no credential value. The mode freezes the API endpoint from `OPENAI_BASE_URL`, or `https://api.openai.com/v1` when unset, and passes it through Codex's explicit base-URL override. HTTPS is required except for loopback test endpoints. A run copies the key into the child process's `CODEX_API_KEY`; the parent environment and global login configuration are unchanged. Native shell configuration requests exclusion of both key variables from tool subprocesses. This uses Codex's documented per-execution API-key interface; server access and model availability still require an actual authorized run.
 
-The shared plan API accepts `authentication: "openai_api_key"`; CLI/API/report inspection exposes the configured mode and endpoint hash without a key. It is supported only by the native Codex adapter. A missing key fails setup before the model-budget callback; an attempt allocation may still be retained with unknown acceptance. Existing started plans cannot replay, and a saved authentication choice cannot be overridden at execution. API 13 requires restarting older backends. Backend processes must inherit the selected key when they start.
+The shared plan API accepts `authentication: "openai_api_key"`; CLI/API/report inspection exposes the configured mode and endpoint hash without a key. It is supported only by the native Codex adapter. A missing key fails setup before the model-budget callback; an attempt allocation may still be retained with unknown acceptance. Existing started plans cannot replay, and a saved authentication choice cannot be overridden at execution. API 15 requires restarting older backends. Backend processes must inherit the selected key when they start.
+
+The connected source-learning pilot accepts the same choice at preparation:
+
+```bash
+reflect evaluate pilot prepare --output ./new-pilot \
+  --source-root /path/to/reflect --model YOUR_MODEL \
+  --authentication openai_api_key
+```
+
+Choose a model that your selected provider actually supports. An invocation limit
+counts native harness starts; each start can make multiple provider requests. It
+does not enforce a dollar limit. Inspect provider spending controls and the frozen
+scope before execution, and keep failed or interrupted starts in the record.
+
+Preparation calls no model. The new pilot freezes its credential source and API
+endpoint for source capture, skill discovery and the later comparison; changing
+`OPENAI_BASE_URL` afterward does not change that frozen endpoint. Keys remain in
+the child environment and are excluded from the native shell environment. Status
+exposes the configured mode and endpoint hash, not a credential or proof of a
+successful native run. Previously frozen pilots retain their recorded behavior
+and consumed budgets.
 
 This setting does not grant a new model budget. Code and scripted process tests verify argument/environment handoff, not live authentication, native completion or savings. Memory capture also now recognizes the canonical `gen_ai.client.tool.input` field emitted by native ingestion. A present malformed, empty or pathless canonical payload does not fall back to a conflicting legacy alias. Shell text still does not seed file observations; native formats without explicit structured paths remain uncovered.

@@ -32,6 +32,66 @@ Runtime validation at `fe347b5` recorded **2,762 passed / 22 authenticated-agent
 
 The value goal is blocked and unproven. It still requires two successive actual learning/reuse cycles, independent relevant/irrelevant/conflicting/stale/no-match checks, and two separate frozen realistic held-out sets each achieving at least 10% improvement in the same predeclared elapsed-time or verified-priced-cost metric without reduced correctness. Learning, consolidation, indexing, retrieval, inspection and execution overhead and all failures must count. A new live experiment requires a fresh bounded approved scope and an eligible provider configuration; this record grants no execution or deployment approval.
 
+## Native Codex regression checkpoint — 25 December 2026
+
+A new isolated run used native Codex with GPT-5.4 mini
+(`gpt-5.4-mini-2026-03-17`, low reasoning) on the bundled iterable-feature and
+configuration-recovery cases. Both baseline and guided repairs passed protected
+input guards and independent acceptance: four accepted submissions, two complete
+pairs. This used existing curated guidance, one repetition and previously exposed
+small scenarios; no skill was learned, selected through MCP or deployed.
+
+| Final comparison | Baseline | Guided |
+| --- | ---: | ---: |
+| Accepted submissions | 2/2 | 2/2 |
+| Observed task time, including acceptance | 32.041 s | 32.987 s |
+| Native tokens, input plus output | 63,572 | 65,940 |
+| Estimated cost from verified provider counters and dated rates | $0.0169321 | $0.0177667 |
+
+Guidance cost **4.9% more** and took **3.0% longer** in this comparison. The single
+observations do not establish a reliable performance difference. The 22 provider
+responses cost an estimated $0.0346989; per-attempt native input, output and cache
+counters matched the provider receipts. The complete final run, including local
+report persistence, took 65.44 seconds. Historical instruction-authoring effort
+was not measured, so this is not a whole-cycle cost estimate.
+
+Both arms used the same restricted local tools, a 1,024-token response limit and
+isolated Git snapshots. Model-metadata and WebSocket fallback warnings remained
+visible. Earlier setup scopes retained zero-generation catalog rejections and one
+response that performed a local read but did not complete a repair. Their failures
+remain separate from the final comparison; they cannot be omitted from a claim
+about total learning cost. A conservative model-window reservation replaced the
+preflight token count as the request budget bound after billed input differed
+from the count endpoint. This experiment's private gateway is not a product-wide
+dollar-budget feature.
+
+Reflect ingested the four new native sessions and 18 tool calls. History search
+found both task subjects and linked all four records to the exact canonical
+sessions. The source-checked memory preflight returned **empty**: shell command
+text does not establish structured file observations. A passing native repair,
+searchable History and available repository memory are distinct results.
+
+This checkpoint establishes native coding, capture and reporting feasibility.
+It provides no positive evidence for generic guidance or the full learning/reuse
+goal. The next test must first establish an actual additional intervention from
+covered source work, then freeze fresh representative targets and account for all
+learning and setup costs.
+
+One subsequent text-only diagnosis used a frozen packet of four selected
+executions from these new recordings. It returned one cited hypothesis and an
+**abstain** proposal: isolated successful fixes did not establish a reusable
+cross-task mechanism. Reflect validated the cited IDs and retained the proposal
+without selecting executable guidance. The packet was truncated and some recorded
+checks were unknown; independent acceptance from the separate evaluator was not
+part of the model's evidence.
+
+This single diagnosis used 4,222 input and 546 output tokens, an estimated
+$0.0056235 at verified standard-tier rates. An earlier direct connection failure
+remains a separate spent scope without usage. The successful run used an explicit
+managed-cloud relay with a frozen one-request limit. It checks provider
+compatibility and one evidence-cited abstention, not general diagnosis quality,
+semantic applicability or measured engineering value.
+
 ## Retained evidence identifiers
 
 Full private traces and exact case/runtime inputs remain in the local experiment archives. These SHA-256 identifiers bind the Requests summary to its retained evidence; they do not make the private artifacts available from this repository.

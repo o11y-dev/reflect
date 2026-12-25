@@ -2,7 +2,7 @@
 
 **Status** — Implemented and locally validated on the History branch. See
 [usage](history.md) and [synthetic validation](history-validation.md), including
-review fixes, upgrade/replay checks and the matched AgentsView tradeoffs. The
+review fixes, upgrade/replay checks and measured backfill tradeoffs. The
 targets below remain release criteria; the exact-workspace content pilot and
 legacy-reader retirement are pending. Synthetic retrieval performance does not
 establish engineering savings.
@@ -139,7 +139,7 @@ Compare History with existing conversation reads before switching Sessions. Pilo
 
 - Test all six adapters, duplicate native and telemetry records, nested sessions, forks, missing prompts, compressed sources, malformed input, ordering, revision checks and citations.
 - Test scope isolation, redaction and revocation across storage, FTS indexes, API responses and logs.
-- Benchmark a populated local archive and synthetic transcripts over 200 MiB. Verify query plans, migration time, first refresh, steady-state throughput, memory and additional disk use. Use comparable sessions, queries and page sizes for AgentsView comparisons.
+- Benchmark a populated local archive and synthetic transcripts over 200 MiB. Verify query plans, migration time, first refresh, steady-state throughput, memory and additional disk use. Keep sessions, queries and page sizes fixed across measurement phases.
 - Interrupt and resume indexing. Test lock contention, disk pressure, source disappearance, worker crashes and simultaneous analytics refresh. Verify unchanged syncs skip work.
 - Run Chromium checks for cold launch, search, deep links, message navigation, filters, telemetry-only sessions and refresh stability. Run CLI and MCP smoke tests, the full regression suite, lint, generated dashboard parity and branch privacy checks. Update user documentation and the changelog with the implementation.
 

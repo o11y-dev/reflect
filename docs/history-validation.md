@@ -10,8 +10,8 @@ API 14. Subsequent test/documentation changes do not alter that runtime.
 
 Linux, Python 3.12, an installed package, loopback HTTP and sequential measurement
 phases. The generated Codex archive contains 33 sessions and 25,884 messages,
-including one 220,202,911-byte JSONL session. Both tools receive the same sessions,
-queries and ten-message pages. AgentsView is version 0.50.0.
+including one 220,202,911-byte JSONL session. Queries use the same session cohort
+and ten-message pages across measurement phases.
 The complete native corpus occupies 220,237,709 bytes. Measurement phases run
 sequentially after the regression suite; filesystem caches are not flushed.
 
@@ -76,23 +76,20 @@ after measurement. These append observations do not establish a production p95.
 
 ## Backfill tradeoff
 
-| Matched archive | Reflect | AgentsView |
-|---|---:|---:|
-| Initial indexing | 157.5 s | 26.0 s |
-| Additional database storage | 627 MiB | 292 MiB |
-| Session-list p95 | 12.67 ms | 16.71 ms |
-| Ten-message page p95 | 12.23 ms | 12.20 ms |
-| Repeated lexical-search p95 | 166.06 ms | 6.12 ms |
-| Repeated phrase-search p95 | 130.95 ms | 7.00 ms |
+| Matched archive | Reflect |
+|---|---:|
+| Initial indexing | 157.5 s |
+| Additional database storage | 627 MiB |
+| Session-list p95 | 12.67 ms |
+| Ten-message page p95 | 12.23 ms |
+| Repeated lexical-search p95 | 166.06 ms |
+| Repeated phrase-search p95 | 130.95 ms |
 
-AgentsView's first uncached lexical and phrase requests took 438.3 ms and
-396.8 ms respectively. Reflect's main indexing process peaked at 41.0 MiB RSS;
-this excludes browser and API-server memory. No matching AgentsView memory or
-substring measurement is available.
-
-Reflect meets the indexed-read targets on this fixture. Initial indexing, storage
-and repeated-search performance remain worse than AgentsView. This comparison
-does not establish overall product superiority or engineering savings.
+Reflect's main indexing process peaked at 41.0 MiB RSS; this excludes browser and
+API-server memory. Reflect meets the indexed-read targets on this fixture. Initial
+indexing, additional storage and repeated-search work remain important costs to
+profile on representative archives. These measurements do not establish
+engineering savings and predate the latest native-processing changes.
 
 A same-store reader/writer contention check reproduced p95 reads of 1,125 ms with
 200-record/2-MiB publication batches. The current 25-record/128-KiB batches reduced

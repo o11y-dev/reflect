@@ -196,18 +196,25 @@ def execute_agent_job(
     index = EvaluationIndex(application.user_state.path)
     index.migrate()
     model = arguments.get('model')
-    command = build_authoring_command(capability, model, reasoning_effort=arguments.get('reasoning_effort', 'low'))
     before_invocation = None
+    authentication = None
+    api_endpoint = None
     if arguments.get('cycle_root'):
         from reflect.evaluation.pilot import CycleBudget
         budget = CycleBudget(Path(arguments['cycle_root']) / 'budget.sqlite3')
         if budget.manifest['model'] != model or Path(budget.manifest['db_path']).resolve() != db_path.resolve():
             raise ValueError('The discovery configuration differs from its pilot budget')
+        authentication = budget.manifest.get('authentication')
+        api_endpoint = budget.manifest.get('api_base_url')
         def before_invocation(receipt):
             budget.reserve(receipt.id, 'discovery')
+    command = build_authoring_command(capability, model,
+        reasoning_effort=arguments.get('reasoning_effort', 'low'),
+        authentication=authentication, api_endpoint=api_endpoint)
     invocation = DiscoveryInvocation(index, root=db_path.with_name(db_path.name + '.authoring'),
         requested_model=model,timeout_seconds=arguments.get('timeout_seconds',1800),
-        receipt_id=arguments.get('receipt_id'), before_invocation=before_invocation)
+        receipt_id=arguments.get('receipt_id'), before_invocation=before_invocation,
+        authentication=authentication, api_endpoint=api_endpoint)
     try:
         result = invocation.run(list(command.argv),prompt=prompt,evidence=discovery_packet,cwd=project_root,
             bounded=bool(model) or capability.skill_cli_output == 'cursor_jsonl',

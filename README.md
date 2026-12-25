@@ -34,6 +34,19 @@ the result.
 No hosted backend and no Reflect account are required. Telemetry, task
 evidence, workflow reviews, and SQLite state remain on your machine.
 
+## Put earlier work to use
+
+| What you need | Where to go | What to verify |
+|---|---|---|
+| Find a previous decision or fix | Sessions and History | Open the source and check later corrections. |
+| Reuse a useful engineering procedure | Skills and Workflows | Review the exact version and its prerequisites. |
+| Decide whether the procedure helped | Impact | Check correctness, comparable time/cost and all setup overhead. |
+
+Start with the [Project Knowledge workflow](docs/project-knowledge.md). It connects
+searchable earlier work, current code locations and reviewed procedures to a
+bounded test on the next task. Results and missing evidence remain visible; the
+presence of a memory or skill does not establish a saving.
+
 ## Try guidance on engineering tasks
 
 Run six paired scenarios for recovery, navigation, verification, security, team
@@ -49,7 +62,7 @@ reflect evaluate report ./reflect-demo --format markdown
 The demo makes no model calls and applies identical reference repairs to both
 variants. It demonstrates the workflow, not a measured benefit. See the
 [engineer quickstart and team pilot](docs/evaluation.md) for bounded live trials,
-custom cases, portable reports and the connected Codex → discovery → reviewed skill → held-out evaluation cycle. The connected pilot defaults to GPT-6.1 Sol with a ten-invocation cap.
+custom cases, portable reports and the connected Codex → discovery → reviewed skill → held-out evaluation cycle. Choose a model explicitly and inspect the frozen plan before running it. The pilot's invocation limit counts harness starts, not provider requests or a dollar budget.
 
 Use [bounded AI diagnosis](docs/diagnostics.md) to propose evidence-cited explanations for recorded work. Each prepared scope permits one text-only request; results require independent verification and cannot deploy skills.
 
@@ -441,7 +454,7 @@ The dashboard, CLI and MCP use the same authenticated local FastAPI service.
 Resource comparisons use `GET /api/session-comparison-cohorts` for discovery and
 read-only `POST /api/session-comparisons` for sessions or matched context cohorts.
 MCP exposes the same contracts as `reflect_comparison_options` and `reflect_compare`.
-Backend API version 4 separates model activity records from request, aggregate,
+Backend API version 15 separates model activity records from request, aggregate,
 and unclassified usage observations; `llm_calls` remains only a storage/export name.
 
 Automatic cohorts require closed root sessions with the same repository (or known
@@ -454,7 +467,7 @@ Deltas compare per-session medians, with sample sizes and totals reported separa
 Missing token buckets, incomplete prices and incompatible quality evidence suppress
 unsupported deltas. Zero reference values never produce percentage changes.
 
-Local API resources require `X-Reflect-API-Version: 6`; `/api/backend` remains an
+Local API resources require `X-Reflect-API-Version: 15`; `/api/backend` remains an
 unversioned discovery handshake. Upgrade refreshes schema-71 analysis while preserving
 saved reviews, captured evidence and frozen comparison members. Impact reports actual
 sample counts and coverage; its 10% change threshold is a decision policy and does

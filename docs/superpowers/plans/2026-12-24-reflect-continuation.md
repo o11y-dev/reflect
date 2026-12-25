@@ -4,7 +4,7 @@
 
 Continue the engineer/harness learning cycle: work → capture → consolidate →
 retrieve and assess → use or abstain → verify → measure → refine or retire.
-Prioritize one useful repository-recall workflow before adding more classification,
+Prioritize one useful Project Knowledge workflow before adding more classification,
 labels or automation. The original [learning-cycle goal](2026-12-15-engineer-learning-cycle.md)
 and its evidence requirements still apply.
 
@@ -18,7 +18,7 @@ and its evidence requirements still apply.
    only, above code baseline `be2577b7070fb6eece52d2bbef3a169d1ce0274f`.
    Do not assume an older green run validates a new head.
 4. Verify the snapshot-retention correction below before extending the product.
-5. Continue with the representative workspace and recall checks below.
+5. Continue with the representative workspace and Project Knowledge checks below.
 
 ## Progress already made
 
@@ -42,7 +42,7 @@ flowchart LR
   N --> H[Independent History]
   C --> M[Repository memory and provenance]
   C --> S[Reviewed skill versions]
-  H --> R[Source-backed recall]
+  H --> R[Project Knowledge]
   M --> R
   R --> P[Context preflight and caller selection]
   S --> P
@@ -208,7 +208,7 @@ text, credentials, account details or absolute personal paths. Keep legacy/stati
 telemetry-only reader support until the relevant parity checks permit retirement.
 See [History usage](../../history.md) for the complete contract.
 
-## Then: one measurable repository-recall workflow
+## Then: one measurable Project Knowledge workflow
 
 Choose questions from ordinary completed work **before** searching: an earlier fix,
 a design decision and a validation procedure. Record the expected source session/
@@ -227,13 +227,13 @@ For each question:
    and elapsed lookup time. Include irrelevant, conflicting, stale, wrong-workspace
    and no-match controls.
 
-Improve the weakest measured stage. Prioritize useful coverage and relevant recall
+Improve the weakest measured stage. Prioritize useful coverage and relevant retrieval
 over new labels, keyword classifiers, graph taxonomy or synthetic confidence.
 A successful lookup is not yet evidence of cheaper or faster engineering work.
 
 ## Later: prove the learning/reuse benefit
 
-Only after recall supplies a real intervention, prepare a fresh bounded native
+Only after Project Knowledge supplies a real intervention, prepare a fresh bounded native
 paired experiment. Freeze source work, exact reviewed skill/version, task sets,
 baseline, order, metric, budgets and independent acceptance before execution.
 
@@ -254,6 +254,6 @@ no new paid model starts, merge, release or global instruction deployment.
       weakening coverage.
 - [ ] Verify the full current-head matrix and publish reviewable commits normally.
 - [ ] Complete representative local conversation/search/refresh parity checks.
-- [ ] Record the bounded useful-recall results and controls, including abstentions.
+- [ ] Record bounded Project Knowledge results and controls, including abstentions.
 - [ ] Choose the next change from an observed gap, retaining all old evidence.
 - [ ] Obtain a fresh explicit bounded scope before any new paid/native value trial.
