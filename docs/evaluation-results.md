@@ -34,7 +34,7 @@ The value goal is blocked and unproven. It still requires two successive actual 
 
 ## Native Codex regression checkpoint — 25 December 2026
 
-A new isolated run used native Codex with GPT-5.4 mini
+A new isolated run ([aggregate report](evaluations/native-codex-2026-12-25.json)) used native Codex with GPT-5.4 mini
 (`gpt-5.4-mini-2026-03-17`, low reasoning) on the bundled iterable-feature and
 configuration-recovery cases. Both baseline and guided repairs passed protected
 input guards and independent acceptance: four accepted submissions, two complete
