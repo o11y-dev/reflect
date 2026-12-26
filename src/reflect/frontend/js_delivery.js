@@ -22,7 +22,7 @@
         const summary=r.sha ? r.sha.slice(0,12)+' · '+r.stamp.slice(0,10)+' · '+r.files+' files · +'+r.additions+' −'+r.deletions :
           (r.repository || '')+' #'+r.number+' · '+r.title+(r.authored?' · Authored':'')+(r.reviewed?' · Reviewed':'')+' · '+r.state+' · '+r.author;
         const info=r.sha ? r.sha : ['Review evidence '+(r.reviewers.join(', ')||'unavailable'),'Approvals '+(r.approvals.join(', ')||'none recorded'),'CI '+(r.checks.join(', ')||'unknown'),r.branch,r.merged?'Merged '+r.merged:'',
-          r.commits.length+' commit references',r.calls ? r.tokens+' recorded input/output tokens':'Usage unknown',
+          r.commits.length+' commit references',r.calls ? r.tokens+' recorded tokens (input, cache, output)':'Usage unknown',
           r.priced_calls ? '$'+r.estimated_usd.toFixed(3)+' estimated ('+r.priced_calls+'/'+r.calls+' calls priced)':'Cost unknown',r.url].join(' · ');
         return '<details><summary>'+escHtml(summary)+(links?' · Agent linked':'')+'</summary><p>'+escHtml(info)+'</p>'+(links||'No captured link')+(r.hints||[]).map(h=>'<p>'+source(h.session)+' · '+escHtml(h.confidence)+' '+(h.basis==='patch'?'patch':'branch')+' match, no cost assigned</p>').join('')+'</details>';
       }).join('') : 'No saved report. Enter a checkout root and sync delivery.';

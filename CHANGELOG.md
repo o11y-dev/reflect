@@ -138,6 +138,8 @@
 
 ### Fixed
 
+- Include cache-read and cache-write input in Delivery's allocated and shared token totals, preserving stored cost estimates and single allocation per execution. Resync older saved Delivery reports to recalculate their totals.
+
 - Preserve structured Codex `FileChange` observations for completed edits, additions, deletions and moves. Reuse them for source-checked Python locations without parsing shell text or counting extra tool/model calls; failed and malformed changes cannot seed memory.
 - Publish scoped evaluation refreshes using the same canonical material revision as the backend, so unchanged recordings can expose repaired decoder and derived facts. Bulk memory validation avoids rewriting unchanged state, preserving quiet publications and read-time freshness checks.
 

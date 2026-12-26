@@ -515,7 +515,9 @@ def attribute(conn, root, changes, commits, since):
     unallocated = 0
     for uid, indices in assignments.items():
         calls, tokens, cost, priced = conn.execute(
-            """SELECT count(*),sum(input_tokens+output_tokens),sum(estimated_cost_usd),
+            """SELECT count(*),
+            sum(input_tokens+cache_read_input_tokens+cache_creation_input_tokens+output_tokens),
+            sum(estimated_cost_usd),
             count(*) filter(where estimated_cost_usd>0) FROM execution_unit_steps u JOIN llm_calls l ON l.step_id=u.step_id
             WHERE u.execution_unit_id=?""",
             (uid,),
