@@ -16,6 +16,8 @@
 
 ### Added
 
+- Filter Sessions and Explore by a recorded project, with full-root choices, explicit unassigned sessions, shared usage/tool scope and persistent URLs. Backend API 16 requires restarting older backends so project filters cannot be silently ignored.
+
 - Freeze explicit OpenAI-key authentication across native pilot source capture, discovery and comparison. Pilot preparation records the credential mode and endpoint fingerprint; missing keys stop before reserving a model start. Backend API 15 requires restarting older daemons.
 
 - Add a Project Knowledge guide connecting earlier-work search, current code locations, reviewed procedures and controlled benefit checks.
@@ -137,6 +139,10 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Keep Explore tables, measurements and session details usable when the external chart library is unavailable; chart panels show an explicit fallback.
+
+- Keep a refreshed session with its first recorded workspace instead of later directory changes, bind repository metadata to that project and clear stale repository links during scoped corrections. Validate Git roots before repository grouping or workflow targeting; invalid or unreadable metadata preserves recorded folder scope.
 
 - Include cache-read and cache-write input in Delivery's allocated and shared token totals, preserving stored cost estimates and single allocation per execution. Resync older saved Delivery reports to recalculate their totals.
 

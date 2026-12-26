@@ -1453,7 +1453,7 @@ function exploreViewUrl(viewName){
   const sessionId = viewName === 'context' ? '' : currentParams().get('session') || dashboardSelectedSessionId || '';
   if (sessionId) url.searchParams.set('session', sessionId);
   if (viewName !== 'context') {
-    ['q','agents','agent','model','status','range'].forEach(key => {
+    ['q','agents','agent','model','status','project','range'].forEach(key => {
       const value = currentParams().get(key);
       if (value) url.searchParams.set(key, value);
     });

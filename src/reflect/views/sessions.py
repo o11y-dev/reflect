@@ -12,6 +12,9 @@ class SessionRow(ReflectModel):
     session_id: str
     agent: str | None = None
     repo: str | None = None
+    project_id: str | None = None
+    project_root: str | None = None
+    project_source: str | None = None
     status: str
     title: str | None = None
     parent_session_id: str | None = None
@@ -85,6 +88,21 @@ _FIRST_PROMPT = """substr(COALESCE(
 ), 1, 1024)"""
 
 
+def project_filter(project_id: str) -> tuple[str, list[str]]:
+    if project_id == "all":
+        return "", []
+    if project_id == "unassigned":
+        return "s.workspace_id IS NULL", []
+    return "s.workspace_id = ?", [project_id]
+
+
+def list_projects(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return _cursor_dicts(conn.execute(f"""SELECT DISTINCT w.id,w.root_path,w.label,w.source_key
+        FROM workspaces w JOIN sessions s ON s.workspace_id=w.id
+        LEFT JOIN session_rollups sr ON sr.session_id=s.id
+        WHERE {_WORK_SESSION_PREDICATE} ORDER BY w.root_path,w.id"""))
+
+
 def session_first_prompts(conn: sqlite3.Connection, session_ids: set[str]) -> dict[str, str]:
     if not session_ids:
         return {}
@@ -120,6 +138,7 @@ def list_sessions(
     offset: int = 0,
     agent: str | None = None,
     repo: str | None = None,
+    project_id: str = "all",
     model: str | None = None,
     status: str | None = None,
     date_from: str | None = None,
@@ -146,6 +165,11 @@ def list_sessions(
         include_context_only=include_context_only,
     )
     where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+    project_clause, project_params = project_filter(project_id)
+    if project_clause:
+        where.append(project_clause)
+        params.extend(project_params)
+        where_sql = f"WHERE {' AND '.join(where)}"
     if session_ids is not None:
         where.append(f"s.id IN ({','.join('?' for _ in session_ids)})" if session_ids else "0=1")
         params.extend(sorted(session_ids))
@@ -167,6 +191,9 @@ def list_sessions(
           s.id AS session_id,
           COALESCE(a.name, sr.agent) AS agent,
           r.full_name AS repo,
+          w.id AS project_id,
+          w.root_path AS project_root,
+          w.source_key AS project_source,
           s.status,
           s.title,
           s.parent_session_id,
@@ -223,6 +250,7 @@ def list_sessions(
         FROM sessions s
         LEFT JOIN agents a ON a.id = s.agent_id
         LEFT JOIN repos r ON r.id = s.repo_id
+        LEFT JOIN workspaces w ON w.id = s.workspace_id
         LEFT JOIN session_rollups sr ON sr.session_id = s.id
         {where_sql}
         ORDER BY julianday(last_active_at) DESC,
@@ -306,6 +334,7 @@ def select_session_scope(
     conn: sqlite3.Connection, *, q: str = "", agents: set[str] | None = None,
     model: str = "all", status: str = "all", date_from: str | None = None,
     date_to: str | None = None, ids_only: bool = False, session_id: str = "",
+    project_id: str = "all",
 ) -> list[dict[str, Any]]:
     """Select the full canonical population before navigation pagination.
 
@@ -314,6 +343,10 @@ def select_session_scope(
     """
     predicates = [_WORK_SESSION_PREDICATE]
     params: list[Any] = []
+    project_clause, project_params = project_filter(project_id)
+    if project_clause:
+        predicates.append(project_clause)
+        params.extend(project_params)
     if session_id:
         predicates.append("s.id = ?")
         params.append(session_id)

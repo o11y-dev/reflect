@@ -146,7 +146,7 @@ def test_usage_matches_dashboard_tabs_without_overview_work(db, monkeypatch, sco
         )
         combined = {key: expected[key] for key in (
             "snapshot_completed_at", "analysis_state", "analysis_completed_at", "analysis_window",
-            "analysis_coverage", "inventory_scope", "inventory_scope_label", "range",
+            "analysis_coverage", "inventory_scope", "inventory_scope_label", "range", "project_id",
         )}
         for tab in explore.EXPLORE_VIEW_TABS["usage"]:
             combined.update(expected["sqlite"]["tabs"]["tools" if tab == "usage_tools" else tab])

@@ -844,8 +844,20 @@ function renderChartEmpty(id, message){
   canvas.parentElement.innerHTML = `<div class="empty-note" style="display:grid;place-items:center;height:100%;text-align:center">${escHtml(message)}</div>`;
 }
 
+function chartContext(id){
+  const canvas = document.getElementById(id);
+  if (!canvas) return null;
+  if (typeof Chart === 'undefined') {
+    renderUsageChartEmpty(id, 'Chart library unavailable. Tables and measurements remain available.');
+    return null;
+  }
+  return canvas.getContext('2d');
+}
+
 function makeDoughnut(id, labels, values){
-  new Chart(document.getElementById(id).getContext('2d'),{
+  const context = chartContext(id);
+  if (!context) return;
+  new Chart(context,{
     type:'doughnut',
     data:{
       labels,
@@ -870,7 +882,9 @@ function makeDoughnut(id, labels, values){
 }
 
 function makeHBar(id, labels, values, color){
-  new Chart(document.getElementById(id).getContext('2d'),{
+  const context = chartContext(id);
+  if (!context) return;
+  new Chart(context,{
     type:'bar',
     data:{
       labels,
@@ -890,7 +904,9 @@ function makeHBar(id, labels, values, color){
 }
 
 function makeLine(id, labels, datasets, costAxis=false){
-  new Chart(document.getElementById(id).getContext('2d'),{
+  const context = chartContext(id);
+  if (!context) return;
+  new Chart(context,{
     type:'line',
     data:{labels,datasets:datasets.map(dataset=>({
       ...dataset,

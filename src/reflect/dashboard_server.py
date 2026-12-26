@@ -540,7 +540,7 @@ def build_dashboard_app(
         perf_start = _perf_start()
         perf_kind = "unknown"
         params = request.query_params
-        q, session_id, agents, model, status, range_name = requested_scope(params)
+        q, session_id, agents, model, status, project_id, range_name = requested_scope(params)
         active_tab = (params.get("tab") or "sessions").strip().lower()
         explore_view = canonical_explore_view(params.get("view") or "usage")
         usage_view = active_tab == "explore" and explore_view == "usage"
@@ -552,7 +552,7 @@ def build_dashboard_app(
             filtered_base_tabs = {"activity", "models", "costs", "tools", "mcp", "agents"}
         try:
             if session_id and not usage_view and not any(
-                [q, agents, model != "all", status != "all", range_name != "all"]
+                [q, agents, model != "all", status != "all", range_name != "all", project_id != "all"]
             ):
                 perf_kind = "session"
                 if read_executor is not None:
@@ -563,6 +563,7 @@ def build_dashboard_app(
             filters = {
                 "limit": 50, "offset": 0, "q": q, "session_id": session_id, "agents": agents,
                 "model": model, "status": status, "range_name": range_name, "lazy_heavy_tabs": True,
+                "project_id": project_id,
                 "base_tab_names": filtered_base_tabs,
             }
             if read_executor is not None:
@@ -581,7 +582,7 @@ def build_dashboard_app(
     @app.get("/api/explore/{view_name}")
     async def api_explore(view_name: str, request: Request):
         perf_start = _perf_start()
-        q, session_id, agents, model, status, range_name = requested_scope(
+        q, session_id, agents, model, status, project_id, range_name = requested_scope(
             request.query_params
         )
         try:
@@ -589,6 +590,7 @@ def build_dashboard_app(
                 return await prepared_response(
                     request, view_name, session_id=session_id, q=q, agents=agents,
                     model=model, status=status, range_name=range_name,
+                    project_id=project_id,
                 )
             return read_response(request,
                 await read_query(
@@ -600,6 +602,7 @@ def build_dashboard_app(
                     model=model,
                     status=status,
                     range_name=range_name,
+                    project_id=project_id,
                 )
             )
         except ValueError as exc:

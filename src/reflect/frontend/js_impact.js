@@ -127,8 +127,10 @@ function renderUsageMetrics(){
     </div>`).join('');
 
   /* Charts */
-  Chart.defaults.color = 'rgba(255,255,255,.5)';
-  Chart.defaults.borderColor = 'rgba(255,255,255,.06)';
+  if (typeof Chart !== 'undefined') {
+    Chart.defaults.color = 'rgba(255,255,255,.5)';
+    Chart.defaults.borderColor = 'rgba(255,255,255,.06)';
+  }
 
   const usageModelEntries = Object.entries(usageModels)
     .sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0) || String(a[0]).localeCompare(String(b[0])));

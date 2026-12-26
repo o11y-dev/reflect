@@ -32,15 +32,17 @@ function updateExploreScope(){
     : /^\d+d$/.test(range || '') ? `Last ${parseInt(range, 10)} days` : 'Default date range';
   const agents = (params.get('agents') || params.get('agent') || '').split(',').filter(Boolean);
   const agentLabel = agents.length ? agents.map(formatAgentLabel).join(', ') : 'All agents';
+  const projectId = params.get('project') || 'all';
+  const projectLabel = projectId === 'all' ? 'All projects' : projectId === 'unassigned' ? 'Unassigned' : (D.projects || []).find(project=>project.id === projectId)?.root_path || 'Project unavailable';
   const session = (D.sessions || []).find(item => (item.full_id || item.id) === sessionId || item.id === sessionId);
   const matchingCount = exploreMatchingSessionCount;
   const sessionLabel = sessionId ? `Session: ${sessionListIdentity(session || {id:sessionId}).title}`
     : matchingCount === null ? 'Matching sessions'
     : `${fmt(matchingCount)} matching session${matchingCount === 1 ? '' : 's'}`;
-  const saved = ['range','agents','agent','q','model','status','session'].some(key => params.has(key));
+  const saved = ['range','agents','agent','q','model','status','project','session'].some(key => params.has(key));
   const scope = fixed ? 'Full illustrative sample'
     : context ? (saved ? 'All captured context · Session filters saved and inactive' : 'All captured context')
-    : [rangeLabel, agentLabel, sessionLabel].join(' · ');
+    : [rangeLabel, projectLabel, agentLabel, sessionLabel].join(' · ');
   if (label.textContent !== scope) label.textContent = scope;
   change.hidden = fixed || context;
   change.textContent = sessionId ? 'Change session' : 'Choose session';
@@ -113,6 +115,7 @@ function updateDashboardViewScope(tabName){
     inactiveSessionFilters && (params.get('agents') || params.get('agent')) && `agents ${params.get('agents') || params.get('agent')}`,
     inactiveSessionFilters && params.has('model') && 'model',
     inactiveSessionFilters && params.has('status') && 'status',
+    inactiveSessionFilters && params.has('project') && 'project',
     inactiveSessionFilters && params.has('q') && 'session search',
     !sessionsVisible && params.has('sort') && 'session sort',
     !filtersVisible && params.has('session') && 'selected session',

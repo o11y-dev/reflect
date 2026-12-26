@@ -16,6 +16,7 @@ from typing import Any
 from reflect.improvements.models import WorkflowCandidateRecord, WorkflowEvidenceLedger
 from reflect.improvements.repository import ImprovementRepository, utc_now
 from reflect.improvements.workflow_identity import WorkflowIdentity
+from reflect.store.git_roots import GitRootResolver
 from reflect.store.user_state import StoredWorkflowDraft, UserStateStore
 
 _SAFE_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -869,10 +870,8 @@ class WorkflowService:
         root = project_root.expanduser().resolve()
         if not root.is_dir():
             return root, False
-        for candidate in (root, *root.parents):
-            if (candidate / ".git").exists():
-                return candidate, True
-        return root, False
+        repo_root = GitRootResolver(stop_at_home=False).find(root)
+        return (Path(repo_root), True) if repo_root else (root, False)
 
     def _target_checks(
         self,

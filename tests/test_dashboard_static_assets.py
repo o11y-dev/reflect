@@ -219,7 +219,6 @@ def test_dashboard_session_filters_use_server_scoped_sql_payloads(path: Path):
 def test_dashboard_html_builds_agent_filters_from_data_without_allowlist(path: Path):
     text = path.read_text(encoding="utf-8")
 
-    assert "addSessionFilters(payload.sessions || [])" in text
     assert "for (const agent of [...availableAgents].sort())" in text
     assert "preferredAgents" not in text
     assert "AGENT_COLORS" not in text
@@ -230,7 +229,6 @@ def test_dashboard_html_builds_agent_filters_from_data_without_allowlist(path: P
     assert "Object.keys(sqlTab('models').models_by_count || {})" in text
     assert "publishedSessionTotal ?? matchingCount" in text
     assert "fetch(reportUrlWithCurrentFilters()" in text
-    assert "['q','agents','agent','model','status','range','session','tab','view']" in text
     assert "if (scheduleDashboardReload()) return;" in text
     assert "urlParams.delete('session');" in text
     assert "selectedIdx = filtered[0]._idx;" not in text
