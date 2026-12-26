@@ -1,4 +1,8 @@
+import json
+import os
 import re
+import subprocess
+import sys
 from contextlib import redirect_stderr
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
@@ -6,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 
 def _load_release_workflow():
@@ -32,6 +37,52 @@ def _load_bump_version():
 
 
 bump_version = _load_bump_version()
+
+
+@pytest.mark.parametrize(
+    ("version", "force", "arguments"),
+    [
+        ("", "auto", []),
+        ("0.9.8", "auto", ["--version", "0.9.8"]),
+        ("", "minor", ["--force", "minor"]),
+        ("$(touch release-injected)", "auto", ["--version", "$(touch release-injected)"]),
+    ],
+    ids=["automatic", "version", "force", "shell-text"],
+)
+def test_release_dispatch_preserves_literal_arguments(tmp_path, version, force, arguments):
+    workflow = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text())
+    step = next(step for step in workflow["jobs"]["release"]["steps"] if step.get("id") == "semver")
+
+    def render(text):
+        return text.replace("${{ inputs.version }}", version).replace("${{ inputs.force }}", force)
+
+    # Execute the actual workflow shell step with a version-resolver recorder.
+    # GitHub resolves expressions before invoking the shell; this catches input
+    # interpolation as well as accidental argument splitting or forced 'auto'.
+    binaries = tmp_path / "bin"
+    binaries.mkdir()
+    recorder = binaries / "python3"
+    recorder.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\nfrom pathlib import Path\n"
+        "Path('arguments.json').write_text(json.dumps(sys.argv[1:]))\n"
+        "print('0.9.8')\n"
+    )
+    recorder.chmod(0o700)
+    env = {
+        "PATH": str(binaries) + os.pathsep + os.defpath,
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        **{name: render(value) for name, value in step.get("env", {}).items()},
+    }
+    subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", render(step["run"])],
+        cwd=tmp_path, env=env, capture_output=True, text=True, check=True, timeout=10,
+    )
+    assert not (tmp_path / "release-injected").exists()
+    assert json.loads((tmp_path / "arguments.json").read_text()) == [
+        "scripts/release_workflow.py", "determine-version", *arguments,
+    ]
+    assert (tmp_path / "output").read_text() == "version=0.9.8\n"
 
 
 def test_parse_semantic_release_output_ignores_already_released_version():

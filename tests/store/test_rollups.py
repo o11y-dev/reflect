@@ -227,7 +227,11 @@ def test_refresh_rollups_only_updates_changed_sessions_and_affected_aggregates(t
         changed_session_ids: set[str] = set()
         normalize_pending_raw_events(conn, changed_session_ids=changed_session_ids)
 
+        statements = []
+        conn.set_trace_callback(statements.append)
         result = refresh_rollups(conn, changed_session_ids)
+        conn.set_trace_callback(None)
+        assert not any("SELECT DISTINCT tc.tool_name" in sql for sql in statements)
 
         assert changed_session_ids == {"sess-rollup"}
         assert result == {
@@ -248,5 +252,9 @@ def test_refresh_rollups_only_updates_changed_sessions_and_affected_aggregates(t
         assert dict(conn.execute(
             "SELECT tool_name, call_count FROM tool_rollups ORDER BY tool_name"
         ).fetchall()) == {"Read": 4, "Write": 1}
+
+        conn.execute("DELETE FROM tool_calls WHERE tool_name='Write'")
+        refresh_rollups(conn, changed_session_ids)
+        assert dict(conn.execute("SELECT tool_name, call_count FROM tool_rollups")) == {"Read": 4}
     finally:
         conn.close()

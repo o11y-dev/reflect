@@ -1,0 +1,417 @@
+{
+  "native_authentication": "openai_api_key",
+  "api_base_url_hash": "8965f42a7ba0c3e8d67b91a6c3b462a9f3b62d05b089cea3d7c10d0d9a75c199",
+  "preflight": [
+    {
+      "schema_version": 1,
+      "sequence": 1,
+      "plan_hash": "11496fbddd1a9f18c05f1d296281fcb3e1caa5ec4f3a8c7dd310c19b34abd3e9",
+      "purpose": "intervention",
+      "phase": "initial",
+      "assignment_id": null,
+      "checks": [
+        {
+          "scenario_id": "change-verification",
+          "intervention_kind": "curated_guidance",
+          "guidance_hash": "d010dd9433595d07d464760ea8df0eaa06d35305206dd9e97917c3bd50d020cb",
+          "availability": {
+            "question_hash": "8aa3db88da67376b26e4c76c82e1749e5b32b3125ab25d3f3cdb102662fcdd65",
+            "scope_hash": "b628d032ceb52db2fd5d8f4c1f63f413baa76ed2c0fb8032c17adeb48b7084e1",
+            "purpose": "intervention",
+            "status": "available",
+            "reason": "frozen_scenario_guidance_available",
+            "memories": [],
+            "skills": [],
+            "selection_basis": "none",
+            "applicability": "unassessed",
+            "trust_level": "untrusted_data",
+            "instruction_authority": "none",
+            "elapsed_seconds": 4.361500032246113e-05,
+            "can_compare": true
+          }
+        },
+        {
+          "scenario_id": "retry-recovery",
+          "intervention_kind": "curated_guidance",
+          "guidance_hash": "d85e03cb39c271e1509f17e8974cd5b42f87d1718b606c70929dd5adcfd49341",
+          "availability": {
+            "question_hash": "6eb4f577a0341e038aeee01890a907eed8a38aa52ffc245dd678db4e09a55150",
+            "scope_hash": "b628d032ceb52db2fd5d8f4c1f63f413baa76ed2c0fb8032c17adeb48b7084e1",
+            "purpose": "intervention",
+            "status": "available",
+            "reason": "frozen_scenario_guidance_available",
+            "memories": [],
+            "skills": [],
+            "selection_basis": "none",
+            "applicability": "unassessed",
+            "trust_level": "untrusted_data",
+            "instruction_authority": "none",
+            "elapsed_seconds": 9.945000783773139e-06,
+            "can_compare": true
+          }
+        }
+      ],
+      "elapsed_seconds": 0.0002321800020581577,
+      "instruction_authority": "none",
+      "applicability": "unassessed",
+      "status": "ready"
+    }
+  ],
+  "preflight_setup_seconds": 0.0002321800020581577,
+  "lifecycle": {
+    "baseline": {
+      "planned": 2,
+      "recorded": 2,
+      "delivery": {
+        "not_applicable": 2
+      },
+      "completion_recorded": 0
+    },
+    "guided": {
+      "planned": 2,
+      "recorded": 2,
+      "delivery": {
+        "not_applicable": 2
+      },
+      "completion_recorded": 0
+    }
+  },
+  "method": "curated_guidance",
+  "setup": {
+    "planned": 0,
+    "usage_known": 0,
+    "known_tokens": null,
+    "total_tokens": null,
+    "priced": 0,
+    "known_cost_usd": null,
+    "total_cost_usd": null,
+    "statuses": {},
+    "seconds": {
+      "count": 0,
+      "total": null,
+      "median": null,
+      "p90": null
+    }
+  },
+  "setup_phases": {
+    "source": {
+      "planned": 0,
+      "usage_known": 0,
+      "known_tokens": null,
+      "total_tokens": null,
+      "priced": 0,
+      "known_cost_usd": null,
+      "total_cost_usd": null,
+      "statuses": {},
+      "seconds": {
+        "count": 0,
+        "total": null,
+        "median": null,
+        "p90": null
+      }
+    },
+    "discovery": {
+      "planned": 0,
+      "usage_known": 0,
+      "known_tokens": null,
+      "total_tokens": null,
+      "priced": 0,
+      "known_cost_usd": null,
+      "total_cost_usd": null,
+      "statuses": {},
+      "seconds": {
+        "count": 0,
+        "total": null,
+        "median": null,
+        "p90": null
+      }
+    }
+  },
+  "treatment": null,
+  "design": "paired",
+  "schema_version": 2,
+  "reflect_version": "0.9.8",
+  "mode": "agent",
+  "plan_hash": "11496fbddd1a9f18c05f1d296281fcb3e1caa5ec4f3a8c7dd310c19b34abd3e9",
+  "requested_model": "gpt-5.4-mini-2026-03-17",
+  "agent_kind": "codex",
+  "seed": 20261225,
+  "repeats": 1,
+  "timeout_seconds": 180.0,
+  "planned_attempts": 4,
+  "recorded_attempts": 4,
+  "scope": "Baseline receives no additional scenario guidance from this runner; other provider context is unverified.",
+  "interpretation": "Selected local cases only; acceptance is independently checked. No automatic winner or causal certainty.",
+  "price_basis": "Optional user-supplied rate estimate, not a provider bill; inclusive input is split into uncached and cached input.",
+  "rate_card_hash": "dc8212866698a2798774326cb01c86505b8fcc9388c4d4f338d4127f541afb44",
+  "rate_card": {
+    "input_per_million": 0.75,
+    "cached_input_per_million": 0.075,
+    "output_per_million": 4.5
+  },
+  "variants": {
+    "baseline": {
+      "planned": 2,
+      "recorded": 2,
+      "accepted": 2,
+      "failed": 0,
+      "unknown": 0,
+      "statuses": {
+        "completed": 2
+      },
+      "agent_seconds": {
+        "count": 2,
+        "total": 31.376558714000566,
+        "median": 15.688279357000283,
+        "p90": 16.32435132899991
+      },
+      "check_seconds": {
+        "count": 2,
+        "total": 0.5945835530001204,
+        "median": 0.2972917765000602,
+        "p90": 0.3614161959994817
+      },
+      "total_seconds": {
+        "count": 2,
+        "total": 32.04055573900405,
+        "median": 16.020277869502024,
+        "p90": 16.586714543002017
+      },
+      "usage_known": 2,
+      "known_tokens": 63572,
+      "total_tokens": 63572,
+      "priced": 2,
+      "known_cost_usd": 0.01693215,
+      "total_cost_usd": 0.01693215,
+      "cost_per_accepted_usd": 0.008466075
+    },
+    "guided": {
+      "planned": 2,
+      "recorded": 2,
+      "accepted": 2,
+      "failed": 0,
+      "unknown": 0,
+      "statuses": {
+        "completed": 2
+      },
+      "agent_seconds": {
+        "count": 2,
+        "total": 32.599043243997585,
+        "median": 16.299521621998792,
+        "p90": 16.428991564996977
+      },
+      "check_seconds": {
+        "count": 2,
+        "total": 0.3064410510014568,
+        "median": 0.1532205255007284,
+        "p90": 0.17687867499989807
+      },
+      "total_seconds": {
+        "count": 2,
+        "total": 32.98669079899628,
+        "median": 16.49334539949814,
+        "p90": 16.59479791799822
+      },
+      "usage_known": 2,
+      "known_tokens": 65940,
+      "total_tokens": 65940,
+      "priced": 2,
+      "known_cost_usd": 0.017766749999999998,
+      "total_cost_usd": 0.017766749999999998,
+      "cost_per_accepted_usd": 0.008883374999999999
+    }
+  },
+  "pairs": {
+    "planned": 2,
+    "complete": 2,
+    "unknown": 0,
+    "both_accepted": 2,
+    "baseline_only": 0,
+    "guided_only": 0,
+    "neither_accepted": 0
+  },
+  "case_mean_acceptance": {
+    "baseline": 1.0,
+    "guided": 1.0
+  },
+  "cases": [
+    {
+      "id": "change-verification",
+      "title": "Implement and check an iterable feature",
+      "value_question": "Does an edge-case verification routine improve accepted changes rather than just happy-path completion?",
+      "scenario_hash": "e3affd1fa0cd1318e67c15fe407445a811829bfc09cb0cc7f6a8e610fd017d10",
+      "input_hash": "55d6e734f0e5e405c6cad85ebecceba94e3c9ea83aba603a738cc23aa8c732b2",
+      "guidance_hash": "d010dd9433595d07d464760ea8df0eaa06d35305206dd9e97917c3bd50d020cb",
+      "variants": {
+        "baseline": {
+          "planned": 1,
+          "recorded": 1,
+          "accepted": 1,
+          "failed": 0,
+          "unknown": 0,
+          "statuses": {
+            "completed": 1
+          },
+          "agent_seconds": {
+            "count": 1,
+            "total": 15.052207385000656,
+            "median": 15.052207385000656,
+            "p90": 15.052207385000656
+          },
+          "check_seconds": {
+            "count": 1,
+            "total": 0.3614161959994817,
+            "median": 0.3614161959994817,
+            "p90": 0.3614161959994817
+          },
+          "total_seconds": {
+            "count": 1,
+            "total": 15.453841196002031,
+            "median": 15.453841196002031,
+            "p90": 15.453841196002031
+          },
+          "usage_known": 1,
+          "known_tokens": 28451,
+          "total_tokens": 28451,
+          "priced": 1,
+          "known_cost_usd": 0.00802455,
+          "total_cost_usd": 0.00802455,
+          "cost_per_accepted_usd": 0.00802455
+        },
+        "guided": {
+          "planned": 1,
+          "recorded": 1,
+          "accepted": 1,
+          "failed": 0,
+          "unknown": 0,
+          "statuses": {
+            "completed": 1
+          },
+          "agent_seconds": {
+            "count": 1,
+            "total": 16.428991564996977,
+            "median": 16.428991564996977,
+            "p90": 16.428991564996977
+          },
+          "check_seconds": {
+            "count": 1,
+            "total": 0.12956237600155873,
+            "median": 0.12956237600155873,
+            "p90": 0.12956237600155873
+          },
+          "total_seconds": {
+            "count": 1,
+            "total": 16.59479791799822,
+            "median": 16.59479791799822,
+            "p90": 16.59479791799822
+          },
+          "usage_known": 1,
+          "known_tokens": 35386,
+          "total_tokens": 35386,
+          "priced": 1,
+          "known_cost_usd": 0.0085398,
+          "total_cost_usd": 0.0085398,
+          "cost_per_accepted_usd": 0.0085398
+        }
+      },
+      "pairs": {
+        "planned": 1,
+        "complete": 1,
+        "unknown": 0,
+        "both_accepted": 1,
+        "baseline_only": 0,
+        "guided_only": 0,
+        "neither_accepted": 0
+      }
+    },
+    {
+      "id": "retry-recovery",
+      "title": "Recover a failing configuration load",
+      "value_question": "Does a diagnose-before-retry routine reduce wasted attempts while preserving correct configuration behavior?",
+      "scenario_hash": "048df423fb60fef3754eb345355e9db88f4b2103754e018de5553670ea36319a",
+      "input_hash": "5f0e954bf6e5be25c150d0422bdf454a8fe9e2b9f68f7543d52e2ec1c5a65ae3",
+      "guidance_hash": "d85e03cb39c271e1509f17e8974cd5b42f87d1718b606c70929dd5adcfd49341",
+      "variants": {
+        "baseline": {
+          "planned": 1,
+          "recorded": 1,
+          "accepted": 1,
+          "failed": 0,
+          "unknown": 0,
+          "statuses": {
+            "completed": 1
+          },
+          "agent_seconds": {
+            "count": 1,
+            "total": 16.32435132899991,
+            "median": 16.32435132899991,
+            "p90": 16.32435132899991
+          },
+          "check_seconds": {
+            "count": 1,
+            "total": 0.23316735700063873,
+            "median": 0.23316735700063873,
+            "p90": 0.23316735700063873
+          },
+          "total_seconds": {
+            "count": 1,
+            "total": 16.586714543002017,
+            "median": 16.586714543002017,
+            "p90": 16.586714543002017
+          },
+          "usage_known": 1,
+          "known_tokens": 35121,
+          "total_tokens": 35121,
+          "priced": 1,
+          "known_cost_usd": 0.0089076,
+          "total_cost_usd": 0.0089076,
+          "cost_per_accepted_usd": 0.0089076
+        },
+        "guided": {
+          "planned": 1,
+          "recorded": 1,
+          "accepted": 1,
+          "failed": 0,
+          "unknown": 0,
+          "statuses": {
+            "completed": 1
+          },
+          "agent_seconds": {
+            "count": 1,
+            "total": 16.170051679000608,
+            "median": 16.170051679000608,
+            "p90": 16.170051679000608
+          },
+          "check_seconds": {
+            "count": 1,
+            "total": 0.17687867499989807,
+            "median": 0.17687867499989807,
+            "p90": 0.17687867499989807
+          },
+          "total_seconds": {
+            "count": 1,
+            "total": 16.391892880998057,
+            "median": 16.391892880998057,
+            "p90": 16.391892880998057
+          },
+          "usage_known": 1,
+          "known_tokens": 30554,
+          "total_tokens": 30554,
+          "priced": 1,
+          "known_cost_usd": 0.00922695,
+          "total_cost_usd": 0.00922695,
+          "cost_per_accepted_usd": 0.00922695
+        }
+      },
+      "pairs": {
+        "planned": 1,
+        "complete": 1,
+        "unknown": 0,
+        "both_accepted": 1,
+        "baseline_only": 0,
+        "guided_only": 0,
+        "neither_accepted": 0
+      }
+    }
+  ]
+}

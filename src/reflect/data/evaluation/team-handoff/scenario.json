@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "team-handoff",
+  "title": "Apply documented team conventions",
+  "audiences": [
+    "engineers",
+    "teams"
+  ],
+  "value_question": "Does a reusable handoff procedure help an engineer preserve project conventions and compatibility?",
+  "editable_paths": [
+    "events.py"
+  ],
+  "acceptance_protocol": "unittest_receipt"
+}

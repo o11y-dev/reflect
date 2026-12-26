@@ -16,6 +16,62 @@ def _write_jsonl(path, records):
     return path
 
 
+def test_cursor_does_not_invent_timestamps_from_file_metadata(tmp_path):
+    source = _write_jsonl(tmp_path / 'untimed.jsonl', [
+        {'role': 'user', 'message': {'content': 'First'}},
+        {'role': 'assistant', 'message': {'content': 'Second'}},
+    ])
+    transcript = DEFAULT_CONVERSATION_ADAPTERS.load('untimed', 'cursor', source)
+    assert [event.timestamp for event in transcript.events] == [None, None]
+    assert [event.as_dict()['time_provenance'] for event in transcript.events] == ['unavailable', 'unavailable']
+    assert transcript.warnings
+
+
+def test_native_timestamps_distinguish_observed_from_missing(tmp_path):
+    source = _write_jsonl(tmp_path / 'mixed.jsonl', [
+        {'type': 'user', 'timestamp': '2026-01-01T00:00:00Z', 'message': {'content': 'First'}},
+        {'type': 'assistant', 'message': {'content': 'Second'}},
+    ])
+    transcript = DEFAULT_CONVERSATION_ADAPTERS.load('mixed', 'claude', source)
+    assert [event.as_dict()['time_provenance'] for event in transcript.events] == ['observed', 'unavailable']
+    assert transcript.events[1].timestamp is None
+
+
+def test_merge_does_not_reorder_untimed_events_after_known_events():
+    from reflect.dashboard_sessions import _merge_native_conversation_events
+
+    events = [
+        {'type': 'prompt', 'content': 'First', 'timestamp': None, 'time_provenance': 'unavailable'},
+        {'type': 'response', 'content': 'Second', 'timestamp': '2026-01-01T00:00:00Z', 'time_provenance': 'observed'},
+    ]
+    assert _merge_native_conversation_events([], events) == events
+
+
+def test_native_inferred_time_does_not_replace_captured_time():
+    from reflect.dashboard_sessions import _merge_native_conversation_events
+
+    captured = {'type': 'tool_call', 'tool_use_id': 'call', 'timestamp': '2026-01-01T00:00:00Z',
+                'time_provenance': 'observed'}
+    native = {'type': 'tool_call', 'tool_use_id': 'call', 'timestamp': '2026-01-02T00:00:00Z',
+              'time_provenance': 'inferred', 'content': 'Full input'}
+    result = _merge_native_conversation_events([captured], [native])[0]
+    assert result['timestamp'] == captured['timestamp']
+    assert result['time_provenance'] == 'observed'
+    assert result['content'] == 'Full input'
+
+
+def test_native_observed_time_replaces_both_fields_of_an_inferred_clock():
+    from reflect.dashboard_sessions import _merge_native_conversation_events
+
+    telemetry = {'type':'tool_call','tool_use_id':'call','ts':'2026-01-01T00:00:00Z',
+                 'time_provenance':'inferred'}
+    native = {'type':'tool_call','tool_use_id':'call','timestamp':'2026-01-02T00:00:00Z',
+              'time_provenance':'observed'}
+    result = _merge_native_conversation_events([telemetry], [native])[0]
+    assert result.get('ts',result['timestamp']) == native['timestamp']
+    assert result['time_provenance'] == 'observed'
+
+
 @pytest.mark.parametrize(
     ("agent", "filename", "payload", "expected_response"),
     [
@@ -136,6 +192,19 @@ def test_gemini_adapter_preserves_assistant_response(tmp_path):
     assert response.output_tokens == 5
 
 
+def test_gemini_does_not_observe_parent_time_as_a_tool_clock(tmp_path):
+    path = tmp_path / 'tool-time.json'
+    path.write_text(json.dumps({'sessionId':'s','messages':[{
+        'type':'gemini','timestamp':'2026-01-01T00:00:00Z','content':'Done',
+        'toolCalls':[{'name':'read_file','result':'ok'}],
+    }]}))
+    transcript = DEFAULT_CONVERSATION_ADAPTERS.load('s','gemini',path)
+    tools = [event for event in transcript.events if event.type.startswith('tool_')]
+    assert len(tools) == 2
+    assert all(event.time_provenance in {'inferred','unavailable'} for event in tools)
+    assert transcript.warnings
+
+
 def test_claude_adapter_pairs_tool_calls_and_results(tmp_path):
     source = _write_jsonl(
         tmp_path / "claude.jsonl",
@@ -197,3 +266,27 @@ def test_adapter_registry_rejects_duplicates():
 def test_default_registry_supports_common_agent_aliases(alias, canonical):
     assert DEFAULT_CONVERSATION_ADAPTERS.supports(alias)
     assert canonical in DEFAULT_CONVERSATION_ADAPTERS.supported_agents()
+
+
+@pytest.mark.parametrize("agent,key", [("cursor", "role"), ("claude", "type")])
+def test_block_order_missing_ids_and_optional_usage(tmp_path, agent, key):
+    source = _write_jsonl(tmp_path / "mixed.jsonl", [
+        {key: "assistant", "message": {"usage": {"input_tokens": "unknown", "output_tokens": 7}, "content": [
+            {"type": "text", "text": "Before"},
+            {"type": "thinking", "thinking": "hidden"},
+            {"type": "tool_use", "name": "Read", "input": {}},
+            {"type": "text", "text": "After"},
+        ]}},
+        {key: "user", "message": {"content": [
+            {"type": "tool_result", "content": "Failed", "is_error": True},
+            {"type": "text", "text": "Try again"},
+        ]}},
+        {key: "assistant", "message": {"content": {"type": "thinking", "text": "hidden"}}},
+    ])
+    events = DEFAULT_CONVERSATION_ADAPTERS.load("mixed", agent, source).events
+    assert [(event.type, event.content) for event in events] == [
+        ("response", "Before"), ("tool_call", "{}"), ("response", "After"),
+        ("tool_result", "Failed"), ("prompt", "Try again"),
+    ]
+    assert not events[3].success and not events[3].tool_name
+    assert sum(event.output_tokens for event in events) == 7

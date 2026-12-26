@@ -1,8 +1,456 @@
 # Changelog
 
+## 0.9.8 (unreleased)
+
+### Dependencies
+
+- Add ijson for bounded streaming of historical conversation documents.
+
+- Use the Zstandard backport for reading compressed sessions on Python 3.12 and 3.13.
+
+- Add PyYAML to read GitHub Copilot CLI workspace metadata.
+
+- Declare httpx as a runtime dependency for the shared asynchronous local backend client.
+
+- Accept OpenTelemetry hooks 0.15 alongside 0.14; telemetry tests preserve source-specific capability and provenance differences.
+
+### Added
+
+- Filter Sessions and Explore by a recorded project, with full-root choices, explicit unassigned sessions, shared usage/tool scope and persistent URLs. Backend API 16 requires restarting older backends so project filters cannot be silently ignored.
+
+- Freeze explicit OpenAI-key authentication across native pilot source capture, discovery and comparison. Pilot preparation records the credential mode and endpoint fingerprint; missing keys stop before reserving a model start. Backend API 15 requires restarting older daemons.
+
+- Add a Project Knowledge guide connecting earlier-work search, current code locations, reviewed procedures and controlled benefit checks.
+
+- Browse and search local conversation History independently of analytics through Sessions, `reflect history`, four read-only MCP tools and the bundled `reflect-history` reference skill. Native indexing uses private SQLite/FTS storage, incremental checkpoints, revision-bound message windows and explicit workspace content/tool consent. Backend API 15 requires restarting older daemons.
+
+- Load session Summary, Execution, Changes and Evidence on demand from bounded canonical queries without reloading the conversation.
+
+- Run time-limited background intent pilots with independent session sampling, redacted evidence, unverified patterns and repository discovery across trusted hosts.
+
+- Add opt-in, budgeted task interpretation, separate exploratory Impact comparisons and a Delivery view for local Git, GitHub and GitLab evidence.
+
+- Read Cursor skill-authoring output as bounded native streams. Require a matching session and successful terminal record, extract the final assistant body, and support an explicit catalog-checked model route through discovery job arguments. Draft evidence and review gates still apply; native usage remains unverified.
+
+- Add explicit per-execution OpenAI-key authentication for native Codex evaluations. Freeze the endpoint and credential source, keep keys out of plans/arguments, and expose the configured mode separately from authentication success. Backend API 15 requires restarting older daemons.
+
+- Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection. Backend API 15 requires restarting older daemons.
+
+- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 15 requires restarting older daemons.
+
+- Automatically record model-free skill-maintenance assessments when tasks complete and reassess them after captured evidence refreshes. Inspect immutable receipts and bounded provenance graphs through CLI, API and MCP; distinguish reported completion, explicit selection, historical offers, observed references and check results. Authoring and deployment remain separate reviewed steps.
+
+- Propose skill reuse, exact-version updates, new scoped skills or abstention with `reflect skills discover --maintenance`. Recheck canonical evidence, require new independent checked support for a rewrite, retain decision provenance and preserve deployed versions. Weak, changed, incompatible or unavailable bases abstain; every new or changed instruction remains pending operator review.
+
+- Inspect additional repository-context availability through `reflect evaluate preflight` and the shared read-only API. Empty and unavailable checks fail closed for comparison setup; explicit empty-context-overhead controls remain visible. Eligibility is separate from semantic applicability, actual delivery and execution authorization.
+
+- Automatically retain source-checked Python symbol locations from structured file observations during refresh. CLI, API and MCP context reuse compact matching locations without authoring rules; stale, unrelated and already-supplied locations are suppressed.
+
+- Add explicit `any_terms` skill-metadata retrieval across CLI, API and MCP for task-language queries. Return matched words and unassessed applicability, preserve strict search and registry filters, and require caller inspection before selecting instructions. Backend API 7 prevents silently ignored search modes on older servers.
+
+- Inspect compact skill-version applicability and exact-instruction views through CLI, API and MCP. Applicability remains explicitly unassessed, and incomplete previews carry truncation flags.
+
+- Connect bounded Codex source sessions, scoped discovery, exact reviewed skill versions and independently checked held-out trials. Share frozen plans and controlled reports across Skills/Impact, CLI, API and read-only MCP inspection. Keep setup costs, delivery, completion claims and correctness distinct; preserve unknowns and blocked discovery.
+
+- Evaluate additional guidance with six local paired engineering scenarios, independent acceptance checks, retained failure/incomplete evidence, optional explicit price estimates and portable HTML/Markdown/JSON team reports. `reflect evaluate` supports native Codex, external argv runners and a no-cost simulation that repairs both variants identically.
+
+- Browse sessions beside the conversation, with persistent desktop navigation, a compact mobile session switcher, visible search and a search keyboard shortcut. Session selection preserves the current filters and browser history.
+
+- Compare session resources and versioned heuristic quality through Sessions A/B, matched Explore cohorts, `reflect compare`, and read-only MCP tools. Shared backend responses include complete-history membership, distributions, context profiles, coverage and paginated source evidence.
+
+- Expand session tool calls in Execution to inspect each child command, its captured result, and its exit code.
+
+- Discover skills from the Skills tab or CLI with project-scoped evidence, a shared authoring harness picker, reviewable drafts, and citations to captured actions.
+- Limit each discovery prompt to 16,000 bytes, show native Codex authoring token counts, and skip authoring when all eligible evidence is already covered.
+- Recognize individually attributable results from wrapped sequential and parallel tool calls in session inspection and procedure evidence.
+
+- Explore’s Git & delivery pie chart shows captured command counts and shares across the selected scope, including commands with unknown outcomes.
+
+- Compare local Codex and Cursor session records with the published Sessions page using `reflect doctor sessions`.
+
+- Durable local backend jobs and authenticated loopback API, with process-isolated refresh, crash recovery, and published evidence generations.
+
+- Create a workflow directly from an Inbox finding, retaining its server-resolved evidence, repository scope and measurement metric through preview and enablement. Existing linked workflows are reused; proposed instructions remain explicitly unverified.
+
+- Create a workflow from editable instructions in the dashboard, save an explicitly unverified draft, preview exact project changes, and enable it through the existing review flow. Draft instructions survive request failures, and unavailable previews explain how to continue.
+
+- Source-backed workflow procedures distinguish captured operations from proposed safeguards, abstain on missing task intent, and count independent session roots.
+
+- A reproducible synthetic public demo with linked findings, reviewed skills, source sessions, and comparison evidence, built through the existing telemetry pipeline and SQL views.
+- Workflows and skill drafting share bounded execution procedure evidence: ordered operations, artifact areas, exact check scope, independent-session support, and failed or uncertain examples. Both detail views explain why executions match.
+- Skills now includes a bounded “Where used” graph and evidence table, linking observed reads, agent reports, executions, sessions and checks without guessing missing versions or ownership.
+- A validated graph vocabulary and execution/check relationships retain canonical source references; chronological assessments identify edits that invalidate a check.
+
+- Read-only `reflect impact` CLI inspection shares the MCP comparison ledger, including exact measurement lookup, eligibility reasons and guidance exposure coverage.
+- Shared evidence-based usage measurements, session insights, and captured Git/GitHub/GitLab activity across CLI, MCP and the existing dashboard, with explicit coverage and unknown outcomes.
+- Integrated M1–M7 Usage widgets for cost, token buckets, turns, paired tools, elapsed time, pauses and model switching, alongside existing charts and Git session drill-downs. Shared measurements include mean/p95 durations and per-bucket pricing/usage coverage.
+
+- Added a read-only MCP comparison of verified execution units with and without Reflect guidance, scoped to the same repository, task archetype, and model. It reports selected skill outcomes separately from guidance delivery and withholds cost averages when pricing is missing.
+- Guidance comparisons expose cache token mix, observed cache-read share, verified success rate, and cost per verified success to show cost drivers alongside outcome.
+
+### Changed
+
+- Show the actual controlled-evaluation treatment, precise USD estimates, task-time totals and measurement coverage in Impact. Keep workflow comparison counts distinct, and make long AI questions readable on mobile without hiding the complete question.
+
+- Explain the engineering value and evidence requirements in the Inbox, Workflows, Skills and Impact views, including a useful next step when no controlled tests are recorded.
+
+- Reuse per-session tool counts and graph nodes during refresh. Decode step attributes once when grouping workflow activity into turns.
+
+- Speed up context evidence refresh by loading step timing only for potential skill reads and context replies.
+
+- Show which session maintenance step is running after raw telemetry processing, including the number of sessions in scope.
+
+- Give the report writer a 64 MiB SQLite page cache and request utility priority on macOS when normalizing at least 1,000 pending events.
+
+- Record pilot measurements and current evaluation limits in repository documentation, preserving the unsuccessful memory result separately from implementation validation and native feasibility. Document Claude Code through LiteLLM with an OpenAI key, including its incomplete paired result and verified accounting limits.
+
+- Use captured task intent to disambiguate subordinate validation in keyword execution groups. Rule version 3 preserves score and evidence gates, retains mixed requests, and rechecks acknowledged stores without replaying raw telemetry. Frozen cohort membership is retained while affected measurements revalidate.
+
+- Advance the backend API to 9 for typed task-status learning-receipt references; browser and CLI clients share the updated contract. Receipt freshness checks never promote completion claims to independent acceptance or authorize instruction use.
+
+- Treat retrieved memory as untrusted data with no instruction authority across context and inspection. Emit bounded JSON symbol locations, verify current definitions and captured lineage, reject unsafe paths and symlink races, and prevent attributes from overriding provenance. Source validation is freshness only; backend API 8 requires the hardened context contract.
+
+- Consult Reflect context when local evidence, a selected workflow or explicit task tracking is needed. Callers may continue without context/completion calls when no workflow applies; every started task still requires completion. Native evaluation prompts follow the same policy while retaining missing delivery/completion evidence and all observed overhead.
+
+- Require caller selection of an exact reviewed, deployed skill version before returning task instructions. Word matches retrieve unassessed candidates; draft steps are withheld. CLI `ask --skill-version`, API and MCP share selection and scope guards, and task starts no longer refresh or load the full skill evidence graph. Advance the backend API to 6 so clients cannot reuse automatic-selection backends.
+
+- Remove unsupported confidence claims from memory, pricing, specs and agent support. Memory shows source-check state; explicitly supplied scores remain nullable `reported_confidence` with a `reported_uncalibrated` basis, preserving real zeroes. Evidence, skill, workspace and execution weights use `rule_score` without changing their ranking policies. Schema 71 retains legacy memory values and raw evidence; backend API version 4 requires upgraded clients and publications.
+
+- Label automatic task groups and workflow matching as keyword heuristics, with rule versions and matched terms. Rule weights are exposed as `rule_score`; Impact comparisons show observed sample counts and a 10% decision policy instead of synthetic confidence percentages. Saved reviews and frozen comparison membership survive the upgrade.
+
+- Open captured sessions on Conversation; session assessments and outcome feedback remain available in Summary.
+- Withdraw the keyword-based mission prototype and its stored predictions through a one-way migration.
+
+- Backend API names request, aggregate and unclassified usage observations separately from model activity records. Model-mix counts are labelled usage observations.
+- Session quality evidence shares one versioned rule calculation, with coverage and unavailable scores kept explicit.
+- Remove obsolete comparison styling, an unused delta formatter, and the redundant agent-summary join after consolidating comparison metrics.
+
+- The Skills table puts pending suggestions first, opens their review directly, and supports filtering by suggestion or installation, searching, and sorting.
+
+- Dashboard tabs load their workflow, impact, skill, and finding data on demand. Switching tabs reuses data from the current publication.
+
+- Keep the Reflect icon in dashboard navigation and use the wordmark in the header.
+- Show saved Claude Code, Codex, Copilot CLI, Cursor, historical Gemini CLI, and OpenCode chat labels in the local dashboard when their session IDs match.
+
+- Use four Explore navigation rows and one scope toolbar with session selection and collapsible filters.
+- Open the local dashboard directly at the server address. A report query parameter is optional for the live interface.
+- Reorganize the dashboard around concise evidence tables and full-width session details. Evidence drawers keep the current table in view, and dashboard links restore their selected view and record.
+- CLI durable operations now wait for completion by default; `--no-wait` returns the queued job ID for asynchronous use. `reflect jobs` continues to inspect and wait on jobs.
+- Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
+
+### Fixed
+
+- Keep Explore tables, measurements and session details usable when the external chart library is unavailable; chart panels show an explicit fallback.
+
+- Keep a refreshed session with its first recorded workspace instead of later directory changes, bind repository metadata to that project and clear stale repository links during scoped corrections. Validate Git roots before repository grouping or workflow targeting; invalid or unreadable metadata preserves recorded folder scope.
+
+- Include cache-read and cache-write input in Delivery's allocated and shared token totals, preserving stored cost estimates and single allocation per execution. Resync older saved Delivery reports to recalculate their totals.
+
+- Preserve structured Codex `FileChange` observations for completed edits, additions, deletions and moves. Reuse them for source-checked Python locations without parsing shell text or counting extra tool/model calls; failed and malformed changes cannot seed memory.
+- Publish scoped evaluation refreshes using the same canonical material revision as the backend, so unchanged recordings can expose repaired decoder and derived facts. Bulk memory validation avoids rewriting unchanged state, preserving quiet publications and read-time freshness checks.
+
+- Retain snapshot predecessors by explicit publication lineage instead of filesystem timestamps. Metadata-preserving macOS clones no longer keep an older released generation or discard the immediate predecessor. Older manifests upgrade atomically without rewriting evidence; ambiguous old predecessors remain until the next publication.
+
+- Let slow History scans finish across polling intervals and prevent published metadata from requeuing unchanged native sessions.
+- Narrow idle-time checks with existing timestamp indexes while retaining cross-session work, missing timestamps and full checks for large scopes.
+
+- Keep unchanged History lists stable during polling, distinguish disabled search from empty results, and expose word, phrase and substring matching in Sessions. When the launch directory has no sessions, an unscoped Sessions view can open the sole content-enabled workspace.
+
+- Reclaim interrupted snapshot builds and released older generations on unchanged publications while preserving the current and previous snapshots and active leases.
+
+- Preserve interleaved text and tools in Claude Code and Cursor conversations. Keep missing tool IDs unpaired, distinguish redacted IDs across batches, and tolerate malformed token counts. Existing opted-in Claude and Cursor History indexes rebuild once to restore source order.
+
+- Recover History text from screenshot-heavy JSONL records up to 8 MiB. For the size change, recheck sources with earlier skips or unfinished oversized records and count oversized tails once across restarts.
+
+- Index complete final JSONL records without a trailing newline and resume previously waiting tails without replaying completed sessions. Preserve keyboard navigation when reopening the Conversation tab.
+
+- Bound Gemini scalar/object reads before materialization, preserve expiry across replay, reject stale workspace settings and verify coherent OpenCode native revisions. Only Gemini/OpenCode decoder checkpoints replay for these projection changes; canonical evidence remains separate.
+
+- Expire untimed History content using a separate indexing clock, apply shorter retention immediately, retry failed sources automatically and bound redaction of adversarial text. Manual refresh now resumes a deferred analytics backend through its single canonical route.
+
+- Keep History readers responsive during backfill with smaller publication batches, preserve clipping provenance, reject old message revisions after tool-consent revocation, and prioritize incremental active-session appends.
+
+- Refresh inferred Impact metrics after canonical evidence corrections while reusing unchanged task interpretations. Preserve saved Delivery reports when queued jobs expire or project settings change.
+
+- Exercise captured conversation ordering and sidebar replacement history in installed dashboard browser checks.
+
+- Limit shared graph cleanup candidates to endpoints of changed sessions.
+- Reserve a bounded session reader so dashboard aggregation cannot block conversation clicks.
+
+- Keep Impact history stable when only candidate counts change and revalidate upgraded evidence on the original tasks.
+- Distinguish telemetry-only sessions, report snapshot publication time and verify rotated segment identity before cleanup.
+
+- Preserve tool evidence when a fallback prompt shares its timestamp with subsequent tool calls.
+
+- Clear Explore filters when switching to Delivery and keep the cached load time stable while polling.
+
+- Keep the Sessions sidebar stable during background refreshes and show the cached report timestamp once.
+
+- Give Inbox and Workflows time to load large reports without repeatedly cancelling requests. Skip the global impact calculation in Inbox and avoid loading skill histories for workflow links.
+
+- Open native session dialogue in pages of 100 messages. Fetch full activity and analysis on demand, and exclude generated Codex AGENTS.md instructions from user turns.
+
+- Recheck overlapping executions without rebuilding unchanged sessions when a source needs full repair. After a successful skills sync, defer an overdue automatic refresh by one interval while keeping manual jobs available.
+
+- Keep Sessions responsive during navigation, scrolling and search. Preserve the filtered list when switching conversations, retry busy reads, and keep background updates from moving the reader.
+
+- Open linked sessions while the filtered dashboard loads, use indexed timestamps to check overlapping activity, and distinguish slow or failed requests from empty conversations.
+
+- Avoid rereading merged tool calls during session-wide skill checks and skip shell parsing for commands that cannot read a skill file.
+
+- Report progress while checking skill usage and look up execution ownership only for records that produce skill evidence. Avoid retaining every step ID during session-wide refreshes.
+
+- Show session and step counts during execution evidence refresh. Skip unchanged step assignments and reuse indexed hook metadata when checking workspace edits.
+
+- Upgrade saved review data before syncing skills so refresh can finish after the rename from `confidence` to `rule_score`.
+
+- Allow the pending event index migration to run again when the index already exists.
+
+- Normalize large telemetry backlogs in timestamp order without sorting the remaining events for every batch.
+
+- Speed up Codex context replay and removal of events from native session files by looking up events by source file instead of scanning all normalized events.
+
+- Reject unsafe caller-supplied authoring receipt IDs before file writes or budget reservation, preventing paths from escaping the private receipt directory.
+
+- Require Cursor's explicit authenticated JSON status before offering its skill-authoring harness; a successful status command can still mean the CLI is signed out.
+
+- Refuse conflicting evaluation ownership markers before creating a checkout, and claim new markers exclusively without following existing links or overwriting unrelated files.
+
+- Keep measurement queries off retained payload blobs on older SQLite builds by indexing scalar text projections. Schema 73 rebuilds the compact step, tool and model-usage indexes and includes all current usage metadata fields; bytecode checks verify actual payload avoidance across SQLite versions.
+
+- Use the shared API version in installed browser tests, retain the pinned history required by pilot tests in CI, and isolate the pipx smoke installation in private job directories.
+
+- Use an explicit automatic release choice and pass manual release inputs as quoted environment data rather than interpolating them into shell commands.
+
+- Wrap memory source labels in narrow desktop columns and keep summary freshness with summary metadata on mobile, so standard Linux fonts do not widen the page or push the conversation below navigation. Installed browser regressions cover system and Linux fonts.
+
+- Compare canonical expected paths in the bundled security acceptance check, so macOS temporary-directory aliases do not reject correct repairs. New scenario hashes retain the changed criteria; saved evaluations keep their frozen originals.
+
+- Preserve known process failures when group cleanup is denied, stop and reap the owned child, and retain cleanup diagnostics. A cleanup failure prevents successful completion and complete native-usage pricing; launching and cleanup errors are distinguished.
+
+- Reject stale or unknown canonical publications in standalone context preflight as well as paired runs. Share the freshness check across CLI/API and the runner, clear unavailable references, and count revision inspection time.
+
+- Preserve errors on native Codex terminal events instead of reporting rejected provider requests as successful sessions. Refresh unchanged retained Codex sources once to repair their canonical status without replaying unrelated adapters.
+
+- Recognize canonical structured native tool arguments when indexing repository symbol locations. A present but unusable canonical payload cannot fall back to a conflicting legacy path; shell text still does not seed file memory.
+
+- Initialize discovery receipt storage before reserving an invocation, so a fresh evaluation index cannot consume a start before failing on missing tables.
+
+- Preserve more literal discovery evidence within the prompt budget by removing duplicated complete-window summaries and the largest middle excerpts before smaller observations. Keep boundary context, unique commands, partial-history summaries and omission flags.
+
+- Focus discovery authoring on the captured mechanism and target, reuse current context, and separate concise runtime instructions from historical evidence and review details.
+
+- Share the explicit discovery prompt budget across sessions before dropping source sessions; preserve opening and latest observations and mark omitted context.
+
+- Preserve bounded prompt context, tool inputs/results and observed exit codes in explicit skill discovery. Retain truncation and omission markers, and keep unobserved results unknown.
+
+- Reuse complete, current file contents in evaluation guidance instead of requesting duplicate reads; retain retrieval for missing, truncated or externally changed content.
+
+- Show durable controlled-evaluation preflight failures and allow explicit correction/retry before any attempt starts. Export observed delivery/completion coverage and recognize matching full-skill retrieval without treating it as adherence.
+
+- Keep missing conversation times unavailable and use event sequence for partially timed transcripts. Preserve captured zero durations, distinguish file reads and failed attempts from confirmed changes, and use the same versioned Cursor token estimate in every view.
+- Recognize supported npm, pnpm, yarn, Bun, .NET, Maven and Vitest verification commands while still requiring their own captured terminal results.
+
+- Recognize native skill reads through literal `sed -n` print ranges, reconcile dispatch/result references once, and deduplicate graph mentions. Preserve named invocations with unknown installation/version identity, and repair retained skill evidence during upgrade without changing task reports or token accounting.
+
+- Keep missing quality and timing unavailable, retain paired result times through late invocation events, and separate artifact creation from observed context delivery.
+- Exclude unresolved child lineage and mixed observed models from automatic comparisons; bound large history scopes without SQLite parameter-limit failures.
+- Retain event-level context deliveries, including late native instructions, and distinguish observed replies from offers and failed reads. Record declared-source coverage and migrate coalesced history without inventing missing timing.
+
+- Restore direct pytest collection of repository test helpers and scripts, explicitly share the backend fixture for registry parity tests, and remove an obsolete landing-page keyword gate from CI.
+
+- Guidance efficiency counts each observed request once, ignores model-only conversation records, and excludes inferred model identities from exact-model cohorts.
+
+- Enable SQLite URI handling on writable connections so refresh and dashboard publication can reopen migrated user-state databases on Python builds without default URI support.
+
+- Show the saved session name in Sessions and CLI usage. Codex child sessions use their assigned task names, and unnamed sessions keep their IDs as secondary details.
+
+- Scoped Explore usage reads now look up activity for the selected session without scanning every session’s tool calls.
+- Recover child commands and exit codes from retained tool calls that pass literal shell scripts in JavaScript template strings.
+
+- Codex reads retained Zstandard rollouts after archiving, keeping the same session, tool and usage identities.
+- Reconcile Codex usage per request across native rollouts, response logs and hooks, including retained sessions with partial telemetry coverage.
+- Preserve Copilot’s reported AI units separately from partial USD estimates.
+- Codex cost estimates use observed service tiers, and Copilot usage keeps per-model uncached input, cache reads and cache writes separate.
+
+- Workflow analysis collects repeated tool failures in two cohort queries, eliminating repeated history reads for each matching tool and repository. Refresh progress now names the operation or rule being evaluated.
+
+- Repair earlier version 62 databases that stopped refreshing sessions because their wrapped tool-call table was missing the native call ID column.
+- Keep the local dashboard page paired with its running backend. Skill discovery lists agents when the form opens and keeps the selected agent when a project folder is entered.
+- Include installed agent CLI directories when configuring the macOS report service so skill discovery can find the same agents as the terminal.
+- Reuse the existing backend lock and token for CLI reads with read-only state access, and identify timed-out requests in terminal errors.
+- Include the provider's saved session name in single-session usage JSON when available.
+- Skip unrelated session boundary reads when captured activity already accounts for the time between turns.
+- Open Skills and other improvement tabs while the main session report is loading.
+- The Workflows page now reuses the candidate groups it already loaded. Large registries could time out and leave All states empty.
+
+- Count successful Git commit receipts with abbreviated SHAs when the captured local checkout resolves the abbreviation to one commit. Existing receipts are checked on upgrade.
+- Recover PR and MR creation receipts when a captured broker call returns the artifact identity through its owning execution cell.
+- Match background PR and MR creation commands to their captured terminal poll and artifact URL in the same session.
+
+- Sessions shows resumed conversations by last observed activity and groups standalone Codex tool transport traces in an expandable table. Codex workers use their saved role and nickname when a chat name is missing.
+
+- Recover Codex request usage and estimates from OTLP logs when a session’s earlier trace records carry no usage.
+
+- Recognize the current OpenTelemetry cache-write token attribute when normalizing input usage for pricing.
+
+- Keep Explore Graph widgets in place while data loads, with visible refresh status and widget retry controls.
+- Keep the selected project when retrying a workflow preview.
+- Open linked drafts or create workflows directly from Inbox finding details, including when the Workflows list is still loading.
+- Recognize Git and delivery commands inside common wrappers and shell chains. Keep compound results unresolved when they cannot be attributed to an individual command.
+- Show skill loads, read attempts, reported uses, and subagent launches in the Explore tool scope.
+- Keep Explore widgets steady while revalidating retained reports, and preserve open Git examples across data updates.
+- Restore captured prompt previews in the Sessions list and search by saved titles or captured prompts. Group linked child sessions under expandable parent rows and label Codex auto-reviews.
+- Explain missing session costs by distinguishing uncaptured tokens, usage outside the selected dates, and unresolved pricing for Codex auto-reviews.
+- Link Codex subagent and auto-review sessions to their recorded parent threads, including retained sessions and parents imported later.
+- Keep parent rows with their matching child sessions when the Sessions page would otherwise split them.
+- Run asynchronous skill discovery and loop builds from the invoking project directory so Codex CLI trust checks use the user's repository instead of the backend server's working directory.
+- Retain accepted task receipts until their completed evidence generation is published, and journal workflow file changes for crash recovery.
+
+- Workflow recommendations show at most five eligible procedures with expandable decisions and evidence. A clear Enable workflow panel puts project selection and exact file changes before explicit enablement; changed projects or drafts require a fresh preview.
+
+- Workflows and Impact use compact analytical tables with expandable evidence, linked rows, preserved filters, explicit cohort dates, and retired suggestions in History. Observed changes and evidence gaps replace prominent heuristic confidence claims.
+
+- The landing page leads with a worked example, clear installation compatibility and first-use steps. Reports share restrained semantic colors; the public sample adds guided examples and installation/GitHub links without exposing local sessions.
+- Dashboard navigation gives each view its own space and scope: session filters stay with Sessions and Usage, while stored workflows, skills and comparison cohorts are identified separately. Session titles fall back to captured model or harness metadata and a short ID.
+- Finding priority, heuristic scores and workflow hypotheses are labeled separately from measured outcomes. Blocked comparisons explain the evidence gap and next action, with candidate accounting available on demand.
+- Automatic procedure candidates require passing-check evidence across three independent sessions; check results remain distinct from task acceptance and measured impact. Extraction may return no candidates and validates candidate-specific source references before staging drafts.
+- Compact graph storage removes redundant per-step topology and projects ordinary tool calls on demand. Appends reuse source contributions; ambiguous corrections retain a conservative repair path.
+- Refresh journals changed canonical steps, repairs complete affected native turns and overlapping verification, and reuses per-session tool contributions for aggregate updates.
+
+- Automatic analysis and the dashboard default to a configurable seven-day window, retaining all captured history and all-time accounting. Explicit session and all-history refreshes remain available.
+- Simplified CLI service contexts, removed duplicate MCP migration checks and an unreachable cost-repair fallback, and clarified the shared writer lock's scope.
+
+### Fixed
+
+- Add compact graph ranking indexes so cold graph reads fetch evidence payloads only after node and edge limits, preserving selection and ordering.
+
+- Load Explore Usage directly from its displayed SQL views and rank recent graph call IDs before fetching details, preserving exact evidence while avoiding unused overview work and full payload sorts.
+
+- Preserve scoped usage refresh, workflow type filters and imported workflow provenance through the shared API. Cold skill discovery queues its scoped preparation dependency; repeat submissions do not create extra work.
+- Keep feedback durable during refresh and project outcomes before publication. Preserve loop promotion identity and skill detail rendering after backend refreshes.
+- Keep retention previews read-only and back up the original schema before applying retention migrations. CLI/MCP regression tests now exercise published snapshots and durable jobs through isolated HTTP transports.
+
+- Unknown workflow measurement metrics remain unavailable instead of incorrectly falling back to tool-failure counts. Finding-linked workflows cannot be enabled in an unrelated repository against the original baseline.
+
+- Automatic report refresh waits a full configured interval after completion or failure, preventing long refreshes from being followed immediately by another scheduled run.
+
+- Skill discovery stops before invoking an extraction agent when an existing snapshot is incomplete, instead of presenting partial-evidence results as no reusable candidates.
+
+- Skill discovery builds scoped SQL and graph evidence without temporary-table writes, so prepared read-only snapshots no longer fail with a readonly-database error.
+
+- Skill-usage refresh uses the step index, streams captured payloads, and skips decoding unrelated command results. Historical Git repair no longer queues raw-event replay.
+- Explore shows automatic loading while preparation is busy. Skill reads and Git operations inside literal tool wrappers retain individual result evidence; captured local skills are discovered without a global scan.
+- Repeated identified change reviews produce a concrete review workflow, separating observed procedure steps from proposed safeguards and unmeasured benefits.
+
+
+- Preserve explicit MCP namespaces in Codex native calls and conversation detail; the decoder upgrade reprojects retained native sources so captured MCP calls are correctly classified.
+
+- Explore graph refreshes dispose old simulations and listeners, replace SVG layers, and preserve graph containers through empty results.
+- Usage distinguishes retained lifetime token estimates from captured event usage and explains undated totals excluded by time filters and unavailable model pricing.
+
+- Workflow suggestions expose Dismiss directly in the table and Restore in History, including during analysis refresh. Dismissal persists across grouped evidence variants; successful actions invalidate stale inventory reads and never remove active installations.
+
+- Context impact distinguishes missing usage from explicitly recorded zero tokens and withdraws historical token comparisons whose coverage was never validated, retaining their original evidence for audit.
+
+- Show newly recorded impact comparisons during refresh instead of hiding them behind an older cached result; retain the pending-validation label.
+
+- Keep historical event-category migration batches on the row-ID scan, avoiding repeated index scans and sorts on large local stores.
+
+- Reassess frozen impact cohorts after the execution-assessment upgrade while preserving original measurements and task membership; changed evidence still requires validation.
+- Classify tasks from captured user prompts and recover missing repository identity from unambiguous file-path evidence inside a verified repository. Reprocess retained context once without relaxing eligibility thresholds.
+- Memory searches preserve caller-owned read transactions and fall back to canonical records when the search index is empty, keeping guidance available during concurrent refreshes.
+- OTLP span identity survives file rotation, and Codex dispatch calls reconcile by session-scoped call ID without replacing richer result names or durations.
+- Static report inventories and evidence drill-downs use a versioned, read-only sample source. Sample dates stay fixed, unavailable evidence is explicit, and local report navigation never loads public conversion analytics.
+- Dashboard tab styling follows the accessible selected state; closing a review with Escape clears its deep link, and a collapsed desktop session rail can reopen on mobile.
+- Subagent reports use recorded launches and lifecycle evidence across harnesses, preserve role and child identity, and exclude prompt mentions from launch counts. Recorded stops no longer imply verified task success.
+- Tool reports recover captured tool names across attribute formats and exclude internal timing spans from invocation counts, with a one-time repair of retained evidence.
+- Command templates share extraction and grouping across reports, retaining compound actions and using captured command arguments instead of stale decision metadata or truncated text. Normalization stores the template projection so dashboard reads avoid reparsing historical commands; reports show command-text coverage.
+
+- Preserve captured agent lifecycle usage and reconcile repeated request observations; cumulative usage with unknown intervals stays in lifetime totals without being assigned to an arbitrary day. Running tool envelopes remain incomplete until a terminal result.
+- Verification recovery matches both workspace and check scope, and edits overlapping or following a check invalidate its result. Pending evidence cannot support a new skill draft; renamed installed skills retain identity and resolve by their new slug.
+- Canonical refresh saves Git activity before acknowledging changed sessions; memory and context appends use the existing complete graph repair. A one-time migration repairs retained projections and reassesses affected evidence.
+- Cold Skills, Workflows, Impact and Inbox links initialize independently while the main snapshot prepares; first publication restores missing session navigation without losing URL selections.
+- Skill graphs honor All time, occurrence lists label captured references rather than distinct sessions, and Impact drill-downs explain excluded candidates. Session insights precede a collapsed assessment audit; Usage dates follow the dashboard’s local time.
+
+- Skill identities distinguish independent installation sources and generated workflow contracts. Ambiguous name lookups require an exact ID; migration preserves historical evidence, and installation replay uses captured applied hashes instead of assigning the latest version.
+- Procedure contracts enforce the same operation and artifact signature during discovery, comparison, and outcome assessment; different exact test selectors cannot satisfy one another's contract.
+- Workflow and Impact panels load independently and preserve read-only evidence during refresh, including cold visits and links outside the current workflow page. Dialog retries retain selection and reject late responses.
+- Skill occurrences preserve observed, reported and inferred attribution separately. Boundary changes relink usage; unavailable historical versions remain unknown. Dashboard launch/use counts no longer treat prompt mentions as observed actions.
+- Tool measurements use a covering projection for terminal results, avoiding repeated decoding of large tool payloads.
+
+- Dashboard refresh publishes usage once, then attaches completed analysis to that same captured scope. Revision checks fall back to a full read after interrupted, replaced, or external publications instead of mixing generations.
+- Routine refresh reassesses unchanged workflow contracts only for changed execution evidence and its dependencies. Scoped measurements decode selected and potentially overlapping turn boundaries while preserving cross-session idle calculations.
+- The findings MCP tool exposes retained observations during refresh with explicit pending coverage, while withholding readiness for before/after comparison.
+- Skills receive newly generated Impact measurements in the same refresh instead of waiting for the next cycle. Recorded Impact lists and drill-downs remain readable during refresh across the dashboard, CLI and MCP, including a first visit after an upgrade.
+- Impact reuses recorded hook stops to establish execution boundaries independently of agent completion reports, with chronological checks and a targeted, durable historical reassessment. Usage remains unchanged and success still requires independent evidence.
+- Impact distinguishes baseline candidates, eligible samples, missing metric evidence and actual guidance exposure. Insufficient historical baselines can grow as evidence is recovered, valid baselines remain frozen, and policy revisions retain earlier comparison ledgers.
+- Removed Google Analytics from dashboard artifacts so local report URLs and filters are not sent to the tracking service.
+- Dashboard navigation stops queued detail, status and Explore reads from starting on a departing page; back/forward restoration resumes the existing polling lifecycle.
+- Workflow, Skill and Impact drill-downs expose stored evidence even on their first visit during refresh, distinguish recorded results from current validation, and retain read-only inspection when a fresh workflow preview is unavailable.
+- Sessions preserves SQL-selected matches instead of filtering them again using truncated cards; recent activity in long-lived sessions remains visible, empty results retain working controls, and Clear filters restores the seven-day default.
+- Explore Tools reads published usage independently of workflow analysis. Graph and Context & system expose available stored data with pending-analysis notices, consistent scoped reads, and retries instead of blocking on the full refresh.
+- Sessions preserves its lazy-tab request while analysis is pending, avoiding unrelated Usage tab scans during filtering. Tools combines file, skill and subagent extraction into one JSON pass; Graph filters hidden step nodes before ranking and reads full attributes only for displayed nodes.
+- Initial Explore loading keeps its URL scope stable; the Sessions default range is preserved when selecting a session without invalidating an in-flight Explore request.
+- Expensive dashboard reads use a bounded pool of read-only worker processes, allowing interactive queries to execute independently of background refresh. Queue limits, cancellation, snapshot errors and server shutdown retain their existing data-safety boundaries.
+- Tools, Graph and filtered Sessions reuse exact-scope results for the current publication and share one background read when a result is missing. Requests return retained data or a retry state promptly; recorded Graph evidence stays distinct from completed publications, and retries no longer fail because unrelated analysis is unavailable.
+- Core Usage publication runs in the background alongside graph and workflow derivation, while dependent database writes remain ordered and final publication waits for all work.
+- Dashboard views retain the last published data for previously loaded filter scopes during refresh and across restarts, with original freshness notices and in-place recovery. Older responses cannot replace newer cached data; historical evidence cannot enable workflow edits or approval.
+- Historical repository peers remain comparison context instead of becoming evidence-rebuild work. Actual corrections and overlap dependencies still refresh; deferred historical evidence stays explicitly unknown.
+- Execution assessments filter irrelevant historical edits using existing time and tool indexes before reading JSON, preserving chronological verification and overlapping edit evidence.
+- Skills remain browsable during refresh: current packages, versions, and installations load independently of analysis. Previously published usage, evidence, and impact remain visible as historical; unseen analysis stays pending. Skill detail failures offer retry.
+- Inbox loads findings independently from other sections, retains previously loaded findings with an updating notice, and retries unavailable data without requiring a page reload. Usage-only publication no longer clears the open Inbox.
+- Removed an orphaned graph histogram widget and its empty payload placeholders, fixing a JavaScript error when opening Graph.
+- Comparison tables adapt to the available dashboard width, and headline values scale within their cards. Cursor MCP smoke tests validate the final assistant message rather than combining it with earlier progress text.
+- Completed refreshes notify the initialized dashboard to update findings, avoiding a false “Status unavailable” error when preserving an open session.
+- Explore hides previous-scope charts and tables while the selected view is loading or pending, including grid containers whose display styles otherwise overrode the hidden state.
+- Refresh persists pending work per phase and session, resumes after interruption, and batches large scopes without converting 401 changed sessions into a full-history rebuild. Late historical corrections remain eligible for analysis.
+- Core usage publishes before graph and workflow analysis, with explicit freshness and publication progress. Completed dashboard caches survive restart; repeated projections share canonical measurements.
+- Selected-session Explore Usage reads the published core usage snapshot while derived analysis is still preparing.
+- Explore Tools skips unused cross-session turn and idle calculations while preserving its complete scoped response; Usage retains those measurements.
+- CLI, MCP and dashboard usage share analysis readiness and coverage, retaining observed usage while withholding insights that await current or historical analysis.
+- Improvement summaries expose scoped pending analysis across CLI, MCP and dashboard findings, retaining historical findings without labeling them safe for before/after comparison.
+- Windowed usage totals and dashboard capture-source counts read compact covering indexes without fetching large raw telemetry payloads; migration preserves existing usage facts and totals.
+- Window-scoped detectors preserve findings outside their evaluated scope, and unchanged analysis cohorts skip expensive detection.
+- Comparisons withhold success and impact claims while canonical, pricing or assessment work is pending, retaining observed usage and the original comparison ledger.
+- Normalization commits raw batches safely, then performs session-wide maintenance once per affected scope instead of repeating it after every batch.
+- Canonical refresh checks indexed transcript-estimate records instead of scanning every historical step, and repricing preserves unchanged costs and JSON rows. Model fallback reads are limited to sessions that need them; progress identifies usage attribution, context, transcript estimates and pricing work with separate timings.
+- Model-alias discovery groups model names before counting them, keeping large raw event payloads out of its temporary sort while preserving full and scoped inventories.
+- Full recovery preserves unchanged execution-step links and reconciles moved or removed ownership before assessment. Graph staging uses a bounded temporary cache when the connection has no explicit cache setting, restoring it after success or failure.
+- Session drill-downs keep captured conversation, timeline and tools available during refresh, with unpublished analysis explicitly pending. Linked sessions outside the navigation cache can open, and publication updates selected detail without resetting its subtab or reading position. Unknown tool outcomes remain unknown.
+- Refresh reuses execution evidence for unchanged sessions, while late edits, moved or retracted evidence, and independently reported task updates invalidate affected sessions. Report input checkpoints advance only after successful derivation; workflow approval and finding validation remain global. Refresh results include phase timings.
+- Graph refresh batches derived changes and preserves unchanged rows instead of deleting and rewriting them. Retractions, parent changes and cross-session memory references remain consistent with full rebuilds; failed updates roll back atomically.
+- Routine normalization checkpoints legacy provenance repair and checks new candidates through the existing index, avoiding repeated full-history JSON scans while preserving unknown context origins.
+- Explore views load and retry within their panels during telemetry refresh. Usage redraws from the authoritative scoped response; scope changes and late responses cannot reuse another session's charts or totals.
+- Selecting a session opens Sessions without reloading the whole report. Session links can reuse completed cards during refresh; unavailable details show a retry state, and late responses cannot replace a newer selection. Unavailable workflow evidence is no longer displayed as zero findings or impact checks.
+- Initial dashboard preparation runs through the existing background coordinator, showing live progress and retrying unready data without exposing partial measurements. Cache publication runs once at a time; browser requests keep showing progress while the first completed report is built.
+- Command evidence parsing rejects irrelevant scripts early and leaves oversized commands unclassified, avoiding pathological refresh times without truncating evidence into misleading Git or verification claims.
+- Dashboard loading completes visibly in Safari and timed-out report requests recover to an actionable error. Dashboard and gateway startup do not auto-create FastAPI exporters from inherited agent OTLP configuration.
+- Native Codex, Claude and Cursor records retain actual turn boundaries, usage identity and timestamp provenance; repeated capture can enrich tool results without duplicating usage.
+- Appended native sessions preserve unchanged normalized evidence; refresh replays only changed events and affected tool pairs, while decoder upgrades retain full backfill.
+- Dashboard filtering selects the full SQL population before pagination. Pricing uses request identity and actual token-bucket rates instead of identical-token deduplication or proportional allocation.
+- Codex sessions, filters, and usage now share one agent identity across CLI, app, and execution services. Session details retain capture-source names; sessionless runtime and hook evidence no longer create synthetic conversations, and retained unattributed evidence is preserved during migration.
+- Memory sync and mutations, workflow/skill changes, feedback, and MCP/dashboard workflow writes now share the refresh lock for their complete database lifetime; read-only inspection remains independent of writer coordination.
+- Skill registry sync waits for concurrent refresh and maintenance operations before opening the store, preventing SQLite lock failures; external writer timeouts report an actionable error and failed initialization closes its connection.
+- Graph-derived memories are scoped before ranking and retain repository/workspace identity through promotion and retrieval. Candidates focus on folders, skills, and task contracts; legacy candidates are invalidated and ambiguous promoted memories are held for review.
+- Task starts, completions, and workflow milestones are durably accepted during SQLite contention and replayed idempotently; task status and database health expose pending projection separately from session linkage. MCP guidance explicitly requests the caller's runtime identity.
+- Task tracking accepts explicit runtime identity and recovers exact historical task links during refresh, exposing missing and conflicting identity without guessing.
+- Frozen impact cohorts are revalidated before measurement and on reads; invalid comparisons retain their ledger and cannot claim improvement or savings. New comparison ledgers preserve per-task metric evidence.
+- Structured tool errors consistently reach canonical call status and session totals; retained inconsistencies are repaired without replaying usage.
+
+- Dashboard cache publication defers safely when another process starts a refresh, retaining the completed view and retrying on the next read instead of reporting a successful refresh as failed.
+- Concurrent dashboard, CLI, usage, and database-maintenance operations now coordinate per database. Ingestion and normalization commit event batches without repeating global hash repair per batch; interrupted refreshes remain visibly incomplete and rebuild derived data on retry without replaying usage. No-change usage refreshes preserve completed reports. MCP guidance reads one consistent snapshot and remains available when task tracking is busy. SQLite writer waits are configurable with `REFLECT_SQLITE_BUSY_TIMEOUT_MS` (30 seconds by default).
+- Memory retrieval now includes user-scoped records in project queries and inherits project instructions only within their directory scope, without automatically injecting optional roles. Retained and new telemetry use canonical source metadata, and memory exposures preserve synced instruction content.
+- Tool-result normalization now recognizes explicit execution and MCP failure envelopes across providers, without treating quoted errors as failures; a one-way migration repairs retained tool and session outcomes.
+- Context outlier findings include cache read and creation tokens; reasoning remains a diagnostic subset of output. The dashboard reports observed cache-read token share instead of labeling a reuse ratio as provider cache hit rate.
+- Guidance comparisons exclude calls with unknown model identity, keep reasoning output separate from observed-token means, and apply the result limit after matching a single model and an unambiguous task archetype.
+- Impact measurements of context outliers count cache read and cache creation tokens consistently without adding reasoning twice.
+
 ## 0.9.7 (2026-08-11)
 
 ### Changed
+
+- Advance the native Codex decoder to 9. Refresh reparses available Codex sources once; other provider checkpoints, canonical schema 73, History schema 4 and API 15 remain unchanged.
 
 - Quality scores now normalize only across dimensions backed by observed evidence, expose coverage explicitly, and withhold low-coverage scores instead of rewarding or penalizing missing telemetry as zero.
 - Consolidated durable architecture, MCP execution, and review contracts in the public contribution guide; removed completed implementation notes; and rewrote the public telemetry schema around current normalization and capability ownership.
@@ -48,6 +496,8 @@
 
 ### Fixed
 
+- Usage and Explore show the selected session explicitly, with actions to change it or return to all matching sessions. Tools owns its event-category chart so switching views cannot reuse another session's counts.
+- Recognized runtime timing and session/generation wrapper spans have distinct categories instead of `unknown`. A bounded migration relabels proven non-operation records without replaying usage or inventing historical tool calls; ambiguous records stay unclassified.
 - Added canonical token provenance and stopped materializing lifecycle-only prompt/session events as LLM calls, while preserving conversation facts, usage-bearing lifecycle records, session token totals, and model-backed assistant responses.
 - Moved refresh, storage-pressure, and failure notifications into a responsive header activity rail with five real preparation phases, richer status detail, and reduced-motion-safe animation so alerts no longer cover dashboard content.
 - Stopped materializing Codex runtime-internal OTLP spans in SQLite after classification; bounded raw segments still checkpoint and rotate without growing canonical evidence.

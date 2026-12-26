@@ -1,11 +1,27 @@
 import json
+import os
+import subprocess
+from contextlib import closing
 from pathlib import Path
+
+import pytest
 
 from reflect.store.graph_normalize import rebuild_graph
 from reflect.store.migrate import migrate
+from reflect.store.pending_refresh import PendingRefreshState
 from reflect.store.sqlite import connect_sqlite
-from reflect.store.workspaces import WorkspaceResolver, backfill_session_context
+from reflect.store.workspaces import (
+    WorkspaceIdentity,
+    WorkspaceResolver,
+    WorkspaceStore,
+    backfill_session_context,
+)
 from reflect.views.report_tabs import _semantic_graph
+
+
+def _init_repository(path):
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", "--template=", str(path)], check=True)
 
 
 def _insert_session(conn, session_id, now, *, source_ref="", agent_id=None):
@@ -51,9 +67,45 @@ def _insert_tool(conn, session_id, step_id, tool_id, now, path):
     )
 
 
+@pytest.mark.parametrize("marker", ["empty-directory", "empty-file", "invalid-head"])
+def test_invalid_git_metadata_cannot_replace_the_recorded_project_folder(tmp_path, marker):
+    parent = tmp_path / "container"
+    project = parent / "project"
+    project.mkdir(parents=True)
+    git = parent / ".git"
+    if marker == "empty-file":
+        git.write_text("")
+    else:
+        git.mkdir()
+        if marker == "invalid-head":
+            (git / "HEAD").write_text("not a Git reference\n")
+
+    identity = WorkspaceResolver().resolve({"gen_ai.client.cwd": str(project)})
+    assert identity is not None
+    assert identity.root_path == str(project)
+    assert identity.repo_root == ""
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="Requires Unix access checks")
+def test_unreadable_metadata_retains_the_recorded_project_folder(tmp_path):
+    locked = tmp_path / "locked"
+    project = locked / "project"
+    project.mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        try:
+            identity = WorkspaceResolver().resolve({"gen_ai.client.cwd": str(project)})
+        except OSError:
+            pytest.fail("Unavailable local metadata must preserve the recorded folder")
+        assert identity is not None and identity.root_path == str(project)
+        assert identity.repo_root == ""
+    finally:
+        locked.chmod(0o700)
+
+
 def test_workspace_resolver_prefers_specific_git_root(tmp_path):
     repo = tmp_path / "group" / "reflect"
-    (repo / ".git").mkdir(parents=True)
+    _init_repository(repo)
 
     identity = WorkspaceResolver().resolve({
         "code.workspace.root": str(tmp_path / "group"),
@@ -63,7 +115,40 @@ def test_workspace_resolver_prefers_specific_git_root(tmp_path):
     assert identity is not None
     assert identity.root_path == str(repo)
     assert identity.repo_root == str(repo)
-    assert identity.confidence == 0.98
+    assert identity.rule_score == 0.98
+
+
+@pytest.mark.parametrize("git_projects", [False, True])
+def test_session_stays_with_first_recorded_project_after_directory_changes(tmp_path, git_projects):
+    first, later = tmp_path / "first", tmp_path / "later"
+    for project in (first, later):
+        if git_projects:
+            _init_repository(project)
+        else:
+            project.mkdir()
+    now = "2026-12-01T10:00:00+00:00"
+    with closing(connect_sqlite(tmp_path / "reflect.db")) as conn:
+        migrate(conn)
+        _insert_session(conn, "session", now)
+        for seq, project in enumerate((first, later, later, later)):
+            attrs = {"gen_ai.client.cwd": str(project)}
+            if seq:
+                attrs["vcs.repository.name"] = "later"
+            _insert_step(conn, "session", f"step-{seq}", seq, now, attrs)
+        old_workspace, old_repo = WorkspaceStore(conn).upsert(WorkspaceIdentity(
+            root_path=str(later), label="later", source_key="gen_ai.client.cwd",
+            rule_score=0.98, repo_root=str(later),
+        ), now)
+        conn.execute("UPDATE sessions SET workspace_id=?,repo_id=? WHERE id='session'", (old_workspace, old_repo))
+        before = conn.execute("SELECT id,raw_attrs_json FROM steps ORDER BY seq").fetchall()
+        backfill_session_context(conn, timestamp=now, session_ids={"session"})
+        root = conn.execute("SELECT w.root_path FROM sessions s JOIN workspaces w ON w.id=s.workspace_id").fetchone()[0]
+        assert root == str(first)
+        if git_projects:
+            assert conn.execute("SELECT r.name FROM sessions s JOIN repos r ON r.id=s.repo_id").fetchone()[0] == "first"
+        else:
+            assert conn.execute("SELECT repo_id FROM sessions WHERE id='session'").fetchone()[0] is None
+        assert conn.execute("SELECT id,raw_attrs_json FROM steps ORDER BY seq").fetchall() == before
 
 
 def test_workspace_resolver_rejects_root_and_home_context():
@@ -120,11 +205,57 @@ def test_backfill_persists_hook_repository_metadata(tmp_path):
         result = backfill_session_context(conn, timestamp=now)
 
         assert result["sessions_updated"] == 1
+        assert PendingRefreshState(conn).capture().pending_for("graph") == {"session-hook-repo"}
         stored = conn.execute(
             "SELECT owner, name, branch, raw_json FROM repos"
         ).fetchone()
         assert tuple(stored[:3]) == ("o11y-dev", "reflect", "main")
         assert json.loads(stored[3])["remote_sha256"] == "b" * 64
+    finally:
+        conn.close()
+
+
+def test_codex_spawn_lineage_repairs_retained_and_late_parent_sessions(tmp_path, monkeypatch):
+    from reflect.store import migrate as migration_module
+
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    now = "2026-11-18T12:00:00+00:00"
+    migrations = migration_module.load_migrations()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(migration_module, "load_migrations", lambda: [m for m in migrations if m.version <= 57])
+            migrate(conn)
+        conn.execute("INSERT INTO agents(id,name,kind,created_at,updated_at) VALUES ('codex','codex','coding_agent',?,?)", (now, now))
+        for sid in ("parent", "child", "late-child", "conflicting", "self", "review"):
+            _insert_session(conn, sid, now, agent_id="codex")
+        key = "source.subagent.thread_spawn.parent_thread_id"
+        claims = (("child", "parent"), ("late-child", "late-parent"),
+                  ("conflicting", "parent"), ("conflicting", "late-parent"), ("self", "self"))
+        for seq, (child, parent) in enumerate(claims):
+            _insert_step(conn, child, f"spawn-{seq}", seq, now, {key: parent, "code.workspace.root": str(tmp_path)})
+            conn.execute("UPDATE steps SET origin_kind = 'native_session' WHERE id=?", (f"spawn-{seq}",))
+        _insert_step(conn, "review", "review-step", 0, now, {"gen_ai.request.model": "codex-auto-review"})
+        conn.commit()
+
+        migrate(conn)
+        assert dict(conn.execute("SELECT id,parent_session_id FROM sessions"))["child"] == "parent"
+        assert PendingRefreshState(conn).capture().pending_for("graph") == {"child"}
+
+        _insert_session(conn, "late-parent", now, agent_id="codex")
+        review_file = tmp_path / "rollout-review.jsonl"
+        review_file.write_text(json.dumps({"type": "session_meta", "payload": {
+            "id": "review", "source": {"subagent": {"other": "guardian_review"}},
+            "parent_thread_id": "parent",
+        }}) + "\n", encoding="utf-8")
+        changed: set[str] = set()
+        backfill_session_context(conn, timestamp=now, changed_session_ids=changed,
+                                 codex_native_files=[review_file])
+        links = dict(conn.execute("SELECT id,parent_session_id FROM sessions"))
+        assert links["late-child"] == "late-parent"
+        assert links["review"] == "parent"
+        assert {sid for sid, parent in links.items() if parent} == {"child", "late-child", "review"}
+        assert {"late-child", "review"} <= changed
+        assert backfill_session_context(conn, timestamp=now)["parents"] == 0
     finally:
         conn.close()
 
@@ -246,3 +377,23 @@ def test_preview_path_extraction_does_not_turn_shell_globs_into_folders(tmp_path
         assert "UI" not in labels
     finally:
         conn.close()
+
+
+def test_file_path_recovers_only_verified_repository(tmp_path):
+    repo = tmp_path / 'project'
+    _init_repository(repo)
+    resolver = WorkspaceResolver()
+    identity = resolver.resolve({'gen_ai.client.file_path': str(repo / 'src' / 'app.py')})
+    assert identity is not None
+    assert identity.repo_root == str(repo)
+    assert identity.root_path == str(repo)
+    assert resolver.resolve({'gen_ai.client.file_path': str(tmp_path / 'notes.txt')}) is None
+
+
+def test_file_paths_from_multiple_repositories_remain_ambiguous(tmp_path):
+    roots = [tmp_path / name for name in ('one', 'two')]
+    for root in roots:
+        _init_repository(root)
+    assert WorkspaceResolver().resolve_candidates(
+        [('gen_ai.client.file_path', str(root / 'app.py')) for root in roots]
+    ) is None
