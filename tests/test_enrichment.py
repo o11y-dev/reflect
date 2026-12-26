@@ -151,18 +151,37 @@ def seed(conn, root):
     conn.commit()
 
 
-def test_single_allocation_and_shared_work(store, tmp_path):
+@pytest.mark.parametrize(
+    "input_tokens,output_tokens,cache_read,cache_write,reasoning,expected_tokens",
+    [
+        (8, 5, 0, 0, 3, 13),
+        (8, 5, 100, 0, 3, 113),
+        (8, 5, 0, 40, 3, 53),
+        (8, 5, 100, 40, 3, 153),
+        (0, 0, 100, 40, 0, 140),
+    ],
+    ids=["uncached", "cache-read", "cache-write", "mixed", "cache-only"],
+)
+def test_single_allocation_and_shared_work(
+    store, tmp_path, input_tokens, output_tokens, cache_read, cache_write, reasoning, expected_tokens
+):
     root = str(tmp_path)
     with closing(connect_sqlite(store.db_path)) as conn:
         seed(conn, root)
         item = next(ia.units(conn, root, "all"))
         assert list(ia.windows(conn, item)) == [[["step", "user", "Review the change"]]]
-        for i in [1, 2]:
+        conn.execute(
+            """UPDATE llm_calls SET input_tokens=?,output_tokens=?,cache_read_input_tokens=?,
+            cache_creation_input_tokens=?,reasoning_output_tokens=?,estimated_cost_usd=0.125
+            WHERE id='l'""",
+            (input_tokens, output_tokens, cache_read, cache_write, reasoning),
+        )
+        for i, url in [(1, "1"), (2, "2"), (3, "1")]:
             raw = json.dumps(
                 {
                     "state": "confirmed",
                     "operation": "create",
-                    "artifact_url": str(i),
+                    "artifact_url": url,
                     "observed_at": "2026-01-01",
                 }
             )
@@ -172,11 +191,16 @@ def test_single_allocation_and_shared_work(store, tmp_path):
                 (str(i), raw),
             )
         changes = [{"url": str(i), "commits": []} for i in (1, 2)]
-        assert attribute(conn, root, changes, [], "2025-01-01") == 13
+        assert attribute(conn, root, changes, [], "2025-01-01") == expected_tokens
         assert sum(c["tokens"] for c in changes) == 0
+        assert sum(c["estimated_usd"] for c in changes) == 0
+        assert sum(c["calls"] for c in changes) == 0
         conn.execute("DELETE FROM evidence WHERE id='2'")
         assert attribute(conn, root, changes, [], "2025-01-01") == 0
-        assert changes[0]["tokens"] == 13
+        assert changes[0]["tokens"] == expected_tokens
+        assert changes[0]["estimated_usd"] == pytest.approx(0.125)
+        assert changes[0]["calls"] == changes[0]["priced_calls"] == 1
+        assert changes[1]["tokens"] == changes[1]["estimated_usd"] == 0
 
 
 def test_project_run_preserves_recorded_evidence(store, tmp_path, monkeypatch):

@@ -25,7 +25,7 @@ reflect delivery show 123
 
 For GitHub, use `--provider github --repository owner/repo`. Sync lists changes updated in the chosen window across all authors. Opened and merged counts use the respective event dates. Local commit counts use commit dates. Sync reads provider metadata and commit lists. GitHub shows submitted reviews and head checks. GitLab shows approvals and a matching head pipeline. Missing checks are unknown. A failed sync leaves the last saved report in place. Check its timestamp. Use `--offset 100` to continue a list.
 
-Each change can have multiple links. A captured operation receipt or full SHA association is evidence of that operation only. Branch and time matches are hints. An execution linked to exactly one change contributes its recorded input and output tokens and available estimated cost once. Shared executions remain unallocated. Positive cost coverage is displayed separately. The estimate is neither a bill nor evidence of savings.
+Each change can have multiple links. A captured operation receipt or full SHA association is evidence of that operation only. Branch and time matches are hints. An execution linked to exactly one change contributes its recorded uncached input, cache-read input, cache-write input and output tokens and available estimated cost once. Reasoning tokens are already included in output. Shared executions remain unallocated, with the same cache-inclusive token total. Positive cost coverage is displayed separately. The estimate is neither a bill nor evidence of savings. After updating, run `reflect delivery sync` to recalculate an older saved report.
 
 ## Optional intent analysis
 
