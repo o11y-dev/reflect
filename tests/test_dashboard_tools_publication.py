@@ -67,7 +67,7 @@ def test_cold_tools_are_bounded_coalesced_and_published_for_exact_scope(db):
         assert len(reads.jobs) == 1
         assert reads.jobs[0][1:] == ("tools", {
             "read_revision": read_revision(db, "tools"), "session_id": "", "q": "one",
-            "agents": set(), "model": "all", "status": "all", "range_name": "7d",
+            "agents": set(), "model": "all", "status": "all", "range_name": "7d", "project_id": "all",
         })
         reads.jobs[0][0].set_result(result("one"))
         assert client.get("/api/explore/tools?q=one").json() == result("one")

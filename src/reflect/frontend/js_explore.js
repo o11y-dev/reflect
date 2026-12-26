@@ -3,7 +3,7 @@
 function resetUsageChart(id){
   const canvas = document.getElementById(id);
   if (!canvas) return;
-  Chart.getChart(canvas)?.destroy();
+  if (typeof Chart !== 'undefined') Chart.getChart(canvas)?.destroy();
   canvas.hidden = false;
   canvas.parentElement.querySelector('[data-usage-chart-empty]')?.remove();
 }
@@ -12,6 +12,7 @@ function renderUsageChartEmpty(id, message){
   const canvas = document.getElementById(id);
   if (!canvas) return;
   canvas.hidden = true;
+  canvas.parentElement.querySelector('[data-usage-chart-empty]')?.remove();
   const note = document.createElement('div');
   note.dataset.usageChartEmpty = 'true';
   note.className = 'empty-note';
@@ -110,6 +111,7 @@ function renderMeasurementCoverage(){
   const diagnostics = document.getElementById('usage-diagnostics');
   if (diagnostics) diagnostics.ontoggle = () => {
     if (diagnostics.open) requestAnimationFrame(()=>{
+      if (typeof Chart === 'undefined') return;
       for (const id of ['eventChart','eventBarChart']) Chart.getChart(document.getElementById(id))?.resize();
     });
   };
@@ -417,7 +419,9 @@ function buildEventBar(){
     renderUsageChartEmpty('eventBarChart', 'No events match the current selection.');
     return;
   }
-  new Chart(document.getElementById('eventBarChart').getContext('2d'),{
+  const context = chartContext('eventBarChart');
+  if (!context) return;
+  new Chart(context,{
     type:'bar',
     data:{
       labels:entries.map(e=>e[0] === 'unknown' ? 'Unclassified events' : e[0]),

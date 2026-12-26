@@ -184,7 +184,7 @@ The product loop is:
 > task contract -> execution evidence -> human review -> installed workflow ->
 > comparable future tasks -> measured impact
 
-The browser has six surfaces:
+The browser has seven surfaces:
 
 | Surface | What it answers |
 |---|---|
@@ -193,7 +193,10 @@ The browser has six surfaces:
 | **Workflows** | Which bounded intervention contracts need review, installation, or rollback? |
 | **Skills** | Which versioned procedures exist, where are they installed, and have agents used them? |
 | **Impact** | Did comparable task outcomes move after installation, and is attribution supported? |
+| **Delivery** | Which repository changes have captured session links, reviews and CI evidence? |
 | **Explore** | What do usage, tools, MCP, graph, context, and task contracts show? |
+
+Choose **Project** under **Filters** in Sessions or Explore to inspect one checkout's sessions, costs and tools across agents. Full roots distinguish same-name folders, and unassigned sessions stay explicit. Read the [project attribution and filtering guide](docs/projects.md) for directory changes, retained records and each view's scope.
 
 A finding or loop is evidence, not an installed improvement. Approval and
 installation are separate. Impact begins only after a workflow is installed,

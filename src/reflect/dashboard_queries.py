@@ -267,6 +267,7 @@ def build_dashboard_payload(
     model: str = "all",
     status: str = "all",
     range_name: str = "all",
+    project_id: str = "all",
     lazy_heavy_tabs: bool = False,
     lazy_all_tabs: bool = False,
     base_tab_names: set[str] | None = None,
@@ -277,6 +278,7 @@ def build_dashboard_payload(
     from reflect.views.measurements import build_measurements
     from reflect.views.sessions import (
         aggregate_session_scope,
+        list_projects,
         list_sessions,
         select_session_scope,
         session_first_prompts,
@@ -297,15 +299,17 @@ def build_dashboard_payload(
             nav_ids = {row["id"] for row in select_session_scope(
                 conn, q=q, agents=agents, model=model, status=status,
                 date_from=date_from, date_to=date_to, ids_only=True,
+                project_id=project_id,
             )}
             all_sessions = select_session_scope(conn, session_id=session_id) if session_id in nav_ids else []
             scoped_sessions = all_sessions
         else:
             all_sessions = select_session_scope(conn, q=q, agents=agents, model=model, status=status,
-                date_from=date_from, date_to=date_to)
+                date_from=date_from, date_to=date_to, project_id=project_id)
             scoped_sessions = [row for row in all_sessions if not agents or row["agent"] in agents]
             nav_ids = {row["id"] for row in scoped_sessions}
         scoped_session_ids = {row["id"] for row in scoped_sessions}
+        projects = list_projects(conn)
         coverage = analysis_coverage(conn, scoped_session_ids)
         analysis_state = derived_analysis_state(coverage, snapshot_ready=not snapshot_incomplete(conn))
         analysis_ready = analysis_state == "ready"
@@ -551,6 +555,8 @@ def build_dashboard_payload(
             if days else ""
         ),
         "range": range_name,
+        "project_id": project_id,
+        "projects": projects,
         "measurements": measurement,
         "git_activity": git_operations,
         "insights": insights,

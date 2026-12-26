@@ -5,7 +5,7 @@ function sessionListIdentity(session){
     .find(Boolean);
   if (label) return {title:label.slice(0, 80) + (label.length > 80 ? '…' : ''), missingPrompt:false};
   if (session.runtime_only) return {title:'Codex tool transport', missingPrompt:false};
-  const project = String(session.repo || '').trim();
+  const project = String(session.project_root || session.repo || '').trim();
   const started = session.started_at || session.created_at;
   const title = [project || 'Untitled session', started && fmtWorkflowDate(started)].filter(Boolean).join(' · ');
   return {title, missingPrompt:true};
@@ -429,6 +429,7 @@ class SessionConversationPlayhead {
     q:(values.get('q') || '').trim(),
     agents:new Set((values.get('agents') || values.get('agent') || '').split(',').filter(Boolean)),
     model:values.get('model') || 'all',
+    project:values.get('project') || 'all',
     status:values.get('status') || 'all',
     range:values.get('range') || defaultRange,
     sort:values.get('sort') || 'recent',
@@ -476,13 +477,33 @@ class SessionConversationPlayhead {
   const clearBtn = document.getElementById('filter-clear');
   const searchInput = document.getElementById('sb-search');
   const modelSelect = document.getElementById('filter-model');
+  const projectSelect = document.getElementById('filter-project');
   const statusSelect = document.getElementById('filter-status');
   const rangeSelect = document.getElementById('filter-range');
   const sortSelect = document.getElementById('filter-sort');
   let reloadTimer = null;
   const knownAgents = new Set();
   const knownModels = new Set();
-  function addSessionFilters(rows, agents = [], models = []){
+  const knownProjects = new Map();
+  function addSessionFilters(rows, agents = [], models = [], projects = D.projects || []){
+    for (const project of projects) {
+      let option = knownProjects.get(project.id);
+      if (!option) {
+        option = document.createElement('option');
+        option.value = project.id;
+        knownProjects.set(project.id,option);
+        projectSelect.appendChild(option);
+      }
+      option.textContent = project.root_path;
+      option.title = project.root_path;
+    }
+    if (filterState.project !== 'all' && filterState.project !== 'unassigned' && !knownProjects.has(filterState.project)) {
+      const option = document.createElement('option');
+      option.value = filterState.project;
+      option.textContent = 'Project unavailable';
+      knownProjects.set(filterState.project,option);
+      projectSelect.appendChild(option);
+    }
     const availableModels = new Set([...models, ...rows.map(row => row.primary_model).filter(Boolean)]);
     const availableAgents = new Set([...agents, ...rows.map(row => row.agent).filter(Boolean)]);
     for (const model of [...availableModels].sort()) {
@@ -524,6 +545,8 @@ class SessionConversationPlayhead {
       else urlParams.delete('agents');
       if (filterState.model !== 'all') urlParams.set('model', filterState.model);
       else urlParams.delete('model');
+      if (filterState.project && filterState.project !== 'all') urlParams.set('project', filterState.project);
+      else urlParams.delete('project');
       if (filterState.status !== 'all') urlParams.set('status', filterState.status);
       else urlParams.delete('status');
       urlParams.set('range', filterState.range);
@@ -611,7 +634,8 @@ class SessionConversationPlayhead {
       if (!response.ok) throw new Error('Could not load matching sessions.');
       const payload = await response.json();
       if (!current()) return;
-      addSessionFilters(payload.sessions || []);
+      addSessionFilters(payload.sessions || [], [], [], payload.projects || []);
+      D.projects = payload.projects || D.projects || [];
       const selected = selectedIdx === null ? null : sessions[selectedIdx];
       const missingSummary = selected?._navigationOnly;
       const retained = new Map(sessions.map(item => [item.full_id || item.id, item]));
@@ -706,6 +730,7 @@ class SessionConversationPlayhead {
     addSessionFilters([], filters.agents, filters.model && filters.model !== 'all' ? [filters.model] : []);
     searchInput.value = filters.q;
     modelSelect.value = filters.model;
+    projectSelect.value = filters.project;
     statusSelect.value = filters.status;
     rangeSelect.value = filters.range;
     sortSelect.value = filters.sort;
@@ -816,6 +841,7 @@ class SessionConversationPlayhead {
     renderSessionList();
   });
   modelSelect.value = knownModels.has(filterState.model) ? filterState.model : 'all';
+  projectSelect.value = filterState.project;
   statusSelect.value = filterState.status;
   if (![...rangeSelect.options].some(option => option.value === filterState.range)) {
     const option = document.createElement('option');
@@ -826,6 +852,7 @@ class SessionConversationPlayhead {
   rangeSelect.value = filterState.range;
   sortSelect.value = filterState.sort;
   modelSelect.addEventListener('change', () => { filterState.model = modelSelect.value; persistFilters(); if (scheduleDashboardReload()) return; renderSessionList(); });
+  projectSelect.addEventListener('change', () => { filterState.project = projectSelect.value; persistFilters(); if (scheduleDashboardReload()) return; renderSessionList(); });
   statusSelect.addEventListener('change', () => { filterState.status = statusSelect.value; persistFilters(); if (scheduleDashboardReload()) return; renderSessionList(); });
   rangeSelect.addEventListener('change', () => { filterState.range = rangeSelect.value; persistFilters(); if (scheduleDashboardReload()) return; renderSessionList(); });
   sortSelect.addEventListener('change', () => { filterState.sort = sortSelect.value; persistFilters(); if (scheduleDashboardReload()) return; renderSessionList(); });
@@ -833,11 +860,13 @@ class SessionConversationPlayhead {
     filterState.q = '';
     filterState.agents.clear();
     filterState.model = 'all';
+    filterState.project = 'all';
     filterState.status = 'all';
     filterState.range = D.sql_backed ? '7d' : 'all';
     filterState.sort = 'recent';
     searchInput.value = '';
     modelSelect.value = 'all';
+    projectSelect.value = 'all';
     statusSelect.value = 'all';
     rangeSelect.value = filterState.range;
     sortSelect.value = 'recent';
@@ -849,11 +878,13 @@ class SessionConversationPlayhead {
     if (kind === 'q') filterState.q = '';
     if (kind === 'agent') filterState.agents.delete(value);
     if (kind === 'model') filterState.model = 'all';
+    if (kind === 'project') filterState.project = 'all';
     if (kind === 'status') filterState.status = 'all';
     if (kind === 'range') filterState.range = 'all';
     if (kind === 'sort') filterState.sort = 'recent';
     searchInput.value = filterState.q;
     modelSelect.value = filterState.model;
+    projectSelect.value = filterState.project;
     statusSelect.value = filterState.status;
     rangeSelect.value = filterState.range;
     sortSelect.value = filterState.sort;
@@ -867,6 +898,7 @@ class SessionConversationPlayhead {
     if (filterState.q) chips.push({kind:'q', value:'', label:`Search: ${filterState.q}`});
     [...filterState.agents].forEach(agent => chips.push({kind:'agent', value:agent, label:`Agent: ${agent}`}));
     if (filterState.model !== 'all') chips.push({kind:'model', value:'', label:`Model: ${filterState.model}`});
+    if (filterState.project && filterState.project !== 'all') chips.push({kind:'project', value:'', label:`Project: ${filterState.project === 'unassigned' ? 'Unassigned' : knownProjects.get(filterState.project)?.textContent || 'Unavailable'}`});
     if (filterState.status !== 'all') chips.push({kind:'status', value:'', label:`Status: ${statusSelect.options[statusSelect.selectedIndex]?.textContent || filterState.status}`});
     if (filterState.range !== 'all') chips.push({kind:'range', value:'', label:`Range: ${rangeSelect.options[rangeSelect.selectedIndex]?.textContent || filterState.range}`});
     if (!document.getElementById('session-sort-field').hidden && filterState.sort !== 'recent') chips.push({kind:'sort', value:'', label:`Sort: ${sortSelect.options[sortSelect.selectedIndex]?.textContent || filterState.sort}`});
@@ -921,6 +953,7 @@ class SessionConversationPlayhead {
       if (serverFiltered) return true;
       if (filterState.agents.size && !filterState.agents.has(s.agent || '')) return false;
       if (filterState.model !== 'all' && (s.primary_model || '') !== filterState.model) return false;
+      if (filterState.project && filterState.project !== 'all' && (s.project_id || 'unassigned') !== filterState.project) return false;
       if (filterState.status === 'completed' && !s.is_completed) return false;
       if (filterState.status === 'active' && s.is_completed) return false;
       if (filterState.status === 'recovered' && !(Number(s.recovered_failures || 0) > 0)) return false;
@@ -961,7 +994,7 @@ class SessionConversationPlayhead {
     const matchingCount = filteredDashboardSessions.length;
     updateAgentPills();
     renderFilterChips();
-    const hasFilters = Boolean(filterState.q || filterState.agents.size || filterState.model !== 'all' || filterState.status !== 'all' || filterState.range !== 'all' || filterState.sort !== 'recent');
+    const hasFilters = Boolean(filterState.q || filterState.agents.size || filterState.model !== 'all' || (filterState.project && filterState.project !== 'all') || filterState.status !== 'all' || filterState.range !== 'all' || filterState.sort !== 'recent');
     const totalSessions = Number(publishedSessionTotal ?? matchingCount);
     listHead.textContent = D._unpublishedNavigation
       ? 'Session list is preparing'
@@ -1009,7 +1042,7 @@ class SessionConversationPlayhead {
         <button type="button" class="session-navigation-item" data-session-nav-id="${escHtml(id)}" aria-label="${escHtml(accessibleName)}"${id === dashboardSelectedSessionId ? ' aria-current="page"' : ''}>
           <span class="session-navigation-title">${escHtml(title)}</span>
           <span class="session-navigation-meta"><span>${escHtml(formatAgentLabel(session.agent))}</span><time>${escHtml(sessionActivityLabel(session))}</time></span>
-          ${session.repo ? `<span class="session-navigation-project">${escHtml(session.repo)}</span>` : ''}
+          ${session.project_root || session.repo ? `<span class="session-navigation-project">${escHtml(session.project_root || session.repo)}</span>` : ''}
           ${context ? `<span class="session-navigation-project">${escHtml(context)}</span>` : ''}
         </button>
         ${childCount ? `<button type="button" class="session-branch-toggle" data-session-branch="${escHtml(id)}" aria-expanded="${expanded}" aria-label="${expanded ? 'Hide' : 'Show'} ${childCount} child sessions for ${escHtml(title)}">${childCount} child session${childCount === 1 ? '' : 's'}</button>` : ''}

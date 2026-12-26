@@ -33,6 +33,7 @@ def build_explore_payload(
     model: str = "all",
     status: str = "all",
     range_name: str = "all",
+    project_id: str = "all",
 ) -> dict[str, object]:
     canonical_view = canonical_explore_view(view_name)
     tab_names = EXPLORE_VIEW_TABS.get(canonical_view)
@@ -41,8 +42,9 @@ def build_explore_payload(
 
     if canonical_view == "context":
         session_id, q, agents, model, status, range_name = "", "", set(), "all", "all", "all"
+        project_id = "all"
     has_scope = bool(
-        q or session_id or agents or model != "all" or status != "all" or range_name != "all"
+        q or session_id or agents or model != "all" or status != "all" or range_name != "all" or project_id != "all"
     )
 
     payload: dict[str, object] = {
@@ -50,6 +52,7 @@ def build_explore_payload(
         "view": canonical_view,
         "scoped": has_scope,
         "session_id": session_id,
+        "project_id": project_id,
     }
     from reflect.views import build_report_tab
     from reflect.views.sessions import select_session_scope
@@ -70,6 +73,7 @@ def build_explore_payload(
             sessions = select_session_scope(
                 conn, q=q, agents=agents, model=model, status=status, ids_only=True,
                 date_from=date_from, date_to=date_to,
+                project_id=project_id,
             )
             scoped_ids = {row["id"] for row in sessions if not session_id or row["id"] == session_id}
         coverage = analysis_coverage(conn, scoped_ids)
@@ -148,7 +152,7 @@ def build_explore_payload(
     return payload
 
 
-def parse_dashboard_scope(query: Mapping[str, str]) -> tuple[str, str, set[str], str, str, str]:
+def parse_dashboard_scope(query: Mapping[str, str]) -> tuple[str, str, set[str], str, str, str, str]:
     agents = {agent for agent in (query.get("agents") or "").split(",") if agent}
     return (
         (query.get("q") or "").strip(),
@@ -156,5 +160,6 @@ def parse_dashboard_scope(query: Mapping[str, str]) -> tuple[str, str, set[str],
         agents,
         query.get("model") or "all",
         query.get("status") or "all",
+        query.get("project") or "all",
         query.get("range") or "all",
     )

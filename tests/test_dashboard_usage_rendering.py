@@ -77,6 +77,8 @@ def test_usage_rerenders_scope_and_recovers_from_empty_charts():
     impact = impact.replace("renderSqlTabPayloads();", "").replace("buildImprovementSurfaces();", "").split("\nsyncLedgerRoute();")[0] + impact[impact.index("/* Explore achievements */"):]
     impact = (frontend / "js_demo.js").read_text() + "\n" + impact
     explore = explore.replace("renderToolsView();", "")
+    graphs = (frontend / "js_graphs.js").read_text()
+    helpers = graphs[graphs.index("/* ════════════════════ CHART HELPERS"):graphs.index("\nbuildCohortComparison();")]
     script = r"""
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -195,9 +197,25 @@ assert.equal(element('stat-input-tok').textContent,'0');
 assert.ok(element('hour-bars').innerHTML.includes('No hourly activity'));
 assert.ok(element('modelChart').hidden);
 assert.ok(!element('obs-badges').innerHTML.includes('second'));
+delete context.Chart;
+vm.runInContext(source.helpers,context);
+context.D=payload('offline',33);
+context.renderUsageView();
+context.buildToolsLists();
+assert.ok(element('measurement-summary').innerHTML.includes('>33</strong>'));
+assert.equal(element('stat-cache-tok').textContent,'35');
+for (const id of ['modelChart','eventChart','agentCostChart','tokenChart']) {
+  assert.ok(element(id).hidden, `${id} must explain unavailable charts`);
+  assert.ok(element(id).parentElement.children.some(child=>child.textContent?.includes('Chart library unavailable')));
+}
+context.Chart=Chart;
+context.renderUsageView();
+assert.equal(charts.size,4,'charts must recover once the library is available');
+assert.ok(!element('modelChart').hidden);
+assert.equal(element('modelChart').parentElement.children.length,1);
 """
     subprocess.run(
-        [node, "-e", script], input=json.dumps({"impact": impact, "explore": explore}),
+        [node, "-e", script], input=json.dumps({"impact": impact, "explore": explore, "helpers": helpers}),
         text=True, capture_output=True, check=True,
     )
 

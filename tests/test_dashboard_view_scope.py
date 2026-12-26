@@ -100,7 +100,7 @@ context.activateTab('explore',{view:'graph'});
 assert.equal(elements.get('dashboard-scope').hidden,false);
 assert.equal(elements.get('section-filters').hidden,false);
 assert.equal(elements.get('session-sort-field').hidden,true);
-assert.match(elements.get('explore-scope-label').textContent,/Last 7 days · codex · 230 matching sessions/);
+assert.match(elements.get('explore-scope-label').textContent,/Last 7 days · All projects · codex · 230 matching sessions/);
 assert.equal(exploreButtons.filter(button=>button.attributes['aria-current']==='page').length,1);
 assert.equal(exploreButtons[2].attributes['aria-current'],'page');
 elements.get('section-filters').open=true;
@@ -152,7 +152,7 @@ for (const tab of names) {
 def test_explore_displays_session_and_clears_only_that_scope():
     _run_navigation(r"""
 context.activateTab('explore');
-assert.match(elements.get('explore-scope-label').textContent,/Last 30 days · codex · Session: Fix the retry loop/);
+assert.match(elements.get('explore-scope-label').textContent,/Last 30 days · All projects · codex · Session: Fix the retry loop/);
 assert.equal(elements.get('explore-session-clear').hidden,false);
 context.clearExploreSessionScope();
 assert.equal(params.has('session'),false);

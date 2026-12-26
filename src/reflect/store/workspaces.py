@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from reflect.store.git_roots import GitRootResolver
 from reflect.store.pending_refresh import PendingRefreshState
 
 WORKSPACE_ATTRIBUTE_KEYS = (
@@ -126,7 +127,7 @@ class WorkspaceResolver:
     """Resolve vendor-neutral workspace identity from optional telemetry attributes."""
 
     def __init__(self) -> None:
-        self._repo_cache: dict[str, str] = {}
+        self._git_roots = GitRootResolver()
 
     def resolve(self, attrs: dict[str, Any]) -> WorkspaceIdentity | None:
         identity = self.resolve_candidates(
@@ -207,21 +208,7 @@ class WorkspaceResolver:
         )
 
     def _discover_repo_root(self, path: str) -> str:
-        cached = self._repo_cache.get(path)
-        if cached is not None:
-            return cached
-        candidate = Path(path)
-        if candidate.is_file():
-            candidate = candidate.parent
-        repo_root = ""
-        for current in (candidate, *candidate.parents):
-            if (current / ".git").exists():
-                repo_root = os.path.normpath(str(current))
-                break
-            if current == Path.home():
-                break
-        self._repo_cache[path] = repo_root
-        return repo_root
+        return self._git_roots.find(Path(path))
 
 
 class SessionLineageResolver:
@@ -431,6 +418,7 @@ def backfill_session_context(
         candidates: list[tuple[str, object]] = []
         parent_candidates: list[dict[str, Any]] = []
         repository_attrs: dict[str, Any] = {}
+        entry_identity: WorkspaceIdentity | None = None
         for step in conn.execute(
             "SELECT raw_attrs_json FROM steps WHERE session_id = ? ORDER BY seq",
             (session_id,),
@@ -446,22 +434,31 @@ def backfill_session_context(
                     candidates.append((key, attrs[key]))
             if any(attrs.get(key) for key in PARENT_SESSION_ATTRIBUTE_KEYS):
                 parent_candidates.append(attrs)
-            for key in (
+            repository_keys = (
                 "vcs.repository.owner",
                 "vcs.repository.name",
                 "vcs.ref.head.name",
                 "gen_ai.client.repository.remote.sha256",
-            ):
-                if attrs.get(key) and not repository_attrs.get(key):
-                    repository_attrs[key] = attrs[key]
+            )
+            if entry_identity is None or any(attrs.get(key) for key in repository_keys):
+                observed_identity = resolver.resolve_candidates(
+                    (key, attrs.get(key)) for key in WORKSPACE_ATTRIBUTE_KEYS
+                    if key != "gen_ai.client.file_path" and attrs.get(key)
+                )
+                if entry_identity is None:
+                    entry_identity = observed_identity
+                if observed_identity and entry_identity and observed_identity.root_path == entry_identity.root_path:
+                    for key in repository_keys:
+                        if attrs.get(key) and not repository_attrs.get(key):
+                            repository_attrs[key] = attrs[key]
 
-        identity = resolver.resolve_candidates(candidates)
+        identity = entry_identity or resolver.resolve_candidates(candidates)
         identity = resolver.enrich(identity, repository_attrs)
         workspace_id = str(session[2] or "")
         repo_id = str(session[3] or "")
         if identity is not None:
             workspace_id, resolved_repo_id = store.upsert(identity, timestamp)
-            repo_id = resolved_repo_id or repo_id
+            repo_id = resolved_repo_id
             touched_workspaces.add(workspace_id)
 
         parent_id = str(session[4] or "")

@@ -576,7 +576,7 @@ function reportUrlWithCurrentFilters(){
   const params = new URLSearchParams(window.location.search);
   const report = dashboardReportSource(params) || '/api/data';
   const url = new URL(report, window.location.href);
-  ['q','agents','agent','model','status','range','session','tab','view'].forEach(key => {
+  ['q','agents','agent','model','status','project','range','session','tab','view'].forEach(key => {
     const value = params.get(key);
     if (value) url.searchParams.set(key, value);
   });

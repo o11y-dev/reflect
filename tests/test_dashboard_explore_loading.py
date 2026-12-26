@@ -155,6 +155,7 @@ assert.equal(renders.at(-1), 'tools');
 @pytest.mark.parametrize("view", ["usage", "tools", "context", "graph"])
 def test_explore_success_uses_authoritative_scope_and_own_renderer(view):
     _run_explore_contract(r"""
+params.set('project','workspace-one');
 context.fetch = async (url,options)=>{
   requests.push(url);
   assert.ok(options.signal);
@@ -165,6 +166,7 @@ assert.equal(requests.length, 1);
 const url = new URL(requests[0]);
 assert.equal(url.pathname, input.view === 'usage' ? '/api/data' : '/api/explore/'+input.view);
 assert.equal(url.searchParams.get('session'), input.view === 'context' ? null : 'A');
+assert.equal(url.searchParams.get('project'), input.view === 'context' ? null : 'workspace-one');
 if (input.view === 'usage') {
   assert.equal(url.searchParams.get('tab'), 'explore');
   assert.equal(url.searchParams.get('view'), 'usage');
@@ -348,6 +350,8 @@ assert.equal(renders.at(-1), 'tools');
 def test_tools_event_chart_keeps_its_session_counts_after_usage_changes():
     source = Path("src/reflect/frontend/js_explore.js").read_text()
     chart = source[source.index("function buildEventBar("):source.index("function renderUsageView(")]
+    graphs = Path("src/reflect/frontend/js_graphs.js").read_text()
+    chart = graphs[graphs.index("function chartContext("):graphs.index("function makeDoughnut(")] + chart
     renderers = source[source.index("function renderUsageView("):source.index("\nrenderUsageView();")]
     renderers += source[source.index("function renderToolsView("):source.index("\nrenderToolsView();")]
     _run_explore_contract(r"""

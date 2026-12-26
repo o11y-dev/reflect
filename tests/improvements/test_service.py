@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import stat
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1550,7 +1551,7 @@ def test_workflow_targets_accept_non_git_folders_and_normalize_nested_git_paths(
     service, conn = _service(tmp_path)
     git_root = tmp_path / "git-project"
     nested_git_folder = git_root / "packages" / "app"
-    (git_root / ".git").mkdir(parents=True)
+    subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", "--template=", str(git_root)], check=True)
     nested_git_folder.mkdir(parents=True)
     plain_project = tmp_path / "plain-project"
     plain_project.mkdir()

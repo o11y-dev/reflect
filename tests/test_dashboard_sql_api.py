@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -754,7 +755,7 @@ def test_dashboard_improvement_endpoints_expose_durable_ledger(tmp_path, monkeyp
     _seed_sql_report_db(db_path)
     observation_id = _seed_improvement_ledger(db_path)
     project_root = tmp_path / "project"
-    (project_root / ".git").mkdir(parents=True)
+    subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", "--template=", str(project_root)], check=True)
     from reflect.backend_runtime import action_store_path
     from reflect.store.sqlite import mark_snapshot
     from reflect.store.user_state import UserStateStore
