@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 
 # Metadata/readiness and intake bookkeeping do not change published evidence.
-_EXCLUDED = {'store_metadata', 'schema_migrations', 'raw_events', 'ingestion_checkpoints'}
+_EXCLUDED = {'store_metadata', 'schema_migrations', 'raw_events', 'ingestion_checkpoints', 'project_repair_queue'}
 _TIMESTAMPS = {'created_at', 'updated_at', 'last_seen_at', 'first_seen_at', 'measured_at'}
 
 

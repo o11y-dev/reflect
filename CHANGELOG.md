@@ -140,6 +140,12 @@
 
 ### Fixed
 
+- Link confirmed Delivery operations to their recorded repository or exact provider URL across primary session projects. Keep executions with other confirmed delivery targets shared instead of allocating their full usage in multiple repository reports.
+
+- Resolve short and full commit receipts from their recorded command directory, normalize checkout subfolders and retain previously resolved identities when a checkout disappears. Saved-project repair also corrects affected retained commit receipts.
+
+- Queue saved project assignments for automatic, bounded repair from retained canonical evidence during refresh. Schema 75 commits repair progress with each batch, preserves source checkpoints and resumes interrupted work without replaying native archives.
+
 - Keep Explore tables, measurements and session details usable when the external chart library is unavailable; chart panels show an explicit fallback.
 
 - Keep a refreshed session with its first recorded workspace instead of later directory changes, bind repository metadata to that project and clear stale repository links during scoped corrections. Validate Git roots before repository grouping or workflow targeting; invalid or unreadable metadata preserves recorded folder scope.

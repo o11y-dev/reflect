@@ -250,22 +250,25 @@ def test_captured_input_migration_repairs_git_without_queuing_raw_replay(tmp_pat
     conn.close()
 
 
-def test_commit_receipts_resolve_on_upgrade_and_survive_checkout_removal(tmp_path):
+@pytest.mark.parametrize("abbreviate", [True, False], ids=["short-sha", "full-sha"])
+def test_commit_receipts_resolve_on_upgrade_and_survive_checkout_removal(tmp_path, abbreviate):
     repo = tmp_path / "checkout"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     git = ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.test",
            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
     subprocess.run([*git, "commit", "--allow-empty", "-qm", "test"], check=True)
     sha = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    directory = repo / "subfolder"
+    directory.mkdir()
     conn = connect_sqlite(tmp_path / "reflect.db")
     migrate(conn)
     for i in (1, 2):
         add_call(conn, "s1", f"call{i}", "git commit -m test",
-                 result={"exit_code": 0, "output": f"[main {sha[:7]}] test"})
+                 result={"exit_code": 0, "output": f"[main {sha[:7] if abbreviate else sha}] test"})
     conn.execute("INSERT INTO repos(id,full_name,created_at,updated_at) VALUES('repo','other','now','now')")
     conn.execute("UPDATE sessions SET repo_id='repo'")
     conn.execute("UPDATE tool_calls SET input_preview_redacted=json_set(input_preview_redacted,'$.workdir',?)",
-                 (str(repo),))
+                 (str(directory),))
     refresh_git_activity(conn)
     assert git_activity(conn)["distinct_commits"] == 1
     conn.execute("UPDATE evidence SET raw_json=json_set(raw_json,'$.artifact_key',NULL,'$.repository','other')")

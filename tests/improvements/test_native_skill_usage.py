@@ -72,7 +72,8 @@ def ingest(native_skills, agent, calls, *, prompt='Inspect this fixture.', legac
     if legacy:
         from unittest.mock import patch
 
-        with patch('reflect.store.normalize.refresh_skill_invocation_names'):
+        with (patch('reflect.store.normalize.refresh_skill_invocation_names'),
+              patch('reflect.store.normalize.pending_project_repairs', return_value=set())):
             assert normalize_pending_raw_events(conn)['failed'] == 0
     else:
         assert normalize_pending_raw_events(conn)['failed'] == 0

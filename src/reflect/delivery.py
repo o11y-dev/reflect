@@ -434,12 +434,40 @@ def attribute(conn, root, changes, commits, since):
         item.update(links=[], tokens=0, estimated_usd=0.0, priced_calls=0, calls=0)
     assignments = defaultdict(set)
     missing = defaultdict(list)
+
+    def matches(op):
+        if op.get("operation") == "commit" and op.get("repository") not in (None, root):
+            return set()
+        direct = by_url.get(op.get("artifact_url"))
+        if direct is not None:
+            return {direct}
+        sha = (op.get("artifact_key") or "").rsplit("@", 1)[-1]
+        return by_sha.get(sha, set()) if op.get("operation") == "commit" else set()
+
     receipts = conn.execute(
-        """SELECT e.session_id,us.execution_unit_id,e.raw_json,a.name FROM workspaces w
-        JOIN sessions s ON s.workspace_id=w.id JOIN evidence e ON e.session_id=s.id
+        """WITH selected AS (
+          SELECT id FROM evidence
+            WHERE kind='vcs_operation' AND json_valid(raw_json)
+            AND CAST(json_extract(raw_json,'$.repository') AS TEXT)=?
+            AND julianday(json_extract(raw_json,'$.observed_at'))>=julianday(?)
+          UNION
+          SELECT e.id FROM json_each(?) urls CROSS JOIN evidence e
+            ON CAST(json_extract(e.raw_json,'$.artifact_url') AS TEXT)=urls.value
+            WHERE e.kind='vcs_operation' AND json_valid(e.raw_json)
+            AND julianday(json_extract(e.raw_json,'$.observed_at'))>=julianday(?)
+          UNION
+          SELECT e.id FROM workspaces w
+            CROSS JOIN sessions s INDEXED BY idx_sessions_workspace_started ON s.workspace_id=w.id
+            CROSS JOIN evidence e INDEXED BY idx_evidence_kind_session ON e.session_id=s.id
+            WHERE w.root_path=? AND e.kind='vcs_operation' AND json_valid(e.raw_json)
+              AND json_extract(e.raw_json,'$.repository') IS NULL
+              AND julianday(json_extract(e.raw_json,'$.observed_at'))>=julianday(?)
+        ) SELECT e.session_id,us.execution_unit_id,e.raw_json,a.name
+        FROM selected CROSS JOIN evidence e ON e.id=selected.id
+        CROSS JOIN sessions s ON s.id=e.session_id
         LEFT JOIN execution_unit_steps us ON us.step_id=e.step_id LEFT JOIN agents a ON a.id=s.agent_id
-        WHERE w.root_path=? AND e.kind='vcs_operation' AND julianday(json_extract(e.raw_json,'$.observed_at'))>=julianday(?)""",
-        (root, since),
+        """,
+        (root, since, json.dumps(list(by_url)), since, root, since),
     )
     for sid, unit, raw, agent in receipts:
         op = json.loads(raw)
@@ -460,17 +488,9 @@ def attribute(conn, root, changes, commits, since):
             local[sha].setdefault("links", []).append(link)
         elif op["operation"] == "commit" and sha and op.get("repository") == root:
             missing[sha].append(link)
-        direct = by_url.get(op.get("artifact_url"))
-        matches = (
-            {direct}
-            if direct is not None
-            else by_sha.get(sha, set())
-            if op["operation"] == "commit"
-            else set()
-        )
-        for idx in matches:
+        for idx in matches(op):
             changes[idx]["links"].append(
-                {**link, "basis": "receipt" if direct is not None else "commit"}
+                {**link, "basis": "receipt" if op.get("artifact_url") in by_url else "commit"}
             )
             if unit:
                 assignments[unit].add(idx)
@@ -512,6 +532,24 @@ def attribute(conn, root, changes, commits, since):
                         "basis": "branch_window",
                     }
                 )
+    # A report is not the ownership boundary of an execution. Inspect all its
+    # confirmed delivery targets, even outside this report's time window. Shared
+    # or unmatched targets retain links but cannot allocate the entire usage here.
+    shared = set()
+    if assignments:
+        for uid, raw in conn.execute(
+            """SELECT us.execution_unit_id,e.raw_json FROM execution_unit_steps us
+            JOIN evidence e ON e.step_id=us.step_id
+            WHERE us.execution_unit_id IN (SELECT value FROM json_each(?))
+              AND e.kind='vcs_operation' AND json_valid(e.raw_json)
+              AND json_extract(e.raw_json,'$.state')='confirmed'
+              AND json_extract(e.raw_json,'$.operation') IN ('commit','create','merge')""",
+            (json.dumps(list(assignments)),),
+        ):
+            targets = matches(json.loads(raw))
+            if not targets:
+                shared.add(uid)
+            assignments[uid].update(targets)
     unallocated = 0
     for uid, indices in assignments.items():
         calls, tokens, cost, priced = conn.execute(
@@ -522,7 +560,7 @@ def attribute(conn, root, changes, commits, since):
             WHERE u.execution_unit_id=?""",
             (uid,),
         ).fetchone()
-        if len(indices) != 1:
+        if len(indices) != 1 or uid in shared:
             unallocated += tokens or 0
             continue
         item = changes[next(iter(indices))]

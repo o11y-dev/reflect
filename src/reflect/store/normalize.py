@@ -21,7 +21,7 @@ from reflect.store.provenance import (
     telemetry_session_id,
     unassigned_codex_classification,
 )
-from reflect.store.workspaces import backfill_session_context
+from reflect.store.workspaces import backfill_session_context, pending_project_repairs
 from reflect.task_runs import TaskRunReconciler
 from reflect.telemetry_facts import TOOL_NAME_KEYS, recorded_tool_call_id, recorded_tool_name
 from reflect.tool_outcomes import with_tool_outcome
@@ -1172,7 +1172,13 @@ def normalize_pending_raw_events(
             break
         if remaining is not None:
             remaining -= count
-    normalized_session_ids.update(_refresh_normalized_sessions(conn, normalized_session_ids, progress=progress))
+    normalized_session_ids.update(_refresh_normalized_sessions(
+        conn, normalized_session_ids, progress=progress, project_batch_size=min(batch_size, 128),
+    ))
+    while pending_project_repairs(conn, limit=1):
+        normalized_session_ids.update(_refresh_normalized_sessions(
+            conn, set(), progress=progress, project_batch_size=min(batch_size, 128),
+        ))
     if changed_session_ids is not None:
         changed_session_ids.update(normalized_session_ids)
     return result
@@ -1180,6 +1186,7 @@ def normalize_pending_raw_events(
 
 def _refresh_normalized_sessions(
     conn: sqlite3.Connection, session_ids: set[str], *, progress: Callable[[str], None] | None = None,
+    project_batch_size: int = 128,
 ) -> set[str]:
     """Finish session-wide maintenance once, including interrupted raw batches.
 
@@ -1201,10 +1208,26 @@ def _refresh_normalized_sessions(
         repair_identities = conn.execute(
             "SELECT 1 FROM maintenance_tasks WHERE task = 'reconcile_task_identities'"
         ).fetchone()
-        if not session_ids and not repair_identities:
+        project_repairs = pending_project_repairs(conn, limit=project_batch_size)
+        if not session_ids and not repair_identities and not project_repairs:
             conn.commit()
             return set()
         timestamp = _now()
+        if project_repairs:
+            from reflect.store.git_activity import stale_project_git_sessions
+
+            report("Repairing project attribution", len(project_repairs))
+            backfill_session_context(
+                conn, timestamp=timestamp, session_ids=project_repairs, changed_session_ids=session_ids,
+            )
+            stale_git = stale_project_git_sessions(conn, project_repairs)
+            pending.mark(stale_git)
+            session_ids.update(stale_git)
+            conn.executemany("DELETE FROM project_repair_queue WHERE session_id=?",
+                             ((sid,) for sid in sorted(project_repairs)))
+            if not session_ids and not repair_identities:
+                conn.commit()
+                return set()
         report("Linking steps", len(session_ids))
         _backfill_parent_step_ids(conn, session_ids)
         backfill_session_context(
