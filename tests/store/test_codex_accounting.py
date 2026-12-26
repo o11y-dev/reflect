@@ -82,10 +82,14 @@ def test_migration_recovers_retained_usage_without_native_file(tmp_path):
             migrate(conn)
         _ingest_spans(conn, spans=[hook("overlap", 12, 2, **{"gen_ai.request.id": "late"})],
                       source="hooks", source_type="otlp_traces_json")
-        with patch('reflect.context_evidence.ContextEvidenceProjector.refresh'), patch('reflect.store.normalize.refresh_skill_invocation_names'):
+        with (patch('reflect.context_evidence.ContextEvidenceProjector.refresh'),
+              patch('reflect.store.normalize.refresh_skill_invocation_names'),
+              patch('reflect.store.normalize.pending_project_repairs', return_value=set())):
             normalize_pending_raw_events(conn)
         ingest_native_session_file(conn, file_path=path, agent="codex")
-        with patch('reflect.context_evidence.ContextEvidenceProjector.refresh'), patch('reflect.store.normalize.refresh_skill_invocation_names'):
+        with (patch('reflect.context_evidence.ContextEvidenceProjector.refresh'),
+              patch('reflect.store.normalize.refresh_skill_invocation_names'),
+              patch('reflect.store.normalize.pending_project_repairs', return_value=set())):
             normalize_pending_raw_events(conn)
         # Reproduce v63's enrichment-only projection. Retained raw evidence survives.
         conn.execute("""DELETE FROM llm_calls WHERE step_id IN (

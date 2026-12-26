@@ -48,7 +48,7 @@ def prepare_usage_db(
     from reflect.store.pending_refresh import PendingRefreshState
     from reflect.store.rollups import rebuild_rollups, refresh_rollups, rollup_rebuild_pending
     from reflect.store.sqlite import connect_sqlite, mark_snapshot, snapshot_incomplete
-    from reflect.store.workspaces import backfill_session_context
+    from reflect.store.workspaces import backfill_session_context, pending_project_repairs
 
     report_preparation_progress(
         progress,
@@ -98,7 +98,7 @@ def prepare_usage_db(
         normalization_failed = 0
         if conn.execute(
             "SELECT 1 FROM raw_events WHERE normalized_status = 'pending' LIMIT 1"
-        ).fetchone() or pending_state.capture().pending_for("canonical"):
+        ).fetchone() or pending_state.capture().pending_for("canonical") or pending_project_repairs(conn, limit=1):
             report_preparation_progress(
                 progress,
                 PreparationStage.NORMALIZING,
@@ -345,7 +345,7 @@ def prepare_sql_report_db(
     from reflect.store.rollups import rebuild_rollups, refresh_rollups, rollup_rebuild_pending
     from reflect.store.sqlite import connect_sqlite, mark_snapshot, snapshot_incomplete
     from reflect.store.user_state_migration import UserStateMigration
-    from reflect.store.workspaces import backfill_session_context
+    from reflect.store.workspaces import backfill_session_context, pending_project_repairs
     from reflect.task_runs import TaskReportRefreshState
     from reflect.utils import _json_dumps
 
@@ -511,6 +511,7 @@ def prepare_sql_report_db(
             or conn.execute(
                 "SELECT 1 FROM raw_events WHERE origin_kind IS NULL LIMIT 1"
             ).fetchone()
+            or pending_project_repairs(conn, limit=1)
         )
         changed_session_ids = pending_state.capture().pending_for("canonical")
         timings["ingest_seconds"] = perf_counter() - phase_started

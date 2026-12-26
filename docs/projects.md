@@ -8,7 +8,7 @@ Reflect uses the first usable workspace or working directory recorded in the ses
 
 Later directory changes remain in the evidence and do not move the session to another project. Repository names, branches and other metadata must come from observations belonging to that first project. Missing or unreadable local Git metadata leaves the recorded folder usable; an empty `.git` marker does not establish a repository. Explicit repository-root metadata from a recording remains reported evidence when the checkout is unavailable locally. Without workspace metadata, a file path can identify a project only when it resolves to one verified repository. Conflicting file-only repository evidence stays unassigned.
 
-Original directory attributes remain in canonical session evidence. The first recorded directory may be later than the actual launch if capture began partway through a session. Existing records retain their saved attribution until their canonical workspace context is processed again. Opening a report does not replay native archives or invoke a model.
+Original directory attributes remain in canonical session evidence. The first recorded directory may be later than the actual launch if capture began partway through a session. Schema 75 queues saved assignments for a one-time repair from this retained evidence. The next normal refresh processes at most 128 queued sessions per transaction and continues until the queue is empty. A failed batch retries without repeating committed batches. Intake checkpoints and original event attributes are preserved; the repair does not replay native archives or invoke a model. Opening a report can still show the preceding snapshot until refresh publishes the correction.
 
 ## Read the scope
 

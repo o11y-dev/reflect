@@ -338,6 +338,14 @@ def backfill_codex_spawn_lineage(
     return changed
 
 
+def pending_project_repairs(conn: sqlite3.Connection, *, limit: int = 128) -> set[str]:
+    """Read one bounded batch from the upgrade's durable canonical repair queue."""
+    return {str(row[0]) for row in conn.execute(
+        "SELECT session_id FROM project_repair_queue ORDER BY session_id LIMIT ?",
+        (max(1, min(limit, 128)),),
+    )}
+
+
 def backfill_session_context(
     conn: sqlite3.Connection,
     *,

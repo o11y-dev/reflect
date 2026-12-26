@@ -23,6 +23,8 @@ from reflect.command_patterns import (
     shell_command_parts,
     shell_tool_name,
 )
+from reflect.store.git_roots import GitRootResolver
+from reflect.store.workspaces import _normalized_absolute_path
 from reflect.tool_inputs import tool_invocations
 
 try:
@@ -232,6 +234,9 @@ def operation_for_tool(row: dict[str, Any]) -> GitOperation | None:
     command = command or inputs.get("cmd") or inputs.get("command")
     single = True
     if isinstance(command, str):
+        directory = _normalized_absolute_path(inputs.get("workdir") or attrs.get("gen_ai.client.cwd"))
+        if directory:
+            repository = directory
         op, single = _cli_operation(command, repository)
     else:
         name = str(attrs.get("mcp.tool.name") or attrs.get("gen_ai.client.mcp_tool") or row.get("tool_name") or "")
@@ -437,19 +442,29 @@ def _broker_create_receipt(conn: sqlite3.Connection, row: dict, op: GitOperation
                    repository=artifact[1], artifact_id=artifact[2], artifact_key=artifact[3]), parent_id
 
 
-def _resolve_commit(conn, evidence_id: str, op: GitOperation, row: dict) -> GitOperation:
-    """Expand Git's abbreviated success receipt only in the recorded checkout."""
+def _resolve_commit(conn, evidence_id: str, op: GitOperation, row: dict,
+                    *, roots: GitRootResolver | None = None) -> GitOperation:
+    """Resolve a commit receipt in its recorded checkout, including subfolders."""
     short = op.artifact_id or ""
     if (op.provider != "git" or op.operation != "commit" or op.state != "confirmed"
-            or op.artifact_key or not op.repository or not re.fullmatch(r"[0-9a-f]{7,63}", short)):
+            or not op.repository or not re.fullmatch(r"[0-9a-f]{7,64}", short)):
         return op
     inputs = _object(row.get("input_preview_redacted"))
-    directory = inputs.get("workdir") or _object(row.get("raw_attrs_json")).get("gen_ai.client.cwd") or op.repository
-    if not isinstance(directory, str) or not Path(directory).is_absolute():
+    directory = _normalized_absolute_path(inputs.get("workdir") or _object(row.get("raw_attrs_json")).get("gen_ai.client.cwd") or op.repository)
+    if not directory:
         return op
-    # Retain an already verified identity when a temporary checkout disappears.
-    prior = conn.execute("SELECT json_extract(raw_json,'$.artifact_key') FROM evidence WHERE id=?",
-                         (evidence_id,)).fetchone()
+    verified_root = (roots or GitRootResolver()).find(Path(directory))
+    prior = conn.execute(
+        "SELECT json_extract(raw_json,'$.artifact_key'),json_extract(raw_json,'$.repository') "
+        "FROM evidence WHERE id=?", (evidence_id,),
+    ).fetchone()
+    if verified_root:
+        directory = verified_root
+    elif prior and isinstance(prior[1], str) and Path(directory).is_relative_to(Path(prior[1])):
+        directory = prior[1]
+    if len(short) in {40, 64}:
+        return replace(op, repository=directory, artifact_key=f"{directory}@{short}")
+    # Retain a previously resolved identity when a temporary checkout disappears.
     prefix = directory + "@"
     if prior and isinstance(prior[0], str) and prior[0].startswith(prefix + short):
         return replace(op, repository=directory, artifact_key=prior[0])
@@ -460,7 +475,7 @@ def _resolve_commit(conn, evidence_id: str, op: GitOperation, row: dict) -> GitO
         git_dir = Path(directory) / ".git"
         if not git_dir.exists():
             return op
-        git = ["git", f"--git-dir={git_dir}"]
+        git = ["git", "--no-pager", "-C", directory]
         lookup = subprocess.run([*git, "rev-parse", f"--disambiguate={short}"], env=env,
                                 capture_output=True, text=True, timeout=2, check=True)
         sha = lookup.stdout.strip()
@@ -476,6 +491,7 @@ def _resolve_commit(conn, evidence_id: str, op: GitOperation, row: dict) -> GitO
 
 
 def backfill_commit_keys(conn: sqlite3.Connection) -> None:
+    roots = GitRootResolver()
     candidates = conn.execute("""
         SELECT e.id AS evidence_id,e.raw_json AS receipt,tc.* FROM evidence e
         JOIN tool_calls tc ON tc.id=json_extract(e.raw_json,'$.tool_call_id')
@@ -491,7 +507,7 @@ def backfill_commit_keys(conn: sqlite3.Connection) -> None:
         for call in tool_invocations(row):
             if call.get("wrapper_index") != receipt.get("invocation_index"):
                 continue
-            resolved = _resolve_commit(conn, row["evidence_id"], op, call)
+            resolved = _resolve_commit(conn, row["evidence_id"], op, call, roots=roots)
             if resolved.artifact_key:
                 conn.execute("UPDATE evidence SET raw_json=json_set(raw_json,'$.artifact_key',?,'$.repository',?), "
                              "updated_at=? WHERE id=?", (resolved.artifact_key, resolved.repository,
@@ -528,6 +544,34 @@ def _git_invocations(conn: sqlite3.Connection, session_ids: set[str] | None, *, 
             yield row
 
 
+def stale_project_git_sessions(conn: sqlite3.Connection, session_ids: set[str]) -> set[str]:
+    """Find retained commit targets contradicted by recorded command directories."""
+    roots = GitRootResolver()
+    stale = set()
+    rows = conn.execute("""
+        SELECT e.session_id,tc.input_preview_redacted,tc.raw_attrs_json,
+               json_extract(e.raw_json,'$.repository')
+        FROM evidence e JOIN tool_invocations tc
+          ON tc.source_call_id=json_extract(e.raw_json,'$.tool_call_id')
+          AND tc.wrapper_index IS json_extract(e.raw_json,'$.invocation_index')
+        WHERE e.session_id IN (SELECT value FROM json_each(?))
+          AND e.kind='vcs_operation' AND json_valid(e.raw_json)
+          AND json_extract(e.raw_json,'$.provider')='git'
+          AND json_extract(e.raw_json,'$.operation')='commit'
+          AND json_extract(e.raw_json,'$.state')='confirmed'
+    """, (_dump(sorted(session_ids)),))
+    for sid, inputs, attrs, repository in rows:
+        directory = _normalized_absolute_path(_object(inputs).get("workdir") or _object(attrs).get("gen_ai.client.cwd"))
+        if not directory:
+            continue
+        actual = roots.find(Path(directory))
+        if actual and actual != repository or not actual and (
+            not isinstance(repository, str) or not Path(directory).is_relative_to(Path(repository))
+        ):
+            stale.add(str(sid))
+    return stale
+
+
 def refresh_git_activity(conn: sqlite3.Connection, *, session_ids: set[str] | None = None,
                          legacy_tool_inputs: bool = False) -> dict[str, int]:
     """Reconcile only this projection's rows; caller owns the transaction."""
@@ -535,6 +579,7 @@ def refresh_git_activity(conn: sqlite3.Connection, *, session_ids: set[str] | No
         return {"operations": 0}
     now = datetime.now(UTC).isoformat()
     seen: set[str] = set()
+    roots = GitRootResolver()
     projected = _git_invocations(conn, session_ids, legacy_tool_inputs=legacy_tool_inputs)
     for row, index, op in _operations_with_receipts(projected):
         identity = f"{row['session_id']}:{row.get('logical_call_id') or row['id']}"
@@ -543,7 +588,7 @@ def refresh_git_activity(conn: sqlite3.Connection, *, session_ids: set[str] | No
         if index is not None:
             identity += f":command:{index}"
         evidence_id = "vcs_" + hashlib.sha256(identity.encode()).hexdigest()[:32]
-        op = _resolve_commit(conn, evidence_id, op, row)
+        op = _resolve_commit(conn, evidence_id, op, row, roots=roots)
         if (op.source == "mcp" and op.operation == "create" and op.state == "attempted"
                 and (receipt := _broker_create_receipt(conn, row, op))):
             op, row["result_tool_call_id"] = receipt

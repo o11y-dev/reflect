@@ -103,6 +103,7 @@ def test_tool_outcome_migration_repairs_retained_results_without_usage_replay(tm
             patch("reflect.store.normalize.PendingRefreshState.mark"),
             patch("reflect.store.normalize.PendingRefreshState.mark_steps"),
             patch("reflect.store.normalize.PendingRefreshState.capture") as pending_capture,
+            patch("reflect.store.normalize.pending_project_repairs", return_value=set()),
             patch("reflect.store.normalize.PendingRefreshState.acknowledge"),
             patch("reflect.store.invocations.refresh_invocations"),
             patch("reflect.context_evidence.ContextEvidenceProjector.refresh"),
