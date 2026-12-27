@@ -175,7 +175,9 @@ def test_decoder_upgrade_repairs_only_codex_and_then_returns_to_idle(tmp_path, m
             load(conn, path)
         assert not read_file_activity(conn, 'file-change').items
         repaired = load(conn, path)
-        assert repaired.get('replaced_native_events', 0) > 0
+        assert repaired.get('replaced_native_events', 0) == 0
+        assert repaired['inserted'] == 1
+        assert repaired['skipped'] > 0
         assert any(row.mutation_confirmed for row in read_file_activity(conn, 'file-change').items)
         assert conn.execute('SELECT COUNT(*) FROM tool_calls').fetchone()[0] == 1
         assert load(conn, path)['unchanged'] == 1
@@ -211,3 +213,32 @@ def test_scoped_capture_publishes_decoder_repair_without_changed_recording_hash(
         assert result.status == 'available' and len(result.memories) == 1
     assert capture.refresh(db)['generation'] == after['generation']
     assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+
+
+def test_additive_upgrade_resumes_after_interruption_without_retiring_existing_steps(tmp_path, monkeypatch):
+    import reflect.store.ingest as ingestion
+
+    root, source = project(tmp_path)
+    path = tmp_path / 'session.jsonl'
+    changes = {str(source): {'type': 'update'}}
+    write_records(path, records(root, {}))
+    with closing(connect_sqlite(tmp_path / 'reflect.db')) as conn:
+        migrate(conn)
+        with monkeypatch.context() as old:
+            old.setattr(ingestion, 'NATIVE_DECODER_VERSION', 8)
+            load(conn, path)
+        original = conn.execute('SELECT id,created_at FROM steps ORDER BY id').fetchall()
+        write_records(path, records(root, changes))
+
+        def interrupt(*args, **kwargs):
+            raise InterruptedError
+
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(ingestion.SourceIngestionState, 'record', interrupt)
+            with pytest.raises(InterruptedError):
+                load(conn, path)
+        assert conn.execute('SELECT decoder_version FROM source_ingestion_state').fetchone()[0] == 8
+        assert load(conn, path)['inserted'] == 0
+        assert set(original) < set(conn.execute('SELECT id,created_at FROM steps'))
+        assert len(read_file_activity(conn, 'file-change').items) == 1
+        assert load(conn, path)['unchanged'] == 1

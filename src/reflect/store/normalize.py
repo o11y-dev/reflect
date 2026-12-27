@@ -5,6 +5,7 @@ import json
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any
 
 from reflect.store.codex_accounting import reconcile_codex_usage
@@ -1162,12 +1163,17 @@ def normalize_pending_raw_events(
     result = {"processed": 0, "failed": 0, "skipped": 0}
     normalized_session_ids: set[str] = set()
     remaining = limit
+    last_report = monotonic()
     while remaining is None or remaining > 0:
         size = batch_size if remaining is None else min(batch_size, remaining)
         batch = _normalize_pending_batch(conn, limit=size, changed_session_ids=normalized_session_ids)
         for key in result:
             result[key] += batch[key]
         count = batch["processed"] + batch["failed"] + batch["skipped"]
+        if progress and count and monotonic() - last_report >= 2:
+            progress(f"Checked {sum(result.values())} telemetry events "
+                     f"({result['processed']} normalized, {result['skipped']} skipped, {result['failed']} failed).")
+            last_report = monotonic()
         if count < size:
             break
         if remaining is not None:

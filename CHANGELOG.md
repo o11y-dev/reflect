@@ -16,6 +16,8 @@
 
 ### Added
 
+- Add a local review-history diagnostic for comparing reference reuse and checking current repository knowledge without model calls.
+
 - Filter Sessions and Explore by a recorded project, with full-root choices, explicit unassigned sessions, shared usage/tool scope and persistent URLs. Backend API 16 requires restarting older backends so project filters cannot be silently ignored.
 
 - Freeze explicit OpenAI-key authentication across native pilot source capture, discovery and comparison. Pilot preparation records the credential mode and endpoint fingerprint; missing keys stop before reserving a model start. Backend API 15 requires restarting older daemons.
@@ -139,6 +141,8 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Preserve unchanged events during the Codex file-change decoder upgrade. Report completed files across native providers and processed event counts during long normalization runs. Skip redundant step tracking when a phase already requires the full session.
 
 - Link confirmed Delivery operations to their recorded repository or exact provider URL across primary session projects. Keep executions with other confirmed delivery targets shared instead of allocating their full usage in multiple repository reports.
 

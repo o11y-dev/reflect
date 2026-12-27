@@ -125,3 +125,18 @@ def test_failed_session_maintenance_rolls_back_and_preserves_recovery_scope(tmp_
         assert not PendingRefreshState(conn).capture().pending_for("canonical")
     finally:
         conn.close()
+
+
+def test_normalization_reports_committed_event_counts(tmp_path, monkeypatch):
+    conn = connect_sqlite(tmp_path / "state.db")
+    try:
+        migrate(conn)
+        ingest(conn, tmp_path / "events.jsonl")
+        ticks = iter([0, 2, 2, 2.5])
+        monkeypatch.setattr(normalize, "monotonic", lambda: next(ticks))
+        reports = []
+        normalize.normalize_pending_raw_events(conn, batch_size=2, progress=reports.append)
+        assert reports[0] == "Checked 2 telemetry events (2 normalized, 0 skipped, 0 failed)."
+        assert sum(message.startswith("Checked ") for message in reports) == 1
+    finally:
+        conn.close()

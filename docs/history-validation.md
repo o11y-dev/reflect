@@ -136,3 +136,30 @@ The bundled `reflect-history` skill is an authored retrieval reference. Its
 packaging and interfaces are checked; automatic agent selection, adherence,
 learned guidance and productivity impact remain unmeasured. Prior failed or
 blocked value studies retain their original conclusions and budgets.
+
+## Additive decoder upgrade regression
+
+A separate synthetic check on macOS with Python 3.13 used 31 Codex JSONL
+files, including a 212 MiB session with 3,000 extra tool calls and large text
+messages. The populated version 8 projection had 3,544 events. Version 9
+added one structured file change. Both runs used the same generated workload.
+
+| Operation | Full replacement | Preserve matching IDs |
+|---|---:|---:|
+| Existing events retired | 3,544 | 0 |
+| Events inserted during upgrade | 3,545 | 1 |
+| Upgrade ingestion | 6.39 s | 0.70 s |
+| Upgrade normalization | 8.31 s | 0.49 s |
+| Subsequent unchanged ingestion | 0.0005 s | 0.0005 s |
+| Subsequent unchanged normalization | 0.0082 s | 0.0002 s |
+
+Both runs ended with 3,545 events, zero normalization failures and 31 files
+skipped on the next pass. Each measurement is a single observation under
+concurrent load. These timings cover ingestion and normalization only. They
+exclude initial population, analytics, publication and the independent History
+index. Already retired events still need normalization on existing installations.
+
+The active-event lookup uses the source prefix of `idx_raw_events_source_hash`.
+The pending queue uses `idx_raw_events_pending_order`. A separate 25,000-step
+full-session test avoided 125,000 redundant phase rows. Scoped phases still
+record step ownership using the primary key on phase and session.

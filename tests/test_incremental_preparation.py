@@ -230,3 +230,20 @@ def test_consumer_reassessment_is_checkpointed_and_retry_repairs_full_peer(repor
     assert len(calls) == 2
     with closing(connect_sqlite(db)) as conn:
         assert not PendingRefreshState(conn).capture().pending_for("improvements")
+
+
+def test_native_progress_counts_selected_files_after_processing(tmp_path, monkeypatch):
+    from reflect import preparation_pipeline as pipeline
+
+    ticks = iter([0, 2, 2.1, 2.2])
+    monkeypatch.setattr(pipeline, 'perf_counter', lambda: next(ticks))
+    sources = [('cursor', tmp_path / 'unrelated.jsonl'), ('claude', tmp_path / 'selected.jsonl'),
+               ('codex', tmp_path / 'rollout-selected.jsonl'), ('opencode', tmp_path / 'private.db')]
+    events = []
+    files = pipeline._native_files(sources, ('selected',), events.append)
+    assert next(files) == sources[1]
+    assert not events
+    assert list(files) == sources[2:]
+    assert [event.message for event in events] == [
+        'Checked 1 of 3 local session files.', 'Checked 3 of 3 local session files.',
+    ]
