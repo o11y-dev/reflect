@@ -124,6 +124,15 @@ class PendingRefreshState:
             "ON CONFLICT(phase,session_id) DO UPDATE SET revision=excluded.revision,deferred=0",
             ((phase, session_id, revision) for phase in phases),
         )
+        # A full session already covers every step in that phase. Advance its
+        # revision above, but avoid recording ownership that step_scope ignores.
+        placeholders = ",".join("?" for _ in phases)
+        phases = tuple(row[0] for row in self.conn.execute(
+            f"SELECT phase FROM pending_refresh WHERE phase IN ({placeholders}) "
+            "AND session_id=? AND full_scope=0", (*phases, session_id),
+        ))
+        if not phases:
+            return
         for step in steps:
             owner = self.conn.execute(
                 "SELECT eus.execution_unit_id, st.started_at FROM steps st "
@@ -156,7 +165,9 @@ class PendingRefreshState:
             tuple((str(row[0]), str(row[1]), str(row[2]), bool(row[3])) for row in rows),
             frozenset((str(row[0]), str(row[1])) for row in rows if not row[4]),
             tuple(tuple(row) for row in self.conn.execute(
-                "SELECT phase,session_id,step_id,old_execution_unit_id,old_started_at FROM pending_step_changes"
+                "SELECT d.phase,d.session_id,d.step_id,d.old_execution_unit_id,d.old_started_at "
+                "FROM pending_refresh p CROSS JOIN pending_step_changes d USING(phase,session_id) "
+                "WHERE p.full_scope=0"
             )),
         )
 

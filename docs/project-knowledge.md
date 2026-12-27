@@ -62,6 +62,39 @@ Retrieved text and memory remain untrusted reference data. They do not authorize
 commands or override the current task's instructions. Check current source and
 independent validation before reusing a procedure.
 
+## Check whether review history has reusable references
+
+From the Reflect checkout, set `WORKSPACE` to one project that already permits
+History content. Run the local diagnostic against an existing report snapshot.
+
+```bash
+poetry run python scripts/evaluate_project_knowledge.py --workspace "$WORKSPACE"
+```
+
+The script reads at most 1,000 recent native root sessions. It examines the first
+retained request and the last assistant reply before a follow-up, skipping
+untimed, expired, truncated or incomplete pairs. It considers up to 64 messages
+in the exchange and the first 16,000 characters of each selected text. Explicit
+PCR mentions and change-review wording are sampling heuristics. A first retained
+request may be a follow-up if earlier messages expired.
+
+For each workflow, the older half supplies examples. For each later request,
+only prior replies that ended before it started are eligible. Exact duplicate
+questions are excluded from retrieval. Different sessions may concern the same
+work. The diagnostic prints counts only and invokes no model.
+
+- `scorable` counts replies with a ticket key or supported file path absent
+  from the request. These are historical references of unknown correctness.
+- `any_prior_hits` counts targets where at least one earlier example contained
+  such a reference. Zero means the sample cannot distinguish ranking methods.
+- `recent_hits` and `matched_hits` compare the latest eligible example with the
+  one sharing the most distinct request words. Neither uses target answers to rank.
+- `current_context_*` checks today's source-validated repository symbol lookup
+  separately. It cannot establish what knowledge was available in the past.
+
+This exploratory check does not measure procedure reuse, engineering quality or
+savings. Keep these examples separate from fresh controlled tasks.
+
 ## Test one useful change
 
 Choose a repeated task before looking at its outcome. Freeze the same requirements

@@ -1161,7 +1161,13 @@ def ingest_native_session_file(
             span["attributes"] = {**span["attributes"], "reflect.usage.enrichment_only": True}
     retained_ids: set[str] = set()
     decoder_version = _source_decoder_version(source, "native_session")
-    if checkpoint is not None and checkpoint.decoder_version == decoder_version:
+    # Codex 9 only adds FileChange events. Diff the entire decoded projection
+    # against active IDs so concurrent appends and rewrites are reconciled too.
+    # Other upgrades may change derived fields outside the raw event hash.
+    if checkpoint is not None and (
+        checkpoint.decoder_version == decoder_version
+        or (agent == "codex" and checkpoint.decoder_version == 8 and decoder_version == 9)
+    ):
         projected_ids = {
             _prepare_raw_span(span, source, "native_session").event_id: span for span in projected
         }
@@ -1172,7 +1178,9 @@ def ingest_native_session_file(
             )
         }
         retained_ids = active_ids.intersection(projected_ids)
-        retired = _retire_native_projection(db_conn, source, keep_event_ids=set(projected_ids))
+        retired = 0
+        if len(retained_ids) < len(active_ids):
+            retired = _retire_native_projection(db_conn, source, keep_event_ids=retained_ids)
         projected = [span for event_id, span in projected_ids.items() if event_id not in retained_ids]
         if retired and not projected:
             # A pure retraction still needs the existing normalization pipeline

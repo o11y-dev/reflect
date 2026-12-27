@@ -187,3 +187,24 @@ def test_native_identity_move_retains_old_scope_before_new_normalization(tmp_pat
         assert "old" in PendingRefreshState(conn).capture().pending_for("rollup")
     finally:
         conn.close()
+
+
+def test_full_phase_skips_step_rows_but_keeps_new_revision_and_precise_siblings(tmp_path):
+    conn = open_store(tmp_path / 'state.db')
+    try:
+        state = PendingRefreshState(conn)
+        state.mark_steps('large', ['prior'], phases=('graph',))
+        state.mark({'large'}, phases=('graph', 'canonical'))
+        older = state.capture()
+        state.mark_steps('large', ['new'], phases=('canonical', 'graph', 'improvements'))
+        state.acknowledge(older, 'graph')
+        state.acknowledge(older, 'canonical')
+        current = state.capture()
+        assert current.step_scope('graph') == current.step_scope('canonical') == {'large': None}
+        assert current.step_scope('improvements') == {'large': {'new'}}
+        assert len(current.step_changes) == 1
+        assert conn.execute("SELECT COUNT(*) FROM pending_step_changes WHERE step_id='new'").fetchone()[0] == 1
+        state.acknowledge(current, 'graph')
+        assert not conn.execute("SELECT 1 FROM pending_step_changes WHERE step_id='prior'").fetchone()
+    finally:
+        conn.close()

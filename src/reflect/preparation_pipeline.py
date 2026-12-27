@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, wait
 from contextlib import ExitStack, closing
 from dataclasses import replace
@@ -18,6 +18,32 @@ from reflect.parsing import (
 
 if TYPE_CHECKING:
     from reflect.preparation import PreparationProgressReporter
+
+
+def _native_files(
+    sources: Iterable[tuple[str, Path]],
+    session_ids: tuple[str, ...],
+    progress: PreparationProgressReporter | None,
+) -> Iterator[tuple[str, Path]]:
+    """Report bounded progress without publishing local filenames or session IDs."""
+    from reflect.preparation import PreparationStage, report_preparation_progress
+
+    selected = [
+        (agent, path) for agent, path in sources
+        if not session_ids or agent == "opencode"
+        or any(_native_session_path_matches_id(path, sid) for sid in session_ids)
+    ]
+    last = perf_counter()
+    for done, (agent, path) in enumerate(selected, 1):
+        yield agent, path
+        now = perf_counter()
+        if progress and (now - last >= 2 or done == len(selected)):
+            report_preparation_progress(
+                progress, PreparationStage.INGESTING_SESSIONS,
+                f"Checked {done} of {len(selected)} local session files.",
+            )
+            last = now
+
 
 def prepare_usage_db(
     db_path: Path,
@@ -118,12 +144,9 @@ def prepare_usage_db(
                 PreparationStage.INGESTING_SESSIONS,
                 "Reading local agent sessions...",
             )
-            for native_agent, session_file in _discover_rich_session_files():
-                if native_session_ids and native_agent != "opencode" and not any(
-                    _native_session_path_matches_id(session_file, candidate)
-                    for candidate in native_session_ids
-                ):
-                    continue
+            for native_agent, session_file in _native_files(
+                _discover_rich_session_files(), native_session_ids, progress,
+            ):
                 if native_agent == "codex":
                     codex_native_files.append(session_file)
                     ingest_codex_context_file(conn, file_path=session_file)
@@ -465,12 +488,8 @@ def prepare_sql_report_db(
             )
             native_result = {"inserted": 0, "skipped": 0, "unchanged": 0}
             context_result = {"inserted": 0, "skipped": 0, "unchanged": 0}
-            for agent, session_file in (native_sources if native_sources is not None else _discover_rich_session_files()):
-                if native_session_ids and agent != 'opencode' and not any(
-                    _native_session_path_matches_id(session_file, candidate)
-                    for candidate in native_session_ids
-                ):
-                    continue
+            sources = native_sources if native_sources is not None else _discover_rich_session_files()
+            for agent, session_file in _native_files(sources, native_session_ids, progress):
                 if agent == "codex":
                     codex_native_files.append(session_file)
                     context_file_result = ingest_codex_context_file(
