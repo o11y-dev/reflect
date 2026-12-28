@@ -150,6 +150,28 @@ def test_existing_experiment_is_never_overwritten(tmp_path):
     assert (root / "keep.txt").read_text() == "keep"
 
 
+def test_history_audit_is_written_after_workspace_guard(tmp_path):
+    _, _, Runner, _ = components()
+    code = '''import json, os
+page = {"workspace": os.getcwd(), "session_id": "codex:earlier", "revision": "exact",
+        "messages": [{"ordinal": 2, "role": "assistant", "content": "Earlier verified repair"}]}
+events = [{"type": "thread.started", "thread_id": "current"},
+ {"type": "item.completed", "item": {"type": "mcp_tool_call", "server": "reflect", "tool": "reflect_messages",
+  "result": {"content": [{"type": "text", "text": json.dumps(page)}]}}},
+ {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 20}}]
+for event in events: print(json.dumps(event))
+'''
+    agent = external(tmp_path, code, output_format="codex_jsonl")
+    agent.spec.configuration["history_skill_sha256"] = "pinned-reference"
+    runner = Runner(ScenarioCatalog())
+    root = tmp_path / "experiment"
+    store = runner.run(runner.plan(["no-change"], agent), root, agent)
+    for attempt in store.read_attempts():
+        assert attempt.status == "completed" and not attempt.guard_violations
+        audit = json.loads((root / attempt.directory / "history-retrieval.json").read_text())
+        assert audit["citations"][0]["ordinal"] == 2
+
+
 def test_changed_plan_and_partial_attempt_are_not_complete(tmp_path):
     _, Reference, Runner, Store = components()
     runner = Runner(ScenarioCatalog())
