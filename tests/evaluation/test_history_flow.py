@@ -63,11 +63,20 @@ def test_cycle_installs_history_only_in_guided_workspace(tmp_path):
             assert not any("mcp_servers.reflect" in argument for argument in command)
 
 
-def test_unfrozen_cycle_cannot_silently_change_an_existing_plan(tmp_path):
+@pytest.mark.parametrize("variant", ["baseline", "guided"])
+def test_unfrozen_cycle_cannot_silently_change_an_existing_plan(tmp_path, variant):
     agent = CycleCodexAgent("pinned", db_path=tmp_path / "store.db", evaluation_id="trial")
     del agent.spec.configuration["history_skill_sha256"]
     with pytest.raises(ValueError, match="create a new evaluation plan"):
-        agent.prepare(tmp_path / "project", assignment=SimpleNamespace(variant="guided"))
+        agent.prepare(tmp_path / "project", assignment=SimpleNamespace(variant=variant))
+    assert not (tmp_path / "project").exists()
+
+
+def test_changed_history_reference_blocks_baseline_before_any_paid_start(tmp_path):
+    agent = CycleCodexAgent("pinned", db_path=tmp_path / "store.db", evaluation_id="trial")
+    agent.spec.configuration["history_skill_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="frozen History reference changed"):
+        agent.prepare(tmp_path / "project", assignment=SimpleNamespace(variant="baseline"))
     assert not (tmp_path / "project").exists()
 
 

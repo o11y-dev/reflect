@@ -2,6 +2,17 @@
 
 Reflect has not demonstrated a reliable engineering time or cost benefit. This record preserves the unsuccessful pilot and the limits of later readiness checks; subsequent implementation changes do not change those measurements or their original criteria.
 
+## OpenTelemetry History audit — 28 December 2026
+
+The [native History investigation](otel-history-evaluation.md) verified actual
+retrieval and citation of a genuine earlier HTTPX resolution, followed by a
+correct valid-change review: 96/96 independent observations and 182 upstream
+regressions passed. The initial complete repair pair had no History source read
+and guided cost 45.71% more / took 21.45% longer. Intermediate incomplete trials
+remain retained. The final retrieval flow has an audited source-use result,
+with engineering savings still unproven. Combined metered model cost, including
+the earlier source and every failed attempt, was $0.970581.
+
 ## Public Requests pilot
 
 The API harness completed two source tasks and two paired target cases, for six model starts and 37 unique responses. All six submissions passed their final regression and independent related checks: 1,578 passing test executions, with upstream skips retained. Protected-file guards passed. This was an API-harness experiment, separate from native Codex/MCP delivery.

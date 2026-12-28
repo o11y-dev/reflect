@@ -25,10 +25,14 @@ class HistorySkillProfile:
         self.source = source or Path(__file__).parents[1] / "data/skills/reflect-history/SKILL.md"
         self.sha256 = hashlib.sha256(self.source.read_bytes()).hexdigest()
 
-    def prepare(self, workspace: Path, *, expected_sha256: str | None = None) -> Path:
+    def validate(self, *, expected_sha256: str | None = None) -> bytes:
         content = self.source.read_bytes()
         if hashlib.sha256(content).hexdigest() != (expected_sha256 or self.sha256):
             raise ValueError("The frozen History reference changed; create a new evaluation plan")
+        return content
+
+    def prepare(self, workspace: Path, *, expected_sha256: str | None = None) -> Path:
+        content = self.validate(expected_sha256=expected_sha256)
         root = Path(workspace).absolute()
         if root.is_symlink():
             raise ValueError("The History workspace cannot be a symbolic link")

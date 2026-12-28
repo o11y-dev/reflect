@@ -175,13 +175,15 @@ class CycleCodexAgent(CodexAgent):
         ]
 
     def prepare(self, workspace: Path, *, assignment=None) -> None:
+        digest = self.spec.configuration.get("history_skill_sha256")
+        if not isinstance(digest, str) or not digest:
+            raise ValueError("The plan does not freeze its History reference; create a new evaluation plan")
         if assignment is not None and assignment.variant == "guided":
-            digest = self.spec.configuration.get("history_skill_sha256")
-            if not isinstance(digest, str) or not digest:
-                raise ValueError("The plan does not freeze its History reference; create a new evaluation plan")
             self.history_profile.prepare(
                 workspace, expected_sha256=digest,
             )
+        else:
+            self.history_profile.validate(expected_sha256=digest)
 
     def command(
         self, workspace: Path, scenario: Scenario, *, assignment=None, directory=None
