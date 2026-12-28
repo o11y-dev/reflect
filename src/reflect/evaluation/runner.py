@@ -246,7 +246,7 @@ class EvaluationRunner:
                 )
                 if attempt.variant == "guided" and plan.agent.configuration.get("history_skill_sha256"):
                     prompt += (
-                        "\nUse the installed reflect-history reference when earlier repository work may help. "
+                        "\n$reflect-history\nUse this reference when earlier repository work may help. "
                         "Check History readiness, search with focused terms, and read cited message windows "
                         "including later corrections. Skip facts already supplied. History reads need no "
                         "workflow selection or tracked task. Cite the exact prior messages actually used.\n"
@@ -286,13 +286,6 @@ class EvaluationRunner:
                 )
                 if plan.agent.output_format == "codex_jsonl":
                     attempt.usage = usage_from_codex(stdout)
-                    if plan.agent.configuration.get("history_skill_sha256"):
-                        from reflect.evaluation.history import inspect_history_retrieval
-
-                        history = inspect_history_retrieval(stdout, workspace=str(workspace))
-                        (directory / "history-retrieval.json").write_text(
-                            json.dumps(asdict(history), indent=2) + "\n", encoding="utf-8"
-                        )
                     if plan.agent.kind == "external":
                         attempt.usage.provenance = "external_reported_codex_jsonl"
                     if proc.capture_failed:
@@ -375,6 +368,14 @@ class EvaluationRunner:
                                 else "acceptance_error"
                             )
                             attempt.reason = f"Acceptance process {check.status}"
+                if plan.agent.output_format == "codex_jsonl" and plan.agent.configuration.get("history_skill_sha256"):
+                    from reflect.evaluation.history import inspect_history_retrieval
+
+                    history = inspect_history_retrieval(stdout, workspace=str(workspace))
+                    # Derive the audit only after guarding agent-created files.
+                    (directory / "history-retrieval.json").write_text(
+                        json.dumps(asdict(history), indent=2) + "\n", encoding="utf-8"
+                    )
                 attempt.total_elapsed_seconds = time.monotonic() - start
             except KeyboardInterrupt:
                 attempt.status = "interrupted"

@@ -146,7 +146,8 @@ the current code and tests. The MCP server advertises this procedure too. Conten
 consent remains explicit and scoped to the selected workspace.
 
 Guided native Codex evaluations install the shipped reference before protecting
-the trial inputs and require the configured MCP server. Each trial retains
+the trial inputs, explicitly activate `$reflect-history` in the prompt, and
+require the configured MCP server. Each trial retains
 `history-retrieval.json` with successful message-read citations and content hashes.
 Search snippets and final claims do not establish a source read. Applying the
 lesson and passing independent checks are separate requirements for evaluating
