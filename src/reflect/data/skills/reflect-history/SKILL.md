@@ -16,10 +16,11 @@ Current repository files establish current behavior; history explains prior work
 1. Call `reflect_history_status` with the current workspace. If content is not
    enabled or coverage is incomplete, state the gap. Content consent belongs to
    the user; do not enable it, broaden scope, or run setup on their behalf.
-2. Use `reflect_search` for up to ten matches, using distinctive terms already
-   present in the request. MCP defaults to `any_terms`, matching any query word
-   with lexical ranking; a match does not establish relevance. Use `lexical` for
-   all words (the CLI/UI default). Phrase
+2. Start with `reflect_history` for a bounded packet of cited message windows.
+   For focused discovery, use `reflect_search` for up to ten matches, using
+   distinctive terms already present in the request. Both use lexical retrieval
+   with `match_mode=any_terms`; a match does not establish relevance. For search,
+   `match_mode=all_terms` requires every word (the CLI/UI default). Phrase
    mode keeps word order; literal substring mode requires at least three characters.
    Start with a few distinctive terms. If an overly specific query finds nothing,
    shorten or rephrase it within the same workspace before concluding evidence is
@@ -49,7 +50,7 @@ If MCP is unavailable, use the equivalent CLI with the exact selected workspace:
 
 ```sh
 reflect history status --workspace /path/to/repository
-reflect history search "parser regression" --mode any_terms --workspace /path/to/repository
+reflect history search "parser regression" --match-mode any_terms --workspace /path/to/repository
 reflect history messages SESSION_ID --revision REVISION --around 42 --before 8 --after 8 --workspace /path/to/repository
 ```
 

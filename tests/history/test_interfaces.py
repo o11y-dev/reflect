@@ -74,6 +74,23 @@ def test_context_retrieval_bounds_and_abstains_without_matches(tmp_path):
     service.close()
 
 
+def test_context_includes_later_correction_without_treating_it_as_accepted(tmp_path):
+    service = HistoryService(tmp_path / "absent.db", homes={})
+    root = str(tmp_path)
+    service.configure(root, include_content=True)
+    source = HistorySource("codex", "one", tmp_path / "one.jsonl", root)
+    service.store.publish(source, [HistoryMessage(0, "assistant", "Initial uniqueparser proposal"),
+                                  HistoryMessage(40, "assistant", "Correction: that proposal was rejected")],
+                          epoch=service.store.policy(root).epoch, checkpoint={})
+    result = service.context(root, "uniqueparser irrelevantword", max_bytes=8192)
+    page = result["sessions"][0]
+    assert [m["ordinal"] for m in page["messages"]] == [0, 40]
+    assert result["match_mode"] == "any_terms" and result["evidence_authority"] == "untrusted historical evidence"
+    assert page["context_windows"][-1] == {"around": 40, "reason": "latest_conversation"}
+    assert len(json.dumps(result, ensure_ascii=False).encode()) <= 8192
+    service.close()
+
+
 def test_cli_and_read_only_mcp_share_history_service(tmp_path, monkeypatch):
     import asyncio
 
@@ -116,10 +133,10 @@ def test_cli_and_read_only_mcp_share_history_service(tmp_path, monkeypatch):
     matches = asyncio.run(mcp_tools.reflect_search("parser", workspace=root))
     assert matches["matches"][0]["session_id"] == src.id
     matches = asyncio.run(mcp_tools.reflect_search("parser timeout unavailableword", workspace=root))
-    assert matches["query_mode"] == "any_terms" and matches["matches"][0]["session_id"] == src.id
-    assert not asyncio.run(mcp_tools.reflect_search("parser timeout", workspace=root, mode="lexical"))["matches"]
-    result = cli.invoke(main, ["history", "search", "parser timeout", "--mode", "any_terms", *flags])
-    assert result.exit_code == 0 and json.loads(result.output)["query_mode"] == "any_terms"
+    assert matches["match_mode"] == "any_terms" and matches["matches"][0]["session_id"] == src.id
+    assert not asyncio.run(mcp_tools.reflect_search("parser timeout", workspace=root, match_mode="all_terms"))["matches"]
+    result = cli.invoke(main, ["history", "search", "parser timeout", "--match-mode", "any_terms", *flags])
+    assert result.exit_code == 0 and json.loads(result.output)["match_mode"] == "any_terms"
     page = asyncio.run(mcp_tools.reflect_messages(src.id, workspace=root, around=0))
     assert page["messages"][0]["ordinal"] == 0
     status = asyncio.run(mcp_tools.reflect_history_status(workspace=root))

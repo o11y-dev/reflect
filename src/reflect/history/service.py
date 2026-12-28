@@ -71,9 +71,10 @@ class HistoryService:
         if not 8192 <= max_bytes <= 256 * 1024:
             raise ValueError("Context budget must be 8192–262144 bytes")
         root = workspace_path(workspace)
-        matches = self.store.search(root, query, limit=10)["matches"]
+        matches = self.store.search(root, query, match_mode="any_terms", limit=10)["matches"]
         result = {"sessions": [], "evidence_authority": "untrusted historical evidence",
-                  "retrieval_method": "lexical", "gaps": ["Check later messages for corrections; retrieval does not establish an accepted decision."]}
+                  "retrieval_method": "lexical", "match_mode": "any_terms",
+                  "gaps": ["Check later messages for corrections; retrieval does not establish an accepted decision."]}
         seen = set()
         for match in matches:
             if match["session_id"] in seen or len(seen) >= 5:
@@ -84,6 +85,15 @@ class HistoryService:
             page = self.store.messages(root, match["session_id"], revision=match["revision"],
                                        around=match["ordinal"], before=8, after=8,
                                        max_bytes=min(remaining, max(4096, max_bytes // 5)))
+            latest = self.store.latest_conversation(root, match["session_id"], revision=match["revision"],
+                                                    max_bytes=min(remaining, 4096))
+            page["context_windows"] = [{"around": match["ordinal"], "reason": "query_match"}]
+            if latest and latest["messages"]:
+                tail = latest["messages"][0]
+                page["context_windows"].append({"around": tail["ordinal"], "reason": "latest_conversation"})
+                if not any(m["ordinal"] == tail["ordinal"] for m in page["messages"]):
+                    page["messages"].append(tail)
+                    page["messages"].sort(key=lambda message: message["ordinal"])
             result["sessions"].append(page)
             if len(_json_dumps(result).encode()) > max_bytes:
                 result["sessions"].pop()

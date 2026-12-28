@@ -132,12 +132,18 @@ analytics or invoke a model. The API is `/api/history/status`, `/sessions`,
 `/search`, `/messages`, `/link` and `/context`, with explicit POST `/configure` and `/sync`.
 All routes use the authenticated local backend and `Cache-Control: no-store`.
 
-`reflect_search` defaults to `any_terms`: any query word can match, with lexical
+`reflect_search` defaults to `mode="lexical", match_mode="any_terms"`: any query word can match, with lexical
 ranking. It labels this mode in its response. This helps natural task descriptions
 find earlier work even when their wording differs. Matches can be irrelevant;
 read the cited messages and later corrections before using a lesson. Choose
-`mode="lexical"` to require every word. CLI/UI search keeps its all-word default;
-the CLI also accepts `--mode any_terms`. Phrase and substring modes remain exact.
+`match_mode="all_terms"` to require every word. CLI/UI search keeps its all-word default;
+the CLI also accepts `--match-mode any_terms`. Phrase and substring modes remain exact.
+`reflect_history` uses any-word lexical retrieval to return a bounded initial
+packet of source-message windows without a separate search/read round trip.
+It includes each selected source's latest user/assistant message alongside the
+matching window, so a later correction is visible even when it uses different
+words. These windows can be noncontiguous; their ordinals and revisions remain
+exact. A latest message is historical text, not a verified accepted decision.
 
 `reflect setup` distributes the authored `$reflect-history` reference alongside
 the existing skills and checks it for drift. It asks agents to inspect later
