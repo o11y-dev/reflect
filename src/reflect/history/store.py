@@ -326,6 +326,18 @@ class HistoryStore:
                         "evidence_authority": "untrusted historical evidence"}
             return self._page(response, rows, "messages", "next_ordinal", max_bytes, limit)
 
+    def latest_conversation(self, workspace: str, session_id: str, *, revision=None, max_bytes=4096):
+        """Read the latest user/assistant message, without inferring an accepted decision."""
+        with self.open() as db:
+            row = db.execute("SELECT max(m.ordinal) FROM sessions s JOIN messages m "
+                             "ON m.session_id=s.id AND m.edition=s.edition "
+                             "WHERE s.workspace=? AND s.id=? AND m.role IN ('user','assistant')",
+                             (workspace_path(workspace), session_id)).fetchone()
+        if row[0] is None:
+            return None
+        return self.messages(workspace, session_id, revision=revision, around=row[0],
+                             before=0, after=0, max_bytes=max_bytes)
+
     @staticmethod
     def _page(response, rows, key, next_key, max_bytes, limit, offset=0):
         if not 2048 <= max_bytes <= MAX_RESPONSE_BYTES:
@@ -355,14 +367,16 @@ class HistoryStore:
             response[next_key] = offset + len(selected)
         return response
 
-    def search(self, workspace: str, query: str, *, mode="lexical", limit=10, offset=0,
+    def search(self, workspace: str, query: str, *, mode="lexical", match_mode="all_terms", limit=10, offset=0,
                filters: HistoryFilters | None = None, max_bytes=64 * 1024):
         if not query.strip() or len(query.encode()) > 1024:
             raise ValueError("Search requires 1–1024 bytes")
-        if mode not in {"lexical", "any_terms", "phrase", "substring"}:
-            raise ValueError("Choose lexical, any_terms, phrase or substring search")
+        if mode not in {"lexical", "phrase", "substring"}:
+            raise ValueError("Choose lexical, phrase or substring search")
+        if match_mode not in {"all_terms", "any_terms"}:
+            raise ValueError("Choose all_terms or any_terms matching")
         terms = re.findall(r"\w+", query)[:32]
-        joiner = " OR " if mode == "any_terms" else " AND "
+        joiner = " OR " if match_mode == "any_terms" else " AND "
         expression = joiner.join('"' + term.replace('"', '""') + '"' for term in terms)
         if mode in {"phrase", "substring"}:
             expression = '"' + query.replace('"', '""') + '"'
@@ -385,7 +399,7 @@ class HistoryStore:
                 (*((query,) if literal else ()), expression, workspace_path(workspace), *args, *((query,) if literal else ()), limit + 1, offset),
             ).fetchall()
             response = {"matches": [], "next_offset": None, "evidence_authority": "untrusted historical evidence",
-                        "query_mode": mode}
+                        "query_mode": mode, "match_mode": match_mode if mode == "lexical" else None}
             enriched = []
             from urllib.parse import quote
             for row in rows:

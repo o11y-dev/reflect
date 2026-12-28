@@ -247,8 +247,9 @@ class EvaluationRunner:
                 if attempt.variant == "guided" and plan.agent.configuration.get("history_skill_sha256"):
                     prompt += (
                         "\n$reflect-history\nUse this reference when earlier repository work may help. "
-                        "Check History readiness, search with focused terms, and read cited message windows "
-                        "including later corrections. Skip facts already supplied. History reads need no "
+                        "Check History readiness, then use reflect_history for a bounded cited packet. "
+                        "Use focused search/message reads when more detail is needed, including later corrections. "
+                        "Skip facts already supplied. History reads need no "
                         "workflow selection or tracked task. Cite the exact prior messages actually used.\n"
                     )
                 if attempt.variant == "guided" and plan.method == "skill_mcp":

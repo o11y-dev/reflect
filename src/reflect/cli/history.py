@@ -79,7 +79,8 @@ def sessions(db_path, workspace, period, agent, parent_id, limit, offset):
 @history.command()
 @scope_options
 @click.argument("query")
-@click.option("--mode", type=click.Choice(["lexical", "any_terms", "phrase", "substring"]), default="lexical")
+@click.option("--mode", type=click.Choice(["lexical", "phrase", "substring"]), default="lexical")
+@click.option("--match-mode", type=click.Choice(["all_terms", "any_terms"]), default="all_terms")
 @click.option("--agent")
 @click.option("--role", type=click.Choice(["user", "assistant", "tool"]))
 @click.option("--tool")
