@@ -359,10 +359,11 @@ class HistoryStore:
                filters: HistoryFilters | None = None, max_bytes=64 * 1024):
         if not query.strip() or len(query.encode()) > 1024:
             raise ValueError("Search requires 1–1024 bytes")
-        if mode not in {"lexical", "phrase", "substring"}:
-            raise ValueError("Choose lexical, phrase or substring search")
+        if mode not in {"lexical", "any_terms", "phrase", "substring"}:
+            raise ValueError("Choose lexical, any_terms, phrase or substring search")
         terms = re.findall(r"\w+", query)[:32]
-        expression = " AND ".join('"' + term.replace('"', '""') + '"' for term in terms)
+        joiner = " OR " if mode == "any_terms" else " AND "
+        expression = joiner.join('"' + term.replace('"', '""') + '"' for term in terms)
         if mode in {"phrase", "substring"}:
             expression = '"' + query.replace('"', '""') + '"'
         if mode == "substring" and len(query) < 3:
@@ -383,7 +384,8 @@ class HistoryStore:
                 " ORDER BY rank,s.updated_at DESC,m.ordinal LIMIT ? OFFSET ?",
                 (*((query,) if literal else ()), expression, workspace_path(workspace), *args, *((query,) if literal else ()), limit + 1, offset),
             ).fetchall()
-            response = {"matches": [], "next_offset": None, "evidence_authority": "untrusted historical evidence"}
+            response = {"matches": [], "next_offset": None, "evidence_authority": "untrusted historical evidence",
+                        "query_mode": mode}
             enriched = []
             from urllib.parse import quote
             for row in rows:

@@ -76,6 +76,24 @@ def test_redaction_and_tools_are_separate_opt_ins(history, tmp_path):
         assert forbidden not in serialized
 
 
+def test_any_word_query_preserves_scope_role_and_exact_search(history, tmp_path):
+    src, outside = source(tmp_path), source(tmp_path, "outside", tmp_path / "outside")
+    for item in (src, outside):
+        history.configure(item.workspace, include_content=True)
+        history.publish(item, [HistoryMessage(0, "assistant", "HTTPX metric recording must survive span sampling"),
+                               HistoryMessage(1, "user", "HTTPX timeout")],
+                        epoch=history.policy(item.workspace).epoch, checkpoint={})
+    from reflect.history.models import HistoryFilters
+
+    query = "HTTPX timeout connection exception duration histograms failed requests"
+    assert not history.search(src.workspace, query)["matches"]
+    page = history.search(src.workspace, query, mode="any_terms", filters=HistoryFilters(role="assistant"))
+    assert page["query_mode"] == "any_terms"
+    assert [(m["session_id"], m["ordinal"]) for m in page["matches"]] == [(src.id, 0)]
+    assert page["matches"][0]["revision"] and page["matches"][0]["excerpt"]
+    assert not history.search(src.workspace, "unrelatedneedle", mode="any_terms")["matches"]
+
+
 def test_revocation_purges_search_and_rejects_inflight_publish(history, tmp_path):
     src = source(tmp_path)
     history.configure(src.workspace, include_content=True, include_tools=True)

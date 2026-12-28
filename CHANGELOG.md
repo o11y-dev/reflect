@@ -144,6 +144,8 @@
 
 ### Fixed
 
+- Default agent-facing History search to explicitly labelled any-word lexical retrieval, while preserving all-word, phrase and substring search. Sentence-length queries no longer require every word to occur in one historical message; workspace consent and source citations remain enforced.
+
 - Include the bundled History reference in guided Codex evaluation workspaces before protecting inputs, and require the configured MCP server. Advertise the same retrieval procedure in the main reference and MCP instructions. Keep source-message retrieval evidence separate from search hits and reported application.
 
 - Read exact Codex response usage after an interrupted generation instead of billing stale previous-response counters. Preserve provider response identities, repair retained recordings once, and keep legacy-only projections and other agent checkpoints intact.

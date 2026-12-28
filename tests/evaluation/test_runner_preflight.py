@@ -121,6 +121,9 @@ def saved_skill_comparison(approved, tmp_path, monkeypatch):
     (cycle / 'state.json').write_text(json.dumps({'stage': 'comparison_ready'}))
     agent = ExternalAgent([sys.executable], model='scripted-no-model')
     agent.spec.configuration = {'db_path': str(db), 'cycle_root': str(cycle), 'reasoning_effort': 'low'}
+    from reflect.evaluation.history import HistorySkillProfile
+
+    agent.spec.configuration['history_skill_sha256'] = HistorySkillProfile().sha256
     plan = EvaluationRunner(catalog).plan(['no-change'], agent, treatment=treatment, repository=spec, seed=0)
     assert plan.assignment_order[0].variant == 'baseline'
     store = EvaluationStore.create(tmp_path / 'comparison', plan)
