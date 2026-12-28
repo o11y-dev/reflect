@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "date": "2026-12-28",
+  "product_revision": "258001c0dba1e7c66c8f3f3a3e5672f51ac122cb",
+  "model": "gpt-5.4-mini-2026-03-17",
+  "reasoning": "low",
+  "native_model_priced_usd": 0.6844428,
+  "source_acquisition_priced_usd": 0.2861382,
+  "combined_priced_usd": 0.970581,
+  "new_model_responses": 172,
+  "input_count_requests": 179,
+  "canonical_usage_parity": true,
+  "all_real_scopes_closed": true,
+  "zero_usage_stop_records": 17,
+  "first_completed_repair_pair": {
+    "baseline_priced_usd": 0.13627335000000002,
+    "guided_priced_usd": 0.19856805,
+    "baseline_seconds": 108.5403321699996,
+    "guided_seconds": 131.82488548099718,
+    "extra_cost_percent": 45.713046608159246,
+    "extra_time_percent": 21.45244338715355,
+    "both_independently_correct": true,
+    "history_source_read": false,
+    "interpretation": "Failed History delivery; no reuse benefit established"
+  },
+  "final_history_audit": {
+    "latest_verified_source_retrieved": true,
+    "source_use_reported_with_exact_citation": true,
+    "independent_matrix_passed": 96,
+    "independent_matrix_total": 96,
+    "upstream_summary": [
+      "182 passed, 2 skipped, 88 subtests passed in 8.34s"
+    ],
+    "valid_change_review": {
+      "verdict": "approve",
+      "findings": []
+    },
+    "protected_files_unchanged": true,
+    "native_review_eventually_completed": true,
+    "source_ordinal": 154,
+    "audit_and_completion_priced_usd": 0.0298557
+  },
+  "engineering_savings_proven": false,
+  "limitations": [
+    "One completed initial pair; the final retrieval flow has a source-use/control audit, not a completed repair savings pair",
+    "All intermediate negative, incomplete and budget-stopped trials remain charged and retained",
+    "Source quotation supports reported use, not causal attribution of a prevented defect or saved time",
+    "Frozen provider token quote, not an invoice; supervisor billing and preparation/implementation time unavailable",
+    "Optional HTTPX2 not installed; no statistical or amortized ROI claim"
+  ],
+  "phases": {
+    "measured": [
+      {
+        "name": "target-repair",
+        "variant": "baseline",
+        "accepted": true,
+        "model_responses": 31,
+        "cost_usd": 0.13627335000000002,
+        "elapsed_seconds": 108.5403321699996
+      },
+      {
+        "name": "target-repair",
+        "variant": "guided",
+        "accepted": true,
+        "model_responses": 45,
+        "cost_usd": 0.19856805,
+        "elapsed_seconds": 131.82488548099718
+      },
+      {
+        "name": "valid-control",
+        "variant": "guided",
+        "accepted": false,
+        "model_responses": 10,
+        "cost_usd": 0.0293337,
+        "elapsed_seconds": 48.182564745999116
+      },
+      {
+        "name": "valid-control",
+        "variant": "baseline",
+        "accepted": false,
+        "model_responses": 0,
+        "cost_usd": 0,
+        "elapsed_seconds": 22.213058010998793
+      }
+    ],
+    "activated-measured": [
+      {
+        "name": "target-repair",
+        "variant": "baseline",
+        "accepted": false,
+        "model_responses": 42,
+        "cost_usd": 0.20163135000000001,
+        "elapsed_seconds": 115.3784360699974
+      },
+      {
+        "name": "target-repair",
+        "variant": "guided",
+        "accepted": false,
+        "model_responses": 14,
+        "cost_usd": 0.0417234,
+        "elapsed_seconds": 48.540554924999014
+      },
+      {
+        "name": "valid-control",
+        "variant": "guided",
+        "accepted": false,
+        "model_responses": 0,
+        "cost_usd": 0,
+        "elapsed_seconds": 18.810929878000024
+      },
+      {
+        "name": "valid-control",
+        "variant": "baseline",
+        "accepted": false,
+        "model_responses": 0,
+        "cost_usd": 0,
+        "elapsed_seconds": 18.285938797998824
+      }
+    ],
+    "anyterms-controls": [
+      {
+        "name": "valid-control",
+        "variant": "guided",
+        "accepted": true,
+        "model_responses": 17,
+        "cost_usd": 0.04136775,
+        "elapsed_seconds": 56.3773381050014
+      },
+      {
+        "name": "valid-control",
+        "variant": "baseline",
+        "accepted": false,
+        "model_responses": 2,
+        "cost_usd": 0.0056895,
+        "elapsed_seconds": 21.619414082997537
+      }
+    ],
+    "final-audit": [],
+    "audit-completion": []
+  }
+}

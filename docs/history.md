@@ -166,5 +166,9 @@ Search snippets and final claims do not establish a source read. Applying the
 lesson and passing independent checks are separate requirements for evaluating
 value; count retrieval, failed attempts and setup in the comparison.
 
+The [OpenTelemetry native audit](otel-history-evaluation.md) verifies exact source
+retrieval and reported use with passing independent checks. It does not establish
+engineering savings; its earlier negative and incomplete comparisons remain recorded.
+
 Backend API 15 updates the bundled UI, CLI and MCP together. Restart an older
 daemon after upgrading.
