@@ -1,6 +1,6 @@
 ---
 name: reflect-history
-description: Use when an engineer needs a previous implementation, past repository decision, earlier correction, recurring problem, or missing context from local coding-agent sessions.
+description: Consult relevant earlier repository work proactively during repairs, repeated investigations, and decisions that may depend on previous coding-agent sessions.
 ---
 
 # Reflect History
@@ -9,18 +9,26 @@ Recover source-backed conversation evidence in the current repository. History
 is local retrieval and works independently of analytics. It does not select a
 workflow, start a task, certify a decision, or measure savings.
 
+For repository repairs, check whether an earlier investigation can save repeated
+work. Skip retrieval when the current conversation already supplies that evidence.
+Current repository files establish current behavior; history explains prior work.
+
 1. Call `reflect_history_status` with the current workspace. If content is not
    enabled or coverage is incomplete, state the gap. Content consent belongs to
    the user; do not enable it, broaden scope, or run setup on their behalf.
 2. Use `reflect_search` for up to ten matches, using distinctive terms already
    present in the request. Default lexical search requires every word. Phrase
    mode keeps word order; literal substring mode requires at least three characters.
+   Start with a few distinctive terms. If an overly specific query finds nothing,
+   shorten or rephrase it within the same workspace before concluding evidence is
+   absent. Prefer assistant/user messages for decisions; use tool excerpts when needed.
 3. Read `reflect_messages` around the strongest matches from two to five
    sessions when available. Pass each returned session ID, revision and ordinal.
    A stale revision requires a fresh search, not reuse of old positions.
 4. Inspect later messages for corrections or rejection. Distinguish a proposal,
    an agent's completion claim and the user's accepted decision. Missing evidence
    stays unknown. Skip facts already supplied in the current context.
+   Read through the latest relevant resolution before relying on an earlier proposal.
 5. Answer with the useful finding, original message citations and any gap.
    Cite the source session, revision, ordinal range and returned dashboard link.
    Prefer a short quotation over an unsupported historical summary.

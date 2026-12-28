@@ -144,6 +144,8 @@
 
 ### Fixed
 
+- Include the bundled History reference in guided Codex evaluation workspaces before protecting inputs, and require the configured MCP server. Keep source-message retrieval evidence separate from search hits and reported application.
+
 - Read exact Codex response usage after an interrupted generation instead of billing stale previous-response counters. Preserve provider response identities, repair retained recordings once, and keep legacy-only projections and other agent checkpoints intact.
 
 - Prefer exact structured task receipts when linking reported outcomes to observed execution units. Revisit previously unlinked reports without replaying ingestion.

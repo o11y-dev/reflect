@@ -24,6 +24,9 @@ from reflect.task_runs import MCPTaskOutcome
 
 SERVER_INSTRUCTIONS = """
 Reflect provides local telemetry evidence, reviewed workflows, scoped context, and exact usage.
+At the start of a repository repair, use the reflect-history reference to check whether
+approved earlier investigations can help before repeating that work. Skip facts already
+supplied in the current conversation. A lookup is useful evidence, not proof of correctness.
 For past implementations, decisions or missing historical context, inspect reflect_history_status
 for the current workspace, then reflect_search and revision-bound reflect_messages. Inspect later
 corrections and cite original ordinals. History tools never start a task or require a model call.
