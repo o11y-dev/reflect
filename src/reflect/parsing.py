@@ -946,6 +946,7 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
     last_ts = 0
     active_tools: dict[str, dict] = {}
     cumulative_usage: dict | None = None
+    response_usage_ids: set[str] = set()
     service_tier = ""
 
     for index, record in enumerate(_load_json_lines(file_path)):
@@ -1086,12 +1087,25 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
                     trace_id,
                     f"{index}:function_call_output:{call_id}",
                 )
-        elif record_type == "event_msg" and payload.get("type") == "token_count":
-            info = payload.get("info") or {}
-            total = info.get("total_token_usage")
-            if isinstance(total, dict) and total == cumulative_usage:
+        elif record_type == "token_usage_record" or (record_type == "event_msg" and payload.get("type") == "token_count"):
+            # Codex can update the thread counter while leaving last_token_usage
+            # stale after an interrupted response. The response record is exact.
+            response_record = record_type == "token_usage_record"
+            if response_record:
+                response_id = payload.get("response_id")
+                if not isinstance(response_id, str) or not response_id or response_id in response_usage_ids:
+                    continue
+                info = {"last_token_usage": payload.get("usage")}
+                total = payload.get("thread_token_usage")
+            else:
+                response_id = payload.get("response_id")
+                info = payload.get("info") or {}
+                total = info.get("total_token_usage")
+            if not response_record and isinstance(total, dict) and total == cumulative_usage:
                 continue
             usage_attrs = _usage_attrs_from_token_count(info)
+            if response_record and not usage_attrs:
+                continue
             grain = "request"
             if not usage_attrs and isinstance(total, dict):
                 grain = "session" if cumulative_usage is None else "interval"
@@ -1113,6 +1127,8 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
                 cumulative_usage = total
             if not usage_attrs:
                 continue
+            if response_record:
+                response_usage_ids.add(response_id)
             usage_base = dict(base_attrs)
             if grain == "request" and service_tier:
                 usage_base["gen_ai.request.service_tier"] = service_tier
@@ -1130,12 +1146,13 @@ def _iter_codex_session_spans(file_path: Path) -> Iterable[dict]:
                     "reflect.usage.grain": grain,
                     "reflect.usage.input_semantics": "uncached",
                     "reflect.usage.time_provenance": "unknown_interval" if grain == "session" else "observed",
-                    "gen_ai.request.id": payload.get("request_id") or f"{trace_id}:{index}:usage",
-                    **({"gen_ai.response.id": payload["response_id"]} if payload.get("response_id") else {}),
+                    **({"reflect.usage.native_record_type": "token_usage_record"} if response_record else {}),
+                    "gen_ai.request.id": payload.get("request_id") or (response_id if response_record else f"{trace_id}:{index}:usage"),
+                    **({"gen_ai.response.id": response_id} if response_id else {}),
                     **usage_attrs,
                 },
                 trace_id,
-                f"{index}:token_count",
+                f"response_usage:{response_id}" if response_record else f"{index}:token_count",
             )
 
     if first_ts:

@@ -144,6 +144,8 @@
 
 ### Fixed
 
+- Read exact Codex response usage after an interrupted generation instead of billing stale previous-response counters. Preserve provider response identities, repair retained recordings once, and keep legacy-only projections and other agent checkpoints intact.
+
 - Prefer exact structured task receipts when linking reported outcomes to observed execution units. Revisit previously unlinked reports without replaying ingestion.
 
 - Preserve unchanged events during the Codex file-change decoder upgrade. Report completed files across native providers and processed event counts during long normalization runs. Skip redundant step tracking when a phase already requires the full session.
