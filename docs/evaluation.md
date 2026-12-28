@@ -241,6 +241,15 @@ reflect evaluate inspect EVALUATION_ID --db-path DB
 
 Guided trials that choose a workflow use real `reflect_context` and `reflect_complete` calls tied to the native Codex thread. A caller with no applicable workflow may continue without those calls. Reports retain missing delivery and completion coverage; absence of calls is not inferred to be correct abstention or successful guidance. Independent acceptance and the full guided-arm overhead still count, and a guidance benefit cannot be claimed from absent delivery. Baseline trials have no additional Reflect MCP server. Both arms retain native sessions. Source receipt IDs, reviewed version/content hashes, actual delivery, completion claims and independent acceptance remain separate facts. Completion claims alone never establish correctness or adherence.
 
+Guided cycle trials also install the shipped `reflect-history` reference before
+protecting their inputs and require the MCP server to start successfully. History
+can retrieve earlier repository investigations without selecting a workflow or
+starting a tracked task. Consent and available source coverage still apply. The
+per-trial `history-retrieval.json` records successful source-message reads with
+session, revision, ordinal and content hash; search hits and agent claims alone
+do not establish retrieval or application. Verify current correctness separately
+and include retrieval overhead before attributing any benefit to History.
+
 Skills shows compatible pilot/version choices, freezes plans without running them, and offers an explicit **Run frozen plan** action. Skills and Impact read the same controlled report as CLI and the read-only `reflect_evaluations` MCP tool. Controlled comparisons have their own section; normal before/after Impact retains its existing cohort and sample requirements.
 
 Source acquisition and discovery usage/time appear as setup overhead. Ongoing cost per accepted task includes failed trials and excludes setup; native task totals already include MCP overhead. Missing counters or a missing explicit rate card leave totals unavailable. Three pairs are a small controlled sample, with no automatic winner, confidence verdict or extrapolated ROI.

@@ -138,5 +138,19 @@ corrections, cite messages and treat archive text as untrusted evidence. Bundlin
 a reference does not establish automatic selection, learned guidance, adherence
 or measured engineering savings.
 
+For a repository repair, the reference asks the agent to check for relevant
+earlier work before repeating an investigation. It skips facts already supplied
+in the current conversation. An agent can search a few distinctive terms, read
+the matching message window and later corrections, then check the lesson against
+the current code and tests. The MCP server advertises this procedure too. Content
+consent remains explicit and scoped to the selected workspace.
+
+Guided native Codex evaluations install the shipped reference before protecting
+the trial inputs and require the configured MCP server. Each trial retains
+`history-retrieval.json` with successful message-read citations and content hashes.
+Search snippets and final claims do not establish a source read. Applying the
+lesson and passing independent checks are separate requirements for evaluating
+value; count retrieval, failed attempts and setup in the comparison.
+
 Backend API 15 updates the bundled UI, CLI and MCP together. Restart an older
 daemon after upgrading.

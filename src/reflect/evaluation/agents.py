@@ -72,6 +72,9 @@ class ExternalAgent:
     ) -> list[str]:
         return list(self.spec.command)
 
+    def prepare(self, workspace: Path, *, assignment=None) -> None:
+        """Prepare provider-owned inputs before the runner protects its snapshot."""
+
 
 class CodexAgent(ExternalAgent):
     def __init__(self, model: str, *, executable: str = "codex", authentication: str | None = None,
@@ -158,6 +161,10 @@ class CycleCodexAgent(CodexAgent):
             "evaluation_id": evaluation_id,
             "reasoning_effort": reasoning_effort,
         })
+        from reflect.evaluation.history import HistorySkillProfile
+
+        self.history_profile = HistorySkillProfile()
+        self.spec.configuration["history_skill_sha256"] = self.history_profile.sha256
         self.spec.isolation = [
             "fresh_session",
             "retained_native_session",
@@ -167,11 +174,18 @@ class CycleCodexAgent(CodexAgent):
             "scoped_reflect_mcp",
         ]
 
+    def prepare(self, workspace: Path, *, assignment=None) -> None:
+        if assignment is not None and assignment.variant == "guided":
+            self.history_profile.prepare(
+                workspace, expected_sha256=self.spec.configuration["history_skill_sha256"],
+            )
+
     def command(
         self, workspace: Path, scenario: Scenario, *, assignment=None, directory=None
     ) -> list[str]:
         if assignment is None:
             raise ValueError("A cycle command requires its frozen assignment")
+        self.prepare(workspace, assignment=assignment)
         command = list(self.spec.command)
         if assignment.variant == "guided":
             env = {
@@ -183,6 +197,8 @@ class CycleCodexAgent(CodexAgent):
             settings = [
                 f"mcp_servers.reflect.command={json.dumps(sys.executable)}",
                 'mcp_servers.reflect.args=["-m","reflect.mcp"]',
+                'mcp_servers.reflect.required=true',
+                'features.mcp_lazy_stdio_startup=false',
                 *(
                     f"mcp_servers.reflect.env.{key}={json.dumps(value)}"
                     for key, value in env.items()

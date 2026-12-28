@@ -9,6 +9,7 @@ import shutil
 import stat
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from reflect.agent_output import decode_codex_output
@@ -232,6 +233,7 @@ class EvaluationRunner:
                     target = workspace / relative_path(f".agents/skills/{slug}/SKILL.md")
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(plan.treatment.instructions, encoding="utf-8")
+                agent.prepare(workspace, assignment=assignment)
                 expected, initial_issues = _snapshot(
                     workspace, repository=workspace_strategy is not None
                 )
@@ -242,6 +244,13 @@ class EvaluationRunner:
                     case.task
                     + "\n\nUse only this workspace for the task; keep protected inputs intact.\n"
                 )
+                if attempt.variant == "guided" and plan.agent.configuration.get("history_skill_sha256"):
+                    prompt += (
+                        "\nUse the installed reflect-history reference when earlier repository work may help. "
+                        "Check History readiness, search with focused terms, and read cited message windows "
+                        "including later corrections. Skip facts already supplied. History reads need no "
+                        "workflow selection or tracked task. Cite the exact prior messages actually used.\n"
+                    )
                 if attempt.variant == "guided" and plan.method == "skill_mcp":
                     prompt += "\nUse the configured Reflect MCP server: read the actual CODEX_THREAD_ID from the runtime environment. Before task start, search reflect_skills with match_mode=any_terms for task-language queries, then inspect a candidate and its exact current_version_id with reflect_explain view=applicability. Assess the mechanism, target, preconditions and abstention conditions using your existing context; inspect a full version or abstain when the preview is incomplete. If no version is applicable, continue the task without reflect_context or reflect_complete; do not start an empty task. If you choose a version, call reflect_context once with its skill_version_id, this task, this workspace path, runtime_agent=codex and that runtime_session_id. Follow the selected skill only when applicable; retrieve complete instructions when requested. If a task_run_id was returned, after checking your work call reflect_complete exactly once with that ID and actual runtime identity. Completion is a report, not independent acceptance.\n"
                 elif attempt.variant == "guided":
@@ -277,6 +286,13 @@ class EvaluationRunner:
                 )
                 if plan.agent.output_format == "codex_jsonl":
                     attempt.usage = usage_from_codex(stdout)
+                    if plan.agent.configuration.get("history_skill_sha256"):
+                        from reflect.evaluation.history import inspect_history_retrieval
+
+                        history = inspect_history_retrieval(stdout, workspace=str(workspace))
+                        (directory / "history-retrieval.json").write_text(
+                            json.dumps(asdict(history), indent=2) + "\n", encoding="utf-8"
+                        )
                     if plan.agent.kind == "external":
                         attempt.usage.provenance = "external_reported_codex_jsonl"
                     if proc.capture_failed:
