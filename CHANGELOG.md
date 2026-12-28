@@ -16,6 +16,8 @@
 
 ### Added
 
+- Introduce Reflect Agents with an opt-in Review Agent for Codex, Claude Code and Cursor, one-shot agent reminders, session assistance reports and a fresh stdio probe via `reflect doctor mcp`.
+
 - Add a local review-history diagnostic for comparing reference reuse and checking current repository knowledge without model calls.
 
 - Filter Sessions and Explore by a recorded project, with full-root choices, explicit unassigned sessions, shared usage/tool scope and persistent URLs. Backend API 16 requires restarting older backends so project filters cannot be silently ignored.
@@ -141,6 +143,8 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Prefer exact structured task receipts when linking reported outcomes to observed execution units. Revisit previously unlinked reports without replaying ingestion.
 
 - Preserve unchanged events during the Codex file-change decoder upgrade. Report completed files across native providers and processed event counts during long normalization runs. Skip redundant step tracking when a phase already requires the full session.
 

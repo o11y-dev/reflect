@@ -227,7 +227,7 @@ def test_populated_initial_schema_upgrades_without_replay(history, tmp_path):
     assert page['messages'][0]['timestamp'] is None
     assert history.search(str(tmp_path), 'Saved')['matches']
     with history.open() as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 4
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 5
         assert db.execute('SELECT indexed_at FROM messages').fetchone()[0]
         assert json.loads(db.execute('SELECT checkpoint FROM sources').fetchone()[0]) == {'complete': True}
 

@@ -64,6 +64,7 @@ class AgentCapability:
     recommendation: str
     aliases: tuple[str, ...] = ()
     hook_agent: str | None = None
+    agent_hooks: Literal["prompt_stop", "stop_only"] | None = None
     skill_cli: str | None = None
     skill_cli_flags: tuple[str, ...] = ()
     skill_cli_output: Literal['plain', 'codex_jsonl', 'cursor_jsonl'] = 'plain'
@@ -95,6 +96,7 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         telemetry_path="Native OTel + hooks + native sessions",
         recommendation="Use native OTel and hooks; Reflect also reads Claude transcripts for conversation detail.",
         hook_agent="claude",
+        agent_hooks="prompt_stop",
         skill_cli="claude",
         skill_cli_flags=("--print",),
         mcp=MCPClientCapability(
@@ -129,6 +131,7 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         telemetry_path="Session/log adapters + optional hooks",
         recommendation="Use native session and log adapters for desktop; hooks cover supported CLI launches.",
         hook_agent="cursor",
+        agent_hooks="stop_only",
         skill_cli="cursor-agent",
         skill_cli_flags=("--print", "--trust", "--mode", "ask", "--sandbox", "enabled",
                          "--output-format", "stream-json"),
@@ -227,6 +230,7 @@ AGENT_CAPABILITIES: tuple[AgentCapability, ...] = (
         telemetry_path="Native OTel + native sessions",
         recommendation="Use native Codex OTel; Reflect reads Codex rollouts for conversations, tool calls, MCP, context, and memory evidence.",
         hook_agent="codex",
+        agent_hooks="prompt_stop",
         skill_cli="codex",
         skill_cli_flags=("exec", "--json"),
         skill_cli_output='codex_jsonl',

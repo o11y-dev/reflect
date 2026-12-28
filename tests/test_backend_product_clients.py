@@ -986,3 +986,99 @@ def test_comparison_mcp_tools_are_read_only():
     for name in ('reflect_compare','reflect_comparison_options','reflect_diagnostics'):
         assert tools[name].annotations.readOnlyHint is True
         assert tools[name].annotations.destructiveHint is False
+
+
+@pytest.mark.parametrize('agent', ['claude', 'codex', 'cursor'])
+def test_background_agents_round_trip(product_backend, tmp_path, agent):
+    from reflect.backend_runtime import _execute_job
+    from reflect.history.models import HistoryMessage, HistorySource
+    from reflect.mcp import reflect_complete, reflect_context
+
+    db, runner, client = product_backend
+    root = str(tmp_path)
+    store = runner.history.store
+    policy = store.configure(root, include_content=True)
+    source = HistorySource('codex', 'prior', tmp_path / 'prior.jsonl', root)
+    store.publish(source, [HistoryMessage(0, 'assistant', 'private message')], epoch=policy.epoch, checkpoint={})
+    revision = store.messages(root, source.id)['revision']
+
+    def send(resource, **kwargs):
+        return asyncio.run(client.request('POST', '/api/history/agents/' + resource,
+                           body={'workspace': root, **kwargs}, params={'enabled': True}))
+
+    question = 'Review MR org/service!42'
+    identity = {'session_id': 'current', 'agent': agent}
+    assert not send('lookup', targets={'review': 'org/service'}, **identity)['matched']
+    send('configure')
+    send('review', session_id=source.id, revision=revision, ordinal=0, target='org/service',
+         summary='Check staged rollout. token=private')
+    assert send('lookup', targets={'review': 'org/service'}, **identity)['matched']
+    assert not send('lookup', targets={'review': 'org/service-other'}, **identity)['matched']
+    result = asyncio.run(reflect_context(question, path=root, runtime_session_id='current',
+                                         runtime_agent=agent, background_agent='review'))
+    task = result['task_run_id']
+    decision = result['background_agent']['decision']
+    assert decision['session_id'] == source.id and decision['ordinal'] == 0
+    assert 'private' not in str(result['background_agent'])
+    if agent == 'codex':
+        def start_worker(actor):
+            return asyncio.run(reflect_context(question, path=root, runtime_session_id='current',
+                runtime_agent=agent, background_agent='review', runtime_agent_id=actor))['task_run_id']
+
+        second = start_worker('worker-b')
+        assert not send('stop', actor='worker-c', **identity)['task_id']
+        assert send('stop', actor='worker-b', **identity)['task_id'] == second
+        assert not send('stop', actor='worker-b', **identity)['task_id']
+        start_worker('worker-a')
+        start_worker('worker-a')
+        assert not send('stop', actor='worker-a', **identity)['task_id']
+    assert send('stop', **identity)['task_id'] == task
+    assert send('stop', **identity)['task_id'] is None
+    asyncio.run(reflect_complete(task, outcome='success', verification_passed=True, disposition='used'))
+    job = runner.jobs.queued()
+    runner.jobs.claim(job.job_id, owner='projector')
+    _execute_job(db, runner.jobs.path, job.job_id, 'projector')
+    assert runner.jobs.get(job.job_id).state == 'succeeded', runner.jobs.get(job.job_id).error
+
+    def records(workspace):
+        return asyncio.run(client.request('GET', '/api/history/agents/session',
+                                          params={'session_id': 'current', 'workspace': workspace}))
+
+    assert not records(str(tmp_path / 'other'))['items']
+
+    def report():
+        data = records(root)
+        return next(item for item in data['items'] if item['task_run_id'] == task)
+
+    assert report()['disposition'] == 'used'
+    assert report()['observed_check'] == 'no linked unit'
+    assert report()['decision']['revision'] == revision
+    store.configure(root, include_content=False)
+    assert not send('lookup', targets={'review': 'org/service'}, **identity)['matched']
+    assert not report()['offered']
+
+
+def test_agents_status_uses_existing_intent_budget(product_backend, tmp_path):
+    from reflect.enrichment import Enrichment, ProjectPolicy, now
+
+    db, runner, client = product_backend
+    store = Enrichment(db)
+    root = str(tmp_path)
+    store.configure(ProjectPolicy(project_root=root, agent='codex', model='example', daily_budget=2, pilot_days=7))
+    with store.open() as conn:
+        conn.executemany("INSERT INTO calls VALUES(?,?,?,?,NULL)", [
+            (root, now()[:10], 'a', 'complete'), (root, now()[:10], 'b', 'failed'),
+            ('elsewhere', now()[:10], 'c', 'complete')])
+
+    def status():
+        return asyncio.run(client.request('GET', '/api/history/agents/status', params={'workspace': root}))['agents']
+
+    agents = status()
+    assert agents['intent']['runner'] == 'codex'
+    assert agents['intent']['remaining_today'] == 0
+    assert agents['intent']['attempts_by_status'] == {'complete': 1, 'failed': 1}
+    assert not agents['review']['enabled']
+    with store.open() as conn:
+        conn.execute("UPDATE projects SET enabled_at='2000-01-01T00:00:00+00:00'")
+    assert not status()['intent']['enabled']
+    assert runner.jobs.queued(agent=True) is None

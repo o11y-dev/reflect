@@ -16,6 +16,7 @@ from reflect.store.migrate import load_migrations, migrate
 from reflect.store.normalize import normalize_pending_raw_events
 from reflect.store.sqlite import connect_sqlite
 from reflect.store.workspaces import WorkspaceIdentity, WorkspaceStore
+from tests.schema_contract import LATEST_SCHEMA_VERSION
 
 NOW = "2026-12-01T10:00:00+00:00"
 
@@ -54,7 +55,7 @@ def test_upgrade_repairs_assigned_sessions_once_without_touching_intake_or_raw_e
         raw = conn.execute("SELECT * FROM raw_events").fetchall()
         steps = conn.execute("SELECT id,raw_attrs_json FROM steps ORDER BY id").fetchall()
         checkpoints = conn.execute("SELECT * FROM source_ingestion_state").fetchall()
-        assert migrate(conn) == [75]
+        assert migrate(conn) == list(range(75, LATEST_SCHEMA_VERSION + 1))
         changed = set()
         assert normalize_pending_raw_events(conn, batch_size=2, changed_session_ids=changed) == {
             "processed": 0, "failed": 0, "skipped": 0,
@@ -77,7 +78,7 @@ def test_upgrade_repairs_assigned_sessions_once_without_touching_intake_or_raw_e
 def test_interrupted_repair_keeps_committed_batches_and_resumes_remaining_sessions(tmp_path):
     with closing(connect_sqlite(tmp_path / "store.db")) as conn:
         previous_store(conn, tmp_path)
-        assert migrate(conn) == [75]
+        assert migrate(conn) == list(range(75, LATEST_SCHEMA_VERSION + 1))
         batches = 0
 
         def interrupt(message):
@@ -131,7 +132,7 @@ def test_upgrade_corrects_a_stale_commit_repository_without_moving_its_primary_p
         conn.execute("""INSERT INTO evidence(id,step_id,session_id,kind,raw_json,created_at,updated_at)
             VALUES(?,'call2','z','vcs_operation',?,?,?)""", (eid, json.dumps(old), NOW, NOW))
         conn.commit()
-        assert migrate(conn) == [75]
+        assert migrate(conn) == list(range(75, LATEST_SCHEMA_VERSION + 1))
         normalize_pending_raw_events(conn)
         fixed = json.loads(conn.execute("SELECT raw_json FROM evidence WHERE id=?", (eid,)).fetchone()[0])
         assert fixed["repository"] == str(repo)

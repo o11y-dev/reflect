@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import httpx
-
-from reflect.jobs import Job, JobState
+if TYPE_CHECKING:
+    from reflect.jobs import Job
 
 API_VERSION = 16
 
@@ -39,6 +38,8 @@ class BackendClient:
 
     async def request(self, method: str, path: str, *, params: dict | None = None,
                       body: dict | None = None, idempotency_key: str | None = None) -> Any:
+        import httpx
+
         if not path.startswith('/api/') or '://' in path:
             raise ValueError('Only relative Reflect API resource paths are allowed')
         headers = {'Authorization': f'Bearer {self.endpoint.token}',
@@ -60,11 +61,15 @@ class BackendClient:
         return payload
 
     async def job(self, job_id: str) -> Job:
+        from reflect.jobs import Job
+
         if not job_id.startswith('job_') or not job_id[4:].isalnum():
             raise ValueError('Invalid job identifier')
         return Job.model_validate(await self.request('GET', f'/api/jobs/{job_id}'))
 
     async def wait(self, job_id: str, *, interval: float = 1.0) -> Job:
+        from reflect.jobs import JobState
+
         if interval <= 0:
             raise ValueError('Polling interval must be positive')
         while True:

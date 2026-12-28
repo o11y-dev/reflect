@@ -51,6 +51,7 @@ packages = [{ include = "reflect", from = "src" }]
 
 [project.scripts]
 reflect = "reflect.core:main"
+reflect-agent = "reflect.agent_hook:main"
 reflect-mcp = "reflect.mcp:main"
 otel-hook = "otel_hook:cli"
 

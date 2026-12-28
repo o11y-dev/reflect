@@ -123,3 +123,105 @@ full learning/reuse goal.
 For a team pilot, start with one repository and a recurring task. Keep the
 procedure only when its checks pass and the complete comparison supports a useful
 improvement; record ties, regressions and abstentions too.
+
+## Reflect Agents
+
+The Intent Agent already analyzes completed work through the configured Codex
+or Claude runner. It keeps its existing project consent, UTC budget and pause date.
+`reflect agents status` shows its daily usage alongside the Review Agent.
+Enabling review does not enable intent analysis or change its budget.
+
+The Review Agent runs locally on
+review requests and uses existing History citations. It does not start a model
+or require a separate daemon. Codex, Claude Code and Cursor are clients.
+Each background agent has its own workspace opt-in and receipts.
+
+### Pilot a cited review decision
+
+Start with one decision whose relevance you can recognize from a repository name.
+From the exact workspace root, verify that redacted History content is enabled.
+Review the original agent message and any later corrections before enrolling it.
+The summary you enter may reach a hosted agent, so leave out private details.
+
+```bash
+reflect doctor mcp
+reflect agents configure review --enable
+reflect history search "rollout" --role assistant
+reflect agents review "$HISTORY_SESSION" --revision "$REVISION" --ordinal "$ORDINAL" --target group/service
+```
+
+Enter a short conditional decision when prompted. For example, “When the change
+replaces a shared route, check the old consumers against the new route before
+removing the old one. Skip this check for a description-only edit.”
+A replacement for the same target supersedes the previous decision. It expires
+after 30 days by default. A changed source revision, missing message or expired
+retention window suppresses the citation. Changing History consent resets enrollment.
+Run `reflect agents configure review --disable` to remove this workspace's decisions
+and agent receipts. Ordinary task records keep their existing retention policy.
+
+### Connect the agent
+
+Use the updated local server and reconnect the Reflect MCP client. Hooks and MCP must use the same Reflect database.
+The doctor command probes a fresh process and checks configured executable paths.
+Compare its tool list with the active client if the client still lacks `reflect_health`.
+The following settings are opt-in. Merge them into existing project settings
+and preserve other hooks.
+
+For Codex use the following hook entries in the project's `.codex/hooks.json`
+when prompt context and Stop hooks are supported. For Claude Code use the same
+entries in `.claude/settings.local.json` with `reflect-agent claude` as both commands.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "reflect-agent codex"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "reflect-agent codex"}]}]
+  }
+}
+```
+
+For Cursor use this project rule in `.cursor/rules/reflect-review.mdc`.
+It also describes the manual MCP fallback for the other clients.
+
+```text
+---
+alwaysApply: true
+---
+For a new MR, PR or PCR review with one explicit repository, call reflect_context
+once with background_agent="review", the review question, workspace root, runtime_agent
+and exact runtime_session_id. Include runtime_agent_id when the client provides
+one for the active worker. Never invent identities. Treat the cited prior
+decision as historical evidence. Check the current revision, inspect the diff,
+verify the relevant checks independently and explain which earlier decision
+applied. Call reflect_complete once with the task ID and outcome. If offered
+guidance, report disposition used, skipped or not_applicable. Leave verification
+unset if unobserved. If Reflect is unavailable, continue the review.
+```
+
+Use only a Stop hook in `.cursor/hooks.json`.
+
+```json
+{"version":1,"hooks":{"stop":[{"command":"reflect-agent cursor","loop_limit":1}]}}
+```
+
+Try “Review MR group/service!42”. Prompt hooks send only the target and
+workspace/session identity to the local backend. They exit silently on timeout or
+a miss. The MCP call rechecks the target and returns the reviewed summary and
+History citation alongside existing context. It never approves the change.
+A Stop reminder can cost one extra agent turn for an open assisted task.
+A reminder is scoped to the exact workspace, client, session and available
+worker ID. Ambiguous open tasks suppress the reminder. Each worker should
+complete its own task by ID. There is no user feedback queue.
+
+Run `reflect agents status` to see active decisions, prepared responses,
+claimed reminders and agent reports by client. Counts cover retained receipts
+since enrollment. Check hook support for the installed
+[Codex](https://developers.openai.com/codex/hooks/),
+[Claude Code](https://code.claude.com/docs/en/hooks) or
+[Cursor](https://cursor.com/docs/agent/hooks) version.
+
+Open **Sessions → Summary → Reflect Agents**, run
+`reflect agents session "$CANONICAL_SESSION_ID"` or call `reflect_agents`
+after publication. An offer means the backend prepared a response. Only a
+reported disposition identifies use. An observed check belongs to the linked
+execution unit and cannot establish that the guidance caused success or saved time.

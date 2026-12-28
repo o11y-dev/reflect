@@ -7161,6 +7161,26 @@ class HistoryBrowser {
     this.detail.innerHTML = `<h2 class="sb-detail-title">${escHtml(this.title(page))}</h2><p class="history-meta">${escHtml(formatAgentLabel(page.agent))} · ${escHtml(page.availability)} · Revision ${escHtml(page.revision.slice(0, 8))}</p>${page.parent_id ? `<button type="button" class="ledger-button" data-history-parent="${escHtml(page.parent_id)}">Parent session</button>` : ''}<div class="history-tabs" role="tablist" aria-label="Session details">${tabs.map(tab => `<button class="ledger-button" type="button" role="tab" aria-selected="${tab === this.pane}" data-history-pane="${tab}">${tab[0].toUpperCase() + tab.slice(1)}</button>`).join('')}</div><section id="history-conversation" ${this.pane !== 'conversation' ? 'hidden' : ''}>${!this.status.policy.include_content ? '<p class="review-warning">Conversation indexing is off for this workspace. Enable redacted content in History settings to read it.</p>' : ''}${(page.messages || []).map(message => `<article class="history-message${Number(currentParams().get('history_ordinal')) === message.ordinal && currentParams().has('history_ordinal') ? ' is-match' : ''}" data-history-ordinal="${message.ordinal}"><header><strong>${escHtml(message.role === 'tool' ? message.tool_name || 'Tool' : message.role)}</strong><span>Message ${message.ordinal}</span><time>${escHtml(message.timestamp || 'Time not captured')}</time></header><pre>${this.highlight(message.content)}</pre>${message.truncated ? '<p class="history-meta">This message was truncated to the retrieval budget.</p>' : ''}</article>`).join('') || '<p class="history-meta">No indexed messages are available in this window.</p>'}<div class="history-paging"><button type="button" class="ledger-button" data-history-previous ${this.pageStarts.length ? '' : 'disabled'}>Previous messages</button><button type="button" class="ledger-button" data-history-next ${page.next_ordinal === null ? 'disabled' : ''}>Next messages</button><span class="history-meta">${page.messages.length} messages in this page</span></div></section><section id="history-analysis" ${this.pane === 'conversation' ? 'hidden' : ''}></section>`;
     if (this.pane !== 'conversation') this.renderAnalysis();
   }
+  async showBackgroundAgents(panel, sessionId) {
+    panel.textContent = 'Checking task receipts…';
+    try {
+      const result = await this.api('agents/session', {session_id:sessionId});
+      if (!panel.isConnected) return;
+      panel.innerHTML = result.items.map(item => {
+        const source = item.decision;
+        const link = source && new URLSearchParams({tab:'sessions', history_workspace:this.workspace,
+          history_session:source.session_id, history_revision:source.revision, history_ordinal:source.ordinal});
+        const citation = source ? `<a href="?${escHtml(link.toString())}">${escHtml(source.target)} · message ${source.ordinal}</a><p>${escHtml(source.summary)}</p>` :
+          item.offered ? 'Earlier decision no longer available' : 'No reviewed decision recorded';
+        const worker = item.worker ? ' · worker ' + item.worker : '';
+        const label = (item.background_agent ? item.background_agent + ' agent · ' : '') + (item.agent || 'Agent') + worker + ' · task ' + item.task_run_id.slice(-8);
+        return `<article class="history-analysis-item"><strong>${escHtml(label)}</strong>${citation}<p>Agent reported · ${escHtml(item.disposition)} · ${escHtml(item.reported_outcome)}</p><p>Observed check · ${escHtml(item.observed_check)}</p></article>`;
+      }).join('') || 'No published Reflect task receipts for this session.';
+      if (result.truncated) panel.append('Showing the latest 50 tasks.');
+    } catch {
+      panel.textContent = 'Task receipts unavailable. Reopen to retry.';
+    }
+  }
   renderAnalysis() {
     const target = document.getElementById('history-analysis');
     const data = this.analysis.get(`${this.selected}:${this.pane}`);
@@ -7170,6 +7190,10 @@ class HistoryBrowser {
     if (this.pane === 'summary') {
       const labels = {session_count:'Sessions', tool_call_count:'Tool calls', llm_call_count:'Model calls', input_tokens:'Input tokens', output_tokens:'Output tokens', failure_count:'Failures', estimated_cost_usd:'Estimated cost (USD)'};
       target.innerHTML = '<dl class="history-analysis-grid">' + Object.entries(labels).filter(([key]) => data[key] !== undefined && data[key] !== null).map(([key, label]) => `<div><dt>${label}</dt><dd>${escHtml(String(data[key]))}</dd></div>`).join('') + '</dl>';
+      target.insertAdjacentHTML('beforeend', '<details><summary>Reflect Agents</summary><div class="history-meta"></div></details>');
+      const details = target.querySelector('details');
+      const sessionId = this.page.canonical_session_id;
+      details.ontoggle = () => {if (details.open) this.showBackgroundAgents(details.lastElementChild, sessionId);};
     } else {
       const rows = this.pane === 'execution' ? data.invocations || [] : this.pane === 'changes' ? data.items || [] : data.events || [];
       target.innerHTML = rows.map(row => `<div class="history-analysis-item"><strong>${escHtml(row.tool_name || row.operation || row.type || 'Captured evidence')}</strong><span class="history-meta">${escHtml(row.path || row.status || row.state || '')}</span>${row.content || row.input || row.result ? `<p class="history-search-preview">${escHtml(String(row.content || row.input || row.result).slice(0, 2000))}</p>` : ''}</div>`).join('') || '<p class="history-meta">No captured evidence in this section.</p>';

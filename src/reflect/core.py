@@ -66,6 +66,8 @@ from reflect.agent_capabilities import (
     setup_agent_capabilities,
     skill_agent_capabilities,
 )
+from reflect.cli.agents import agents as background_agents
+from reflect.cli.agents import doctor_mcp
 from reflect.cli.backend import inspect_segment_preparation
 from reflect.cli.common import REFLECT_HOME, echo_json
 from reflect.cli.compare import compare as compare_commands
@@ -717,6 +719,7 @@ main.add_command(impact_command)
 main.add_command(intent)
 main.add_command(delivery)
 main.add_command(history_commands)
+main.add_command(background_agents)
 main.add_command(memory_commands)
 main.add_command(schema_commands)
 from reflect.cli.backend import jobs as jobs_commands
@@ -2591,6 +2594,9 @@ def doctor(ctx) -> None:
     """Inspect local reflect health, or run focused doctor checks."""
     if ctx.invoked_subcommand is None:
         _run_doctor()
+
+
+doctor.add_command(doctor_mcp)
 
 
 @doctor.command("sessions")

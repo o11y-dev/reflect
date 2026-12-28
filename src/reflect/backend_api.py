@@ -82,7 +82,7 @@ def install_backend(app, runner: BackendJobRunner, *, token: str, port: int) -> 
     @app.get('/api/backend')
     async def backend_identity():
         return {'api_version': API_VERSION, 'database': str(runner.db_path), 'instance_id': runner.owner,
-                'analytics_deferred': runner.analytics_deferred}
+                'analytics_deferred': runner.analytics_deferred, 'background_agents': True}
 
     @app.post('/api/backend/activate')
     async def activate_analytics():

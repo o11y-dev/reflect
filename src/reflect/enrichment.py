@@ -132,6 +132,28 @@ class Enrichment:
             raise ValueError("Configure the project first")
         return ProjectPolicy.model_validate_json(row[0]), row[1]
 
+    def intent_status(self, root: str) -> dict:
+        """Read only this project's scheduling policy and daily reservations."""
+        if not self.path.exists():
+            return {"enabled": False}
+        with self.open() as db:
+            row = db.execute("SELECT policy,enabled_at FROM projects WHERE root=?", (root,)).fetchone()
+            if not row:
+                return {"enabled": False}
+            policy = ProjectPolicy.model_validate_json(row[0])
+            counts = dict(db.execute(
+                "SELECT status,count(*) FROM calls WHERE root=? AND day=? GROUP BY status",
+                (root, now()[:10]),
+            ))
+        enabled = bool(policy.agent and policy.daily_budget and not policy.expired(row[1]))
+        return {
+            "enabled": enabled,
+            "runner": policy.agent, "stop_utc": policy.deadline(row[1]),
+            "daily_budget": policy.daily_budget, "calls_today": sum(counts.values()),
+            "remaining_today": max(0, policy.daily_budget - sum(counts.values())) if enabled else 0,
+            "attempts_by_status": counts,
+        }
+
     def schedule(self, jobs):
         if not self.path.exists():
             return
