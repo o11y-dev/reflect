@@ -78,6 +78,7 @@ def test_redaction_and_tools_are_separate_opt_ins(history, tmp_path):
 
 def test_any_word_query_preserves_scope_role_and_exact_search(history, tmp_path):
     src, outside = source(tmp_path), source(tmp_path, "outside", tmp_path / "outside")
+    Path(outside.workspace).mkdir()
     for item in (src, outside):
         history.configure(item.workspace, include_content=True)
         history.publish(item, [HistoryMessage(0, "assistant", "HTTPX metric recording must survive span sampling"),
