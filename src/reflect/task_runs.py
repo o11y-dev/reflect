@@ -584,6 +584,31 @@ class MCPTaskRunService:
         )
 
 
+def task_receipt(tool, inputs, outputs) -> tuple[str, str] | None:
+    from reflect.store.mcp import DEFAULT_MCP_CLASSIFIER
+
+    # These are encoded MCP identities, not arbitrary names containing a substring.
+    identity = DEFAULT_MCP_CLASSIFIER.identify({"gen_ai.client.tool_name": tool})
+    if identity.server_name and identity.server_name != 'reflect':
+        return None
+    suffix = identity.tool_name
+    if suffix is None:
+        suffix = tool.removeprefix("reflect-")
+    if suffix not in {"reflect_complete", "reflect_context"}:
+        return None
+    raw = inputs if suffix == "reflect_complete" else outputs
+    try:
+        payload = json.loads(raw or "null")
+    except (ValueError, TypeError):
+        return None
+    if isinstance(payload, dict) and isinstance(payload.get("structuredContent"), dict):
+        payload = payload["structuredContent"]
+    task_id = payload.get("task_run_id") if isinstance(payload, dict) else None
+    if isinstance(task_id, str) and task_id.startswith("mcp_task_"):
+        return suffix, task_id
+    return None
+
+
 class TaskRunReconciler:
     """Link completed MCP task runs after their runtime sessions are normalized."""
 
@@ -598,7 +623,6 @@ class TaskRunReconciler:
 
     def recover_identities(self, session_ids: set[str] | None = None) -> set[str]:
         """Recover only exact task IDs in structured Reflect calls, never temporal guesses."""
-        from reflect.store.mcp import DEFAULT_MCP_CLASSIFIER
 
         if session_ids == set():
             return set()
@@ -617,21 +641,9 @@ class TaskRunReconciler:
         )
         candidates: dict[str, dict[str, tuple[str, str | None, str | None]]] = {}
         for evidence_id, session_id, tool, inputs, outputs, agent, workspace in rows:
-            # These are encoded MCP identities, not arbitrary names containing a substring.
-            suffix = DEFAULT_MCP_CLASSIFIER.identify({"gen_ai.client.tool_name": tool}).tool_name
-            if suffix is None:
-                suffix = tool.removeprefix("reflect-")
-            if suffix not in {"reflect_complete", "reflect_context"}:
-                continue
-            raw = inputs if suffix == "reflect_complete" else outputs
-            try:
-                payload = json.loads(raw or "null")
-            except (ValueError, TypeError):
-                continue
-            if isinstance(payload, dict) and isinstance(payload.get("structuredContent"), dict):
-                payload = payload["structuredContent"]
-            task_id = payload.get("task_run_id") if isinstance(payload, dict) else None
-            if isinstance(task_id, str) and task_id.startswith("mcp_task_"):
+            receipt = task_receipt(tool, inputs, outputs)
+            if receipt:
+                _, task_id = receipt
                 candidates.setdefault(task_id, {})[session_id] = (evidence_id, agent, workspace)
         recovered = set()
         for task_id, matches in candidates.items():

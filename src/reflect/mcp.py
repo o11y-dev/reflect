@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from reflect.backend_lifecycle import client_db_path
 from reflect.changes import ChangeAction
 from reflect.context import SkillExplanationView
 from reflect.improvements.contracts import WorkflowMilestoneEvidence
@@ -42,6 +43,9 @@ Follow a selected skill only when execution_state is follow_allowed and its prec
 For execution_state retrieve_full_instructions, call its full_instructions_action first.
 Lifecycle and installation fields do not grant execution permission. Selection reports the caller's
 applicability decision; retrieval and completion do not prove adherence or independent success.
+For opted-in MR/PCR reviews, set background_agent="review" with the workspace root and exact session identity.
+Pass the native runtime_agent_id when available to separate workers sharing a session.
+Cite the prior decision if relevant and report used, skipped or not_applicable as disposition.
 For started tasks, pass runtime_session_id and runtime_agent from the active caller to context
 and completion (Codex: CODEX_THREAD_ID). Never guess an ID or use the newest captured session;
 inspect link_state for missing identity. Preserve the task_run_id when accepted_pending: the
@@ -103,21 +107,13 @@ CHANGE_APPLY_TOOL = ToolAnnotations(
 )
 
 
-def _db_path() -> Path:
-    explicit = os.environ.get("REFLECT_DB_PATH", "").strip()
-    if explicit:
-        return Path(explicit).expanduser()
-    home = Path(os.environ.get("REFLECT_HOME", Path.home() / ".reflect")).expanduser()
-    return home / "state" / "reflect.db"
-
-
 async def _request(method: str, path: str, arguments: dict) -> dict[str, Any]:
     from reflect.backend_client import BackendClient
     from reflect.backend_lifecycle import BackendLocator
     if method == 'POST' and path == '/api/context' and os.environ.get('REFLECT_EVALUATION_ROOT'):
         arguments = {**arguments, 'evaluation_root': os.environ['REFLECT_EVALUATION_ROOT'],
                      'evaluation_assignment': os.environ.get('REFLECT_EVALUATION_ASSIGNMENT')}
-    locator = BackendLocator(_db_path())
+    locator = BackendLocator(client_db_path())
     endpoint = await locator.ensure(history_only=True) if path.startswith('/api/history/') else await locator.ensure()
     client = BackendClient(endpoint)
     return await client.request(method, path, **({'params': arguments} if method == 'GET' else {'body': arguments}))
@@ -167,9 +163,14 @@ async def reflect_context(
     runtime_session_id: str = "",
     runtime_agent: str = "",
     skill_version_id: str = "",
+    background_agent: str = '',
+    runtime_agent_id: str = "",
 ) -> dict[str, Any]:
-    'Start one task; pass an exact skill_version_id only after assessing its applicability.'
+    'Set background_agent="review" with exact runtime identity for prior review decisions; pass an exact skill_version_id only after assessing its applicability.'
     arguments = {'question': question, 'path': path, 'task_file': task_file, 'memory_provider': memory_provider, 'memory_limit': memory_limit, 'runtime_session_id': runtime_session_id, 'runtime_agent': runtime_agent, 'skill_version_id': skill_version_id}
+    if background_agent:
+        arguments['background_agent'] = background_agent
+        arguments['runtime_agent_id'] = runtime_agent_id
     arguments['path'] = str(Path(path).expanduser().resolve()) if path else str(Path.cwd())
     if task_file:
         arguments['task_file'] = str(Path(task_file).expanduser().resolve())
@@ -185,10 +186,13 @@ async def reflect_complete(
     summary: str = "",
     runtime_session_id: str = "",
     runtime_agent: str = "",
+    disposition: Literal['used', 'skipped', 'not_applicable'] | None = None,
 ) -> dict[str, Any]:
     'Call once after validation to record the task outcome and close the Reflect guidance run.'
     arguments = {'outcome': outcome, 'verification_passed': verification_passed, 'summary': summary, 'runtime_session_id': runtime_session_id, 'runtime_agent': runtime_agent}
     arguments = {key: value for key, value in arguments.items() if value not in ('', None)}
+    if disposition:
+        arguments['disposition'] = disposition
     return await _request('POST', f"/api/task-runs/{quote(task_run_id, safe='')}/completion", arguments)
 
 
@@ -383,6 +387,31 @@ async def reflect_jobs(job_id: str = "", limit: int = 20) -> dict[str, Any]:
     if job_id:
         return await _request('GET', f'/api/jobs/{quote(job_id, safe="")}', {})
     return await _request('GET', '/api/jobs', {'limit': limit})
+
+
+@mcp.tool(annotations=READ_ONLY_TOOL)
+async def reflect_agents(session_id: str, workspace: str = "") -> dict[str, Any]:
+    """Read reviewed offers, agent-reported use and observed checks for one published session."""
+    root = str(Path(workspace or Path.cwd()).expanduser().resolve())
+    return await _request('GET', '/api/history/agents/session', {'session_id': session_id, 'workspace': root})
+
+
+@mcp.tool(annotations=READ_ONLY_TOOL)
+async def reflect_health() -> dict[str, Any]:
+    """Check this MCP process against the running backend without starting analytics."""
+    from reflect.backend_client import API_VERSION, BackendClient
+    from reflect.backend_lifecycle import BackendLocator
+
+    locator = BackendLocator(client_db_path())
+    endpoint = locator.existing()
+    status = 'offline'
+    supported = False
+    if endpoint:
+        identity = await BackendClient(endpoint).request('GET', '/api/backend')
+        status = 'ready' if (identity['api_version'] == API_VERSION and
+                             identity['database'] == str(locator.db_path)) else 'incompatible'
+        supported = status == 'ready' and identity.get('background_agents', False)
+    return {'api_version': API_VERSION, 'backend': status, 'background_agents': supported, 'pid': os.getpid()}
 
 
 def main() -> None:

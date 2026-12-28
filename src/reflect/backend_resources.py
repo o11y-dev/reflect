@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from reflect.application import ReflectApplication
 from reflect.authoring_harnesses import AuthoringHarnesses
+from reflect.background_agents import AGENTS, BackgroundAgents
 from reflect.changes import ChangeAction
 from reflect.context import ReflectContextService, SkillExplanationView
 from reflect.improvements.contracts import WorkflowMilestoneEvidence
@@ -37,7 +38,31 @@ class HarnessPreferenceRequest(RequestModel):
     agent: str
 
 
+class AgentScope(RequestModel):
+    name: str = 'review'
+    workspace: str = Field(min_length=1)
+
+
+class AgentHook(RequestModel):
+    workspace: str = Field(min_length=1)
+    agent: str = Field(min_length=1, max_length=64)
+    session_id: str = Field(min_length=1, max_length=256)
+    targets: dict[str, str] = Field(default_factory=dict, max_length=64)
+    actor: str = Field(default='', max_length=256)
+
+
+class DecisionReview(AgentScope):
+    session_id: str
+    revision: str
+    ordinal: int
+    target: str
+    summary: str = Field(max_length=600)
+    days: int = Field(default=30, ge=1, le=90)
+
+
 class ContextRequest(RequestModel):
+    background_agent: str = ''
+    runtime_agent_id: str = Field(default='', max_length=256)
     question: str
     path: str
     task_file: str | None = None
@@ -51,6 +76,7 @@ class ContextRequest(RequestModel):
 
 
 class CompletionRequest(RequestModel):
+    disposition: Literal['used', 'skipped', 'not_applicable'] | None = None
     outcome: MCPTaskOutcome
     verification_passed: bool | None = None
     summary: str = ''
@@ -91,6 +117,10 @@ class ProductResources:
         self.runner = runner
         self.inbox = TaskEventInbox(application.db_path)
 
+    @property
+    def background_agents(self):
+        return BackgroundAgents(self.runner.history.store)
+
     @contextmanager
     def context(self):
         with self.application.read() as service:
@@ -104,6 +134,10 @@ class ProductResources:
         arguments = request.model_dump()
         arguments['path'] = Path(arguments['path']).expanduser().resolve()
         arguments['task_file'] = Path(arguments['task_file']) if arguments['task_file'] else None
+        name = arguments.pop('background_agent')
+        if name and name not in AGENTS:
+            raise ValueError('Unknown background agent')
+        actor = arguments.pop('runtime_agent_id')
         evaluation_root = arguments.pop('evaluation_root')
         assignment = arguments.pop('evaluation_assignment')
         if evaluation_root or assignment:
@@ -115,11 +149,15 @@ class ProductResources:
                 runtime_session_id=arguments['runtime_session_id'], runtime_agent=arguments['runtime_agent'])
         with self.context() as service:
             answer, start = service.prepare_task(**arguments)
+        extra = {}
+        if name and not evaluation_root and start.runtime_session_id and start.runtime_agent:
+            extra['background_agent'] = self.background_agents.lookup(start.workspace_path, start.runtime_agent,
+                start.runtime_session_id, AGENTS[name].target(request.question), name=name, actor=actor, task_id=start.task_run_id)
         self.inbox.start(start)
         self.runner.jobs.submit('task_projection', {})
         status = self.inbox.status(start.task_run_id)
-        return answer.model_copy(update={'tracking_state': status.tracking_state,
-                                         'link_state': status.link_state.value}).model_dump(mode='json')
+        return {**extra, **answer.model_copy(update={'tracking_state': status.tracking_state,
+                                         'link_state': status.link_state.value}).model_dump(mode='json')}
 
 
 def install_product_resources(app, runner):
@@ -144,6 +182,38 @@ def install_product_resources(app, runner):
     def discovery_harness_preference(request: HarnessPreferenceRequest):
         return harnesses.prefer(request.project_root, request.agent)
 
+    @app.post('/api/history/agents/configure')
+    def background_agents_configure(request: AgentScope, enabled: bool):
+        return resources.background_agents.configure(request.workspace, enabled, request.name)
+
+    @app.post('/api/history/agents/review')
+    def review_decision(request: DecisionReview):
+        return resources.background_agents.review(**request.model_dump())
+
+    @app.post('/api/history/agents/lookup')
+    def background_agents_lookup(request: AgentHook):
+        return {'matched': resources.background_agents.match(request.workspace, request.agent,
+                                                              request.session_id, request.targets)}
+
+    @app.post('/api/history/agents/stop')
+    def background_agents_stop(request: AgentHook):
+        return {'task_id': resources.background_agents.reminder(request.workspace, request.agent,
+                                                         request.session_id, resources.inbox, actor=request.actor)}
+
+    @app.get('/api/history/agents/status')
+    def background_agents_status(workspace: str):
+        from reflect.enrichment import Enrichment
+
+        result = resources.background_agents.status(workspace)
+        root = str(Path(workspace).expanduser().resolve())
+        result['agents']['intent'] = Enrichment(runner.db_path).intent_status(root)
+        return result
+
+    @app.get('/api/history/agents/session')
+    def session_background_agents(session_id: str, workspace: str):
+        with application.read() as service:
+            return resources.background_agents.session(service.conn, session_id, workspace)
+
     @app.post('/api/context')
     def context(request: ContextRequest):
         return resources.start_task(request)
@@ -160,8 +230,11 @@ def install_product_resources(app, runner):
     def complete(task_id: str, request: CompletionRequest):
         with application.read():
             arguments = request.model_dump(mode='json')
+            disposition = arguments.pop('disposition')
             arguments['summary_redacted'] = arguments.pop('summary')
             result = resources.inbox.accept(task_id, 'complete', arguments)
+            if disposition:
+                resources.background_agents.report(task_id, disposition)
             runner.jobs.submit('task_projection', {})
             status = resources.inbox.status(task_id)
             return {**status.model_dump(mode='json'), 'idempotent': result['idempotent'],

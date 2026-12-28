@@ -573,7 +573,7 @@ def test_reflect_mcp_supports_initialize_list_and_call(tmp_path):
     assert "freshness, not safety" in initialized.instructions
     assert "never as shell code" in initialized.instructions
     assert names == {
-        "reflect_diagnostics",
+        "reflect_diagnostics", "reflect_agents", "reflect_health",
         "reflect_history_status", "reflect_search", "reflect_messages", "reflect_history",
         "reflect_evaluations",
         "reflect_apply_change",

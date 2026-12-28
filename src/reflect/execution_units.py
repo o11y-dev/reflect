@@ -834,12 +834,31 @@ class ExecutionUnitService:
             """SELECT id, started_at FROM mcp_task_runs WHERE runtime_session_id = ?
                AND runtime_identity_conflict IS NULL ORDER BY started_at, id""", (session_id,)
         ).fetchall()
+        if not runs:
+            return
+        from reflect.task_runs import task_receipt
+
+        receipts = {}
+        for unit, tool, inputs, outputs in self.conn.execute(
+            """SELECT eus.execution_unit_id, tc.tool_name, tc.input_preview_redacted, tc.output_preview_redacted
+               FROM tool_calls tc LEFT JOIN execution_unit_steps eus
+               ON eus.step_id=tc.step_id AND eus.session_id=tc.session_id
+               WHERE tc.session_id=? AND tc.status='ok'
+               AND (tool_name LIKE '%reflect_complete' OR tool_name LIKE '%reflect_context')""",
+            (session_id,),
+        ):
+            receipt = task_receipt(tool, inputs, outputs)
+            if receipt:
+                receipts.setdefault(receipt, set()).add(unit)
         for run_id, started_at in runs:
+            exact = receipts.get(('reflect_context', run_id)) or receipts.get(('reflect_complete', run_id))
             matching = [boundary for boundary, _ in boundaries
                         if boundary.started_at <= str(started_at) <= (boundary.ended_at or str(started_at))]
             if not matching and len(boundaries) == 1:
                 matching = [boundaries[0][0]]
             target = matching[0].id if len(matching) == 1 else None
+            if exact:
+                target = next(iter(exact)) if len(exact) == 1 else None
             self.conn.execute("UPDATE mcp_task_runs SET execution_unit_id = ?, updated_at = ? WHERE id = ?",
                               (target, now, run_id))
             if target:

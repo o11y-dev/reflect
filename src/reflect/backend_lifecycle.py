@@ -12,6 +12,14 @@ from pathlib import Path
 from reflect.backend_client import API_VERSION, BackendClient, BackendEndpoint
 
 
+def client_db_path() -> Path:
+    explicit = os.environ.get("REFLECT_DB_PATH", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    home = Path(os.environ.get("REFLECT_HOME", Path.home() / ".reflect")).expanduser()
+    return home / "state" / "reflect.db"
+
+
 def backend_state_dir(db_path: Path) -> Path:
     home = Path(os.environ.get('REFLECT_HOME', Path.home() / '.reflect')).expanduser()
     path = Path(db_path).expanduser().resolve()

@@ -619,3 +619,60 @@ def test_repeat_refresh_skips_unchanged_assignments_and_reports_progress(tmp_pat
         assert any("1 assigned steps" in message for message in messages)
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize('duplicate', [False, True])
+def test_completion_receipt_precedes_timestamp_without_claiming_verification(tmp_path, duplicate):
+    conn = connect_sqlite(tmp_path / 'tasks.db')
+    try:
+        migrate(conn)
+        _base(conn)
+        for i in (1, 2):
+            _step(conn, str(i), i, NOW.replace('10:', f'1{i-1}:'), 'review')
+            conn.execute('UPDATE steps SET raw_attrs_json=? WHERE id=?',
+                         (json.dumps({'gen_ai.client.turn_id': str(i)}), str(i)))
+            if duplicate or i == 2:
+                conn.execute("""INSERT INTO tool_calls(id,step_id,session_id,tool_name,status,
+                    input_preview_redacted,raw_attrs_json,created_at,updated_at)
+                    VALUES (?,?,'session','mcp__reflect__reflect_complete','ok',
+                    '{"task_run_id":"mcp_task_test"}','{}',?,?)""", (str(i), str(i), NOW, NOW))
+        conn.execute("""INSERT INTO mcp_task_runs(id,runtime_session_id,runtime_agent,workspace_path,
+            question_hash,status,outcome,started_at,created_at,updated_at,session_linked_at)
+            VALUES ('mcp_task_test','session','codex','/workspace/reflect','hash','completed','success',?,?,?,?)""",
+                     (NOW,) * 4)
+        ExecutionUnitService(conn).refresh()
+        linked = conn.execute("SELECT execution_unit_id FROM mcp_task_runs").fetchone()[0]
+        expected = conn.execute("SELECT execution_unit_id FROM execution_unit_steps WHERE step_id='2'").fetchone()[0]
+        assert linked == (None if duplicate else expected)
+        assert not conn.execute('SELECT 1 FROM execution_units WHERE verification_passed=1').fetchone()
+    finally:
+        conn.close()
+
+
+def test_upgrade_only_queues_missing_unconflicted_links(tmp_path):
+    from unittest.mock import patch
+
+    from reflect.store.migrate import load_migrations
+
+    conn = connect_sqlite(tmp_path / 'prior.db')
+    try:
+        previous = [migration for migration in load_migrations() if migration.version <= 75]
+        with patch('reflect.store.migrate.load_migrations', return_value=previous):
+            migrate(conn)
+        _base(conn)
+        _additional_session(conn, 'conflict')
+        _additional_session(conn, 'unrelated')
+        for sid in ('session', 'conflict'):
+            conn.execute("""INSERT INTO mcp_task_runs(id,runtime_session_id,runtime_agent,workspace_path,
+                question_hash,status,started_at,created_at,updated_at,session_linked_at,runtime_identity_conflict)
+                VALUES (?,?,'codex','/workspace/reflect','hash','completed',?,?,?,?,?)""",
+                (sid, sid, NOW, NOW, NOW, NOW, 'conflict' if sid == 'conflict' else None))
+        conn.commit()
+        assert 76 in migrate(conn)
+        assert list(map(tuple, conn.execute("SELECT phase,session_id FROM pending_refresh"))) == [('improvements', 'session')]
+        conn.execute('DELETE FROM pending_refresh')
+        conn.commit()
+        assert not migrate(conn)
+        assert not conn.execute('SELECT 1 FROM pending_refresh').fetchone()
+    finally:
+        conn.close()
