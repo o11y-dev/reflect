@@ -63,6 +63,14 @@ def test_cycle_installs_history_only_in_guided_workspace(tmp_path):
             assert not any("mcp_servers.reflect" in argument for argument in command)
 
 
+def test_unfrozen_cycle_cannot_silently_change_an_existing_plan(tmp_path):
+    agent = CycleCodexAgent("pinned", db_path=tmp_path / "store.db", evaluation_id="trial")
+    del agent.spec.configuration["history_skill_sha256"]
+    with pytest.raises(ValueError, match="create a new evaluation plan"):
+        agent.prepare(tmp_path / "project", assignment=SimpleNamespace(variant="guided"))
+    assert not (tmp_path / "project").exists()
+
+
 def events(tool, body, *, error=False):
     return "\n".join(map(json.dumps, [
         {"type": "thread.started", "thread_id": "current"},
