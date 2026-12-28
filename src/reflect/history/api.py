@@ -71,7 +71,7 @@ def install_history(app, runner, *, project_root: Path | None = None):
     def search(query: str, workspace: str = "", agent: str | None = None, since: str | None = None,
                until: str | None = None, role: str | None = None, tool: str | None = None,
                parent_id: str | None = None, session_id: str | None = None,
-               mode: Literal["lexical", "phrase", "substring"] = "lexical", limit: int = 10,
+               mode: Literal["lexical", "any_terms", "phrase", "substring"] = "lexical", limit: int = 10,
                offset: int = 0, max_bytes: int = 64 * 1024):
         return service.store.search(scope(workspace), query, mode=mode, limit=limit, offset=offset, max_bytes=max_bytes,
                                     filters=HistoryFilters(agent, since, until, role, tool, parent_id, session_id))

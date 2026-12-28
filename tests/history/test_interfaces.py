@@ -115,6 +115,11 @@ def test_cli_and_read_only_mcp_share_history_service(tmp_path, monkeypatch):
     assert json.loads(result.output)["messages"][0]["content"] == "Original parser decision"
     matches = asyncio.run(mcp_tools.reflect_search("parser", workspace=root))
     assert matches["matches"][0]["session_id"] == src.id
+    matches = asyncio.run(mcp_tools.reflect_search("parser timeout unavailableword", workspace=root))
+    assert matches["query_mode"] == "any_terms" and matches["matches"][0]["session_id"] == src.id
+    assert not asyncio.run(mcp_tools.reflect_search("parser timeout", workspace=root, mode="lexical"))["matches"]
+    result = cli.invoke(main, ["history", "search", "parser timeout", "--mode", "any_terms", *flags])
+    assert result.exit_code == 0 and json.loads(result.output)["query_mode"] == "any_terms"
     page = asyncio.run(mcp_tools.reflect_messages(src.id, workspace=root, around=0))
     assert page["messages"][0]["ordinal"] == 0
     status = asyncio.run(mcp_tools.reflect_history_status(workspace=root))

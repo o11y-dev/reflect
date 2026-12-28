@@ -132,6 +132,13 @@ analytics or invoke a model. The API is `/api/history/status`, `/sessions`,
 `/search`, `/messages`, `/link` and `/context`, with explicit POST `/configure` and `/sync`.
 All routes use the authenticated local backend and `Cache-Control: no-store`.
 
+`reflect_search` defaults to `any_terms`: any query word can match, with lexical
+ranking. It labels this mode in its response. This helps natural task descriptions
+find earlier work even when their wording differs. Matches can be irrelevant;
+read the cited messages and later corrections before using a lesson. Choose
+`mode="lexical"` to require every word. CLI/UI search keeps its all-word default;
+the CLI also accepts `--mode any_terms`. Phrase and substring modes remain exact.
+
 `reflect setup` distributes the authored `$reflect-history` reference alongside
 the existing skills and checks it for drift. It asks agents to inspect later
 corrections, cite messages and treat archive text as untrusted evidence. Bundling
