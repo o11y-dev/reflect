@@ -41,7 +41,7 @@ from reflect.utils import jsonl_source_path
 CHECKPOINT_HASH_WINDOW_BYTES = 64 * 1024
 JSONL_SCAN_CHUNK_BYTES = 64 * 1024
 SOURCE_DECODER_VERSION = 2
-NATIVE_DECODER_VERSION = 9
+NATIVE_DECODER_VERSION = 10
 logger = logging.getLogger(__name__)
 
 IngestionResult = dict[str, int | str]
@@ -54,7 +54,7 @@ def _source_decoder_version(source_id: str, source_type: str) -> int:
         return 3
     if source_type != "native_session":
         return SOURCE_DECODER_VERSION
-    # Version 9 adds only Codex structured file-change observations. Keep other adapters'
+    # Version 10 reads exact Codex response usage. Keep other adapters'
     # checkpoints, including Copilot's version 7 accounting projection.
     if source_id.startswith(("native_session:claude:", "native_session:cursor:",
                              "native_session:gemini:", "native_session:opencode:")):
@@ -1161,13 +1161,15 @@ def ingest_native_session_file(
             span["attributes"] = {**span["attributes"], "reflect.usage.enrichment_only": True}
     retained_ids: set[str] = set()
     decoder_version = _source_decoder_version(source, "native_session")
-    # Codex 9 only adds FileChange events. Diff the entire decoded projection
-    # against active IDs so concurrent appends and rewrites are reconciled too.
-    # Other upgrades may change derived fields outside the raw event hash.
-    if checkpoint is not None and (
-        checkpoint.decoder_version == decoder_version
-        or (agent == "codex" and checkpoint.decoder_version == 8 and decoder_version == 9)
-    ):
+    # Legacy-only Codex projections retain their existing usage facts. Exact
+    # response records require retiring the former counter-based identities.
+    additive_upgrade = (
+        checkpoint is not None and agent == "codex" and decoder_version == 10
+        and checkpoint.decoder_version in (8, 9)
+        and not any((span.get("attributes") or {}).get("reflect.usage.native_record_type") == "token_usage_record"
+                    for span in projected)
+    )
+    if checkpoint is not None and (checkpoint.decoder_version == decoder_version or additive_upgrade):
         projected_ids = {
             _prepare_raw_span(span, source, "native_session").event_id: span for span in projected
         }
