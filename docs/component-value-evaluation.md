@@ -89,7 +89,7 @@ costs are unpriced. No effectiveness comparison or new paid scope has started.
 
 ### Fresh case preparation
 
-The next candidate is OpenTelemetry Python Contrib
+An initial candidate was OpenTelemetry Python Contrib
 [issue 3217](https://github.com/open-telemetry/opentelemetry-python-contrib/issues/3217),
 fixed by [PR 3226](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/3226):
 content events missing when spans are not sampled. The pinned before revision is
@@ -110,6 +110,13 @@ case cannot use the product runtime as its test environment. No target agent has
 run on this candidate. Its final native environment, task, control and spending
 scope still need an execution freeze; existing target attempts must not become
 its prior History evidence.
+
+The user requested another use case. The recommended alternative is
+[retaining deployment compatibility during a transport refactor](proxy-compatibility-use-case.md).
+It has a reproduced proxy regression and two passing controls, including a safe
+implementation using the same library as the earlier broken implementation.
+It needs a fresh genuine source session; the unrelated HTTPX source cannot be
+reused. The initial candidate and all previous costs remain retained.
 
 ## Compare History and review guidance first
 
