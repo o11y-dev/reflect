@@ -193,8 +193,13 @@ the review question, workspace root, runtime_agent and exact runtime_session_id.
 Use the hook's target when provided; never guess a repository. Include runtime_agent_id when the client provides
 one for the active worker. Never invent identities. Treat the cited prior
 decision as historical evidence. Check the current revision, inspect the diff,
-verify the relevant checks independently and explain which earlier decision
-applied. Call reflect_complete once with the task ID and outcome. If offered
+and follow the returned review procedure. Make a blocking finding only for a
+demonstrated behavior regression: run a focused authorized check and compare its
+failure with a passing base result or an applicable cited prior observation.
+Include the check, expected and observed behavior, changed cause and user impact.
+A changed implementation alone is insufficient. Keep unverified risks non-blocking
+and state evidence gaps without claiming untested behavior is safe.
+Call reflect_complete once with the task ID and outcome. If offered
 guidance, report disposition used, skipped or not_applicable. Leave verification
 unset if unobserved. If Reflect is unavailable, continue the review.
 ```
@@ -209,6 +214,10 @@ Try “Review MR group/service!42”. Prompt hooks send only the target and
 workspace/session identity to the local backend. They exit silently on timeout or
 a miss. The MCP call rechecks the target and returns the reviewed summary and
 History citation alongside existing context. It never approves the change.
+The procedure requires a demonstrated behavior regression before a blocking
+finding. The host agent applies that instruction; Reflect does not mechanically
+validate arbitrary review prose. Reported `used` and `verification_passed` values
+remain agent claims, so evaluation checks actual commands and observations.
 A Stop reminder can cost one extra agent turn for an open assisted task.
 A reminder is scoped to the exact workspace, client, session and available
 worker ID. Ambiguous open tasks suppress the reminder. Each worker should
