@@ -188,8 +188,9 @@ It also describes the manual MCP fallback for the other clients.
 alwaysApply: true
 ---
 For a new MR, PR or PCR review with one explicit repository, call reflect_context
-once with background_agent="review", the review question, workspace root, runtime_agent
-and exact runtime_session_id. Include runtime_agent_id when the client provides
+once with background_agent="review", background_target set to that exact group/repository,
+the review question, workspace root, runtime_agent and exact runtime_session_id.
+Use the hook's target when provided; never guess a repository. Include runtime_agent_id when the client provides
 one for the active worker. Never invent identities. Treat the cited prior
 decision as historical evidence. Check the current revision, inspect the diff,
 verify the relevant checks independently and explain which earlier decision

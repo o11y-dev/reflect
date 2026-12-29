@@ -19,6 +19,7 @@ def test_agent_hook_avoids_repeat_or_cancel(monkeypatch, agent):
         assert not result and not calls
     else:
         assert 'background_agent="review"' in result['hookSpecificOutput']['additionalContext']
+        assert 'background_target="org/service"' in result['hookSpecificOutput']['additionalContext']
     event['hook_event_name'] = 'stop' if agent == 'cursor' else 'Stop'
     assert not agent_hook.handle(agent, {**event, 'status': 'aborted'})
     assert not agent_hook.handle(agent, {**event, 'stop_hook_active': True})
@@ -38,6 +39,22 @@ def test_agent_hook_avoids_repeat_or_cancel(monkeypatch, agent):
 ])
 def test_review_target_is_bounded_and_unambiguous(question, expected):
     assert agent_hook.AGENTS['review'].target(question) == expected
+
+
+@pytest.mark.parametrize('fields', [
+    {'background_agent': 'review'},
+    {'background_target': 'org/service'},
+    {'background_agent': 'review', 'background_target': 'org/service; other'},
+    {'background_agent': 'review', 'background_target': 'https://example.org/service'},
+    {'background_agent': 'review', 'background_target': 'org/' + 's' * 160},
+])
+def test_review_context_requires_an_exact_explicit_target(fields):
+    from pydantic import ValidationError
+
+    from reflect.backend_resources import ContextRequest
+
+    with pytest.raises(ValidationError):
+        ContextRequest(question='Inspect the current diff', path='/example', **fields)
 
 
 def test_hook_wire_data_never_contains_the_prompt(monkeypatch):

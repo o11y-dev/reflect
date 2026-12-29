@@ -989,7 +989,8 @@ def test_comparison_mcp_tools_are_read_only():
 
 
 @pytest.mark.parametrize('agent', ['claude', 'codex', 'cursor'])
-def test_background_agents_round_trip(product_backend, tmp_path, agent):
+@pytest.mark.parametrize('question', ['Review MR org/service!42', 'Inspect the current diff'])
+def test_background_agents_round_trip(product_backend, tmp_path, agent, question):
     from reflect.backend_runtime import _execute_job
     from reflect.history.models import HistoryMessage, HistorySource
     from reflect.mcp import reflect_complete, reflect_context
@@ -1006,7 +1007,6 @@ def test_background_agents_round_trip(product_backend, tmp_path, agent):
         return asyncio.run(client.request('POST', '/api/history/agents/' + resource,
                            body={'workspace': root, **kwargs}, params={'enabled': True}))
 
-    question = 'Review MR org/service!42'
     identity = {'session_id': 'current', 'agent': agent}
     assert not send('lookup', targets={'review': 'org/service'}, **identity)['matched']
     send('configure')
@@ -1015,7 +1015,7 @@ def test_background_agents_round_trip(product_backend, tmp_path, agent):
     assert send('lookup', targets={'review': 'org/service'}, **identity)['matched']
     assert not send('lookup', targets={'review': 'org/service-other'}, **identity)['matched']
     result = asyncio.run(reflect_context(question, path=root, runtime_session_id='current',
-                                         runtime_agent=agent, background_agent='review'))
+                                         runtime_agent=agent, background_agent='review', background_target='org/service'))
     task = result['task_run_id']
     decision = result['background_agent']['decision']
     assert decision['session_id'] == source.id and decision['ordinal'] == 0
@@ -1023,7 +1023,8 @@ def test_background_agents_round_trip(product_backend, tmp_path, agent):
     if agent == 'codex':
         def start_worker(actor):
             return asyncio.run(reflect_context(question, path=root, runtime_session_id='current',
-                runtime_agent=agent, background_agent='review', runtime_agent_id=actor))['task_run_id']
+                runtime_agent=agent, background_agent='review', runtime_agent_id=actor,
+                background_target='org/service'))['task_run_id']
 
         second = start_worker('worker-b')
         assert not send('stop', actor='worker-c', **identity)['task_id']

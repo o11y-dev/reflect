@@ -1,6 +1,7 @@
 # Which Reflect components earn their overhead?
 
-This is a proposed evaluation protocol, not an executed or frozen benchmark.
+The engineering-value comparisons below are proposed, not executed or frozen.
+Transport probes and case reproduction are recorded separately.
 The aim is to decide which Reflect interventions improve engineering work beyond
 the native harness and ordinary repository instructions. A working integration
 does not establish value. A redundant component is a candidate to merge or retire.
@@ -39,9 +40,11 @@ has been tuned against it. Existing negative and incomplete results stay intact.
    that behavior unchanged. Review-only means no general History browsing tools,
    while still retaining the cited source behind the review decision.
 3. Prove delivery through the real hook/MCP boundary using scripted native probes.
-   The backend currently re-extracts the review target from the MCP question;
-   a shortened question can lose the repository found by the hook. A missed offer
-   must be recorded as a routing failure, distinct from correct abstention.
+   Review hooks now pass an explicit `background_target` separately from the MCP
+   question, and the backend requires that target with `background_agent` (API 17).
+   This replaces re-extraction from rewritten questions, which could lose the
+   repository found by the hook. A missed offer must still be recorded as a routing
+   failure, distinct from correct abstention.
    Fixes and changed product revisions require a new freeze before paid work.
 4. Verify matching environments, protected inputs, independent before/gold checks,
    exact source permissions and unchanged source revisions. Test unrelated,
@@ -51,6 +54,62 @@ has been tuned against it. Existing negative and incomplete results stay intact.
 This preflight must inspect actual delivered instructions, not just a tool
 allowlist. MCP server instructions and local skill files can otherwise expose
 disabled components or ask the model to call unavailable tools.
+
+### Native transport checkpoint — 29 December 2026
+
+Four real Codex processes completed against local scripted Responses fixtures:
+
+| Profile | Reflect tools exposed | Complete History source windows | Review receipt |
+| --- | ---: | ---: | --- |
+| Native | 0 | 0 | None |
+| History | 4 | 1 | None |
+| Review | 2 | 0 | Recorded |
+| Combined | 6 | 1 | Recorded |
+
+All four executed the same project-local Python import check. Review and Combined
+received the enrolled citation even though the MCP task question omitted the
+repository. History source identity, revision, ordinal and content hash matched
+the fixture. Recorded dispositions are scripted transport checks, not evidence
+of semantic review, adherence or engineering benefit.
+
+Seven native tool capabilities remained common. MCP profiles additionally exposed
+three generic resource helpers; those are intervention overhead. The initial
+aggregate assertion incorrectly rejected those helpers. Its failure is retained;
+a corrected post-run audit verified the common capabilities and counted the
+helpers separately without changing native results. A subsequent fresh four-profile
+preflight passed both native execution and the corrected aggregate checks.
+
+The thin experimental server registers unchanged product functions, signatures,
+descriptions and annotations. Neutral server instructions replace the default
+all-component instructions to isolate profiles. This tests configured component
+delivery, not default-server performance. Earlier unsuccessful probes retained
+configuration and transport-fixture failures. All were local scripted tests:
+**zero real model calls and zero provider spend**. Controller and hosted compute
+costs are unpriced. No effectiveness comparison or new paid scope has started.
+
+### Fresh case preparation
+
+The next candidate is OpenTelemetry Python Contrib
+[issue 3217](https://github.com/open-telemetry/opentelemetry-python-contrib/issues/3217),
+fixed by [PR 3226](https://github.com/open-telemetry/opentelemetry-python-contrib/pull/3226):
+content events missing when spans are not sampled. The pinned before revision is
+`6b3a11beb29074a24289a551411b17c30d51dbd6`; the maintainer fix is
+`cca571ab72e141a69462ebd9d9b5e63c4c2e2e11`. Downloaded source files match their
+upstream Git blob identities.
+
+A local matrix exercises actual instrumented OpenAI SDK calls through sync/async,
+streaming/non-streaming, sampling on/off and content capture on/off. HTTP uses
+MockTransport and real socket connections are rejected. The original code passes
+8/16 cases; the maintainer fix passes 16/16, preserving responses, sampling,
+content privacy and event trace correlation. This is an independent behavior
+matrix, not the full upstream regression suite or an agent effectiveness result.
+
+The case uses isolated OpenTelemetry SDK 1.28.0, instrumentation 0.49b0, OpenAI
+1.54.3 and HTTPX 0.27.2. The product's newer SDK lacks the old events API, so the
+case cannot use the product runtime as its test environment. No target agent has
+run on this candidate. Its final native environment, task, control and spending
+scope still need an execution freeze; existing target attempts must not become
+its prior History evidence.
 
 ## Compare History and review guidance first
 

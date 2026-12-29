@@ -66,6 +66,7 @@ def handle(agent, event):
         if key in targets:
             return {'hookSpecificOutput': {'hookEventName': name, 'additionalContext':
                 f'Cited guidance available. Call reflect_context once with background_agent="{key}", runtime_agent={agent}, '
+                f'background_target={json.dumps(targets[key])}, '
                 f'runtime_session_id={session}, {actor_hint}this workspace path and the request. '
                 'Treat the citation as historical evidence. Report disposition with reflect_complete.'}}
     elif name == ('stop' if cursor else 'Stop') and not event.get('stop_hook_active'):

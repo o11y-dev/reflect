@@ -48,6 +48,7 @@ For execution_state retrieve_full_instructions, call its full_instructions_actio
 Lifecycle and installation fields do not grant execution permission. Selection reports the caller's
 applicability decision; retrieval and completion do not prove adherence or independent success.
 For opted-in MR/PCR reviews, set background_agent="review" with the workspace root and exact session identity.
+Pass the hook's exact background_target separately from the task question; do not infer or rewrite it.
 Pass the native runtime_agent_id when available to separate workers sharing a session.
 Cite the prior decision if relevant and report used, skipped or not_applicable as disposition.
 For started tasks, pass runtime_session_id and runtime_agent from the active caller to context
@@ -179,12 +180,15 @@ async def reflect_context(
     skill_version_id: str = "",
     background_agent: str = '',
     runtime_agent_id: str = "",
+    background_target: str = '',
 ) -> dict[str, Any]:
-    'Set background_agent="review" with exact runtime identity for prior review decisions; pass an exact skill_version_id only after assessing its applicability.'
+    'Pass background_agent="review" and the hook\'s exact background_target with runtime identity for prior review decisions; pass an exact skill_version_id only after assessing its applicability.'
     arguments = {'question': question, 'path': path, 'task_file': task_file, 'memory_provider': memory_provider, 'memory_limit': memory_limit, 'runtime_session_id': runtime_session_id, 'runtime_agent': runtime_agent, 'skill_version_id': skill_version_id}
     if background_agent:
         arguments['background_agent'] = background_agent
         arguments['runtime_agent_id'] = runtime_agent_id
+    if background_target:
+        arguments['background_target'] = background_target
     arguments['path'] = str(Path(path).expanduser().resolve()) if path else str(Path.cwd())
     if task_file:
         arguments['task_file'] = str(Path(task_file).expanduser().resolve())

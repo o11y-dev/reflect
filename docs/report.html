@@ -3655,7 +3655,7 @@ function reportReadResponse(url, options = {}){
   if (isStaticDemo()) return staticReportSource.read(url, options);
   const address = String(url);
   if (address.startsWith('/api/') || address.startsWith(window.location.origin + '/api/')) {
-    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'16'}};
+    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'17'}};
   }
   return fetch(url, options);
 }
@@ -3995,7 +3995,7 @@ async function pollPreparationStatus(){
   preparationStatusPollTimer = null;
   try {
     const response = await fetch('/api/status', {
-      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'16'},
+      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'17'},
       cache: 'no-store',
     });
     if (!response.ok) throw new Error('status-unavailable');
@@ -4078,7 +4078,7 @@ async function loadDashboardData(){
       if (isLocalDashboard() && (params.get('tab') || 'sessions') === 'sessions'
           && (!params.has('session') || params.has('history_session'))) {
         const historyScope = params.get('history_workspace') || '';
-        const headers = {Accept:'application/json', 'X-Reflect-API-Version':'16'};
+        const headers = {Accept:'application/json', 'X-Reflect-API-Version':'17'};
         try {
           const readStatus = workspace => fetch('/api/history/status?' + new URLSearchParams({workspace}),
             {headers, cache:'no-store', signal:AbortSignal.timeout(3000)});
@@ -4111,7 +4111,7 @@ async function loadDashboardData(){
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'16'}, signal: controller.signal, cache: 'no-store'};
+          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'17'}, signal: controller.signal, cache: 'no-store'};
           const response = await fetch(reportUrlWithCurrentFilters(), options);
           if (response.ok) return await response.json();
           const pending = response.status === 503 ? await response.json() : null;
@@ -6883,7 +6883,7 @@ class HistoryBrowser {
     const controller = new AbortController();
     this.flights.set(slot, controller);
     const response = await fetch('/api/history/' + resource + (method === 'GET' ? '?' + new URLSearchParams({workspace:this.workspace, ...params}) : ''), {
-      method, headers:{'X-Reflect-API-Version':'16', Accept:'application/json', ...(body ? {'Content-Type':'application/json'} : {})},
+      method, headers:{'X-Reflect-API-Version':'17', Accept:'application/json', ...(body ? {'Content-Type':'application/json'} : {})},
       body:body ? JSON.stringify(body) : null, cache:'no-store', signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     });
     const data = await response.json();
@@ -12441,7 +12441,7 @@ function initGraphs() {
     try {
       const url = new URL('/api/explore/graph', window.location.href);
       url.searchParams.set('session', selectedSession);
-      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'16'}});
+      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'17'}});
       if (!response.ok) throw new Error('workspace-graph-fetch-failed');
       const payload = await response.json();
       if (disposed || requestId !== workspaceRequest) return;
