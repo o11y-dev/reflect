@@ -13,6 +13,14 @@ remain retained. The final retrieval flow has an audited source-use result,
 with engineering savings still unproven. Combined metered model cost, including
 the earlier source and every failed attempt, was $0.970581.
 
+The [29 December value checkpoint](otel-history-value-checkpoint.md) retains the
+next invalid and incomplete phases. The native environment was corrected and
+verified, but there is still no completed repair comparison or demonstrated
+savings. The corrected partial patch missed exception metric attributes with
+tracing disabled; the local guard stopped native completion. Source citations
+also lacked complete-window corroboration. New API cost was $0.66783195, with
+previous source acquisition reported separately.
+
 ## Public Requests pilot
 
 The API harness completed two source tasks and two paired target cases, for six model starts and 37 unique responses. All six submissions passed their final regression and independent related checks: 1,578 passing test executions, with upstream skips retained. Protected-file guards passed. This was an API-harness experiment, separate from native Codex/MCP delivery.
