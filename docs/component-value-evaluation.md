@@ -1,7 +1,8 @@
 # Which Reflect components earn their overhead?
 
-The engineering-value comparisons below are proposed, not executed or frozen.
-Transport probes and case reproduction are recorded separately.
+The [proxy-compatibility screen](proxy-compatibility-use-case.md#live-codex-screen--29-december-2026)
+has completed. The broader comparisons below remain proposed; transport probes
+and case reproduction are recorded separately.
 The aim is to decide which Reflect interventions improve engineering work beyond
 the native harness and ordinary repository instructions. A working integration
 does not establish value. A redundant component is a candidate to merge or retire.
@@ -27,6 +28,17 @@ The [History checkpoint](otel-history-value-checkpoint.md) has no completed repa
 comparison. Its missed HTTPX exception-metric condition is now a development
 fixture. It must not become a supposedly unseen effectiveness test after guidance
 has been tuned against it. Existing negative and incomplete results stay intact.
+
+The 29 December proxy screen completed one fresh source and eight target reviews
+for a $0.35492490 generation quote. Review alone made both control decisions
+correctly; Native made neither correctly, while History and Combined each made
+one correctly. Review added 17.95% target generation cost and 10.92% native time.
+None of the target reviews reproduced proxy routing, and the History reader
+stopped before the source's final resolution. This is a small decision-quality
+signal for targeted guidance, with no demonstrated efficiency or causal advantage
+over ordinary instructions carrying the same facts. Keep it opt-in while testing
+that simpler control. The [recorded results](proxy-compatibility-screen.json)
+include false alarms, source expense, exact usage reconciliation and limitations.
 
 ## First remove comparison ambiguity, without model calls
 
