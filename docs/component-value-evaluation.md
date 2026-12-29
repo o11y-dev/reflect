@@ -53,6 +53,15 @@ Canonical accounting retained that failure's usage exactly. These results suppor
 keeping Review opt-in and testing behavioral evidence, rather than promoting the
 earlier small positive screen into a general claim.
 
+The [behavior-evidence policy replay](review-behavior-evidence-replay.md) tightened
+Review guidance and fixed an inline-policy routing interaction, then retained
+16 completed development runs for a $0.68562330 source-inclusive allocation.
+Unsupported blockers and two skipped-context runs remained; the advisory policy
+did not reliably enforce the requested gate. Matching reject verdicts sometimes
+had unrelated or misleading findings. Both iterations failed the efficiency
+screen. Keep Review opt-in; [verified result/evidence validation](review-evidence-contract.md)
+is an implementation requirement, not a capability established by current receipts.
+
 ## First remove comparison ambiguity, without model calls
 
 1. Inventory the actual prompt, hooks, native skills, MCP instructions and tools

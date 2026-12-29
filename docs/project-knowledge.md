@@ -222,6 +222,9 @@ The procedure requires a demonstrated behavior regression before a blocking
 finding. The host agent applies that instruction; Reflect does not mechanically
 validate arbitrary review prose. Reported `used` and `verification_passed` values
 remain agent claims, so evaluation checks actual commands and observations.
+The current [behavior-evidence replay](review-behavior-evidence-replay.md) still
+contains unsupported blockers and skipped context calls. Review remains opt-in
+advisory guidance; a verified finding/verdict boundary has not been implemented.
 A Stop reminder can cost one extra agent turn for an open assisted task.
 A reminder is scoped to the exact workspace, client, session and available
 worker ID. Ambiguous open tasks suppress the reminder. Each worker should

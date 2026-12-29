@@ -94,6 +94,8 @@
 
 ### Changed
 
+- Specify affected-path coverage and passing-base/failing-candidate behavioral assertions in opt-in Review guidance. This remains advisory: development replays still contain unsupported blockers and missing-context failures, so it is not a verified blocking gate.
+
 - Show the actual controlled-evaluation treatment, precise USD estimates, task-time totals and measurement coverage in Impact. Keep workflow comparison counts distinct, and make long AI questions readable on mobile without hiding the complete question.
 
 - Explain the engineering value and evidence requirements in the Inbox, Workflows, Skills and Impact views, including a useful next step when no controlled tests are recorded.
@@ -143,8 +145,6 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
-
-- Require a passing-base/failing-candidate behavioral assertion in Review guidance before a blocking finding. Exercise the affected path, keep unverified risks non-blocking, and exclude implementation metadata as the failure oracle; callers must report exact checks, the changed cause and user impact.
 
 - Keep the Review procedure unambiguous when included in a review prompt, so slash-separated checklist wording cannot suppress its repository offer.
 
