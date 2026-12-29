@@ -144,6 +144,8 @@
 
 ### Fixed
 
+- Align the token-usage skill's harness display name with `reflect-usage`, matching the other bundled skill names.
+
 - Default agent-facing History search to explicitly labelled any-word lexical retrieval, while preserving all-word, phrase and substring search. Sentence-length queries no longer require every word to occur in one historical message; workspace consent and source citations remain enforced.
 - Return matching windows and the latest conversational message in one bounded History packet. Keep retrieval mode and word matching separate; latest text remains untrusted evidence rather than an accepted-decision label.
 
