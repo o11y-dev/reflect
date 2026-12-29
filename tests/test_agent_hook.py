@@ -41,6 +41,13 @@ def test_review_target_is_bounded_and_unambiguous(question, expected):
     assert agent_hook.AGENTS['review'].target(question) == expected
 
 
+def test_review_procedure_preserves_explicit_prompt_repository():
+    from reflect.background_agents import PROCEDURE
+
+    prompt = 'Review PR org/service. Apply this review procedure:\n' + PROCEDURE
+    assert agent_hook.AGENTS['review'].target(prompt) == 'org/service'
+
+
 @pytest.mark.parametrize('fields', [
     {'background_agent': 'review'},
     {'background_target': 'org/service'},

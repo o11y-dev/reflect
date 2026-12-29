@@ -25,7 +25,7 @@ PROCEDURE = (
     '3. Block only when an assertion of the required output, side effect, error or state '
     'passes on the base (or a cited checked prior observation) and fails on the candidate '
     'under comparable inputs. Printing different implementation classes or comparing '
-    'library/default metadata cannot serve as the failure oracle. Include the exact test '
+    'library or default metadata cannot serve as the failure oracle. Include the exact test '
     'or command, expected and observed results, changed cause and user impact. Limit claims '
     'to the inputs and paths actually checked.\n'
     '4. Before requesting changes, recheck every blocker against step 3. Remove blockers '
