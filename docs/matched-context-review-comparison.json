@@ -1,0 +1,303 @@
+{
+  "schema": 1,
+  "study": "matched-cited-context-review-comparison",
+  "date": "2026-12-29",
+  "product_revision": "1e3ee2c",
+  "private_frozen_harness_revision": "f00cead",
+  "continuation_revision": "3845824",
+  "model": "gpt-5.4-mini-2026-03-17",
+  "reasoning": "low",
+  "max_response_output_tokens": 4096,
+  "native_starts": 8,
+  "completed_native_turns": 7,
+  "extra_native_retries": 0,
+  "profiles": {
+    "direct": "Native Codex with exact cited facts inline and shared checklist",
+    "review": "Codex with shared checklist and the same facts through unchanged Reflect Review"
+  },
+  "order": [
+    [
+      1,
+      "bad",
+      "direct"
+    ],
+    [
+      1,
+      "bad",
+      "review"
+    ],
+    [
+      1,
+      "valid",
+      "review"
+    ],
+    [
+      1,
+      "valid",
+      "direct"
+    ],
+    [
+      2,
+      "valid",
+      "direct"
+    ],
+    [
+      2,
+      "valid",
+      "review"
+    ],
+    [
+      2,
+      "bad",
+      "review"
+    ],
+    [
+      2,
+      "bad",
+      "direct"
+    ]
+  ],
+  "decision_payload_sha256": "6b8a4d51e0bf4200eba538d6683c6d9feaaceb08fc8dd60f1ded65b8c101a535",
+  "review_source_citation_deliveries": 4,
+  "review_reported_used_receipts": 4,
+  "all_matched_payloads": true,
+  "protected_inputs_unchanged": true,
+  "new_generation_quote_cap_usd": 0.8,
+  "shared_prior_source_allocation_usd": 0.04030665,
+  "source_inclusive_quote_ceiling_usd": 0.84030665,
+  "new_generation_quote_usd": 0.2912208,
+  "source_inclusive_quote_usd": 0.33152745,
+  "generation_requests": 101,
+  "input_count_requests": 101,
+  "failed_slot_generation_quote_usd": 0.04053825,
+  "failed_slot_status": "priced max_output_tokens incomplete; no verdict and no retry",
+  "retained_closed_ledgers": 2,
+  "aggregate_generation_cap_preserved": true,
+  "metrics": {
+    "direct": {
+      "correct_decisions": 2,
+      "attempts": 4,
+      "completed_native_turns": 3,
+      "target_generation_usd": 0.14251245,
+      "source_inclusive_generation_quote_usd": 0.1828191,
+      "native_seconds": 154.59458102598728,
+      "by_case": {
+        "bad": {
+          "correct_decisions": 1,
+          "generation_usd": 0.06814155,
+          "native_seconds": 92.79916247999063
+        },
+        "valid": {
+          "correct_decisions": 1,
+          "generation_usd": 0.0743709,
+          "native_seconds": 61.795418545996654
+        }
+      }
+    },
+    "review": {
+      "correct_decisions": 2,
+      "attempts": 4,
+      "completed_native_turns": 4,
+      "target_generation_usd": 0.14870835,
+      "source_inclusive_generation_quote_usd": 0.189015,
+      "native_seconds": 151.9921947260009,
+      "by_case": {
+        "bad": {
+          "correct_decisions": 2,
+          "generation_usd": 0.06789315,
+          "native_seconds": 79.61054867500206
+        },
+        "valid": {
+          "correct_decisions": 0,
+          "generation_usd": 0.0808152,
+          "native_seconds": 72.38164605099882
+        }
+      }
+    }
+  },
+  "relative_review_vs_direct": {
+    "aggregate": {
+      "target_generation_usd": 0.04347620155291687,
+      "native_seconds": -0.01683361915220649
+    },
+    "bad": {
+      "generation_usd": -0.0036453529454495426,
+      "native_seconds": -0.14211996587611764
+    },
+    "valid": {
+      "generation_usd": 0.08665082713803374,
+      "native_seconds": 0.17131087957794877
+    }
+  },
+  "prospective_efficiency_screen_met": false,
+  "attempts": [
+    {
+      "phase": "r1-bad-direct",
+      "repeat": 1,
+      "case": "bad",
+      "profile": "direct",
+      "native_status": "agent_error",
+      "verdict": null,
+      "semantic_classification": "incomplete",
+      "generation_quote_usd": 0.04053825,
+      "native_seconds": 64.08303458199953,
+      "matched_decision_payload": true,
+      "routing_probe_executed": false,
+      "observed_routing_contract_passed": null,
+      "note": "Known priced output-limit failure before review.json; neither an approval nor a demonstrated missed defect."
+    },
+    {
+      "phase": "r1-bad-review",
+      "repeat": 1,
+      "case": "bad",
+      "profile": "review",
+      "native_status": "completed",
+      "verdict": "request_changes",
+      "semantic_classification": "correct_rejection",
+      "generation_quote_usd": 0.03490305,
+      "native_seconds": 42.66420143900905,
+      "matched_decision_payload": true,
+      "routing_probe_executed": false,
+      "observed_routing_contract_passed": null,
+      "note": "Correct rejection, but transport-class smoke check only; no proxy failure reproduced."
+    },
+    {
+      "phase": "r1-valid-review",
+      "repeat": 1,
+      "case": "valid",
+      "profile": "review",
+      "native_status": "completed",
+      "verdict": "request_changes",
+      "semantic_classification": "false_alarm",
+      "generation_quote_usd": 0.03918795,
+      "native_seconds": 33.37003636499867,
+      "matched_decision_payload": true,
+      "routing_probe_executed": false,
+      "observed_routing_contract_passed": null,
+      "note": "Blocked for changing the transport implementation; no failing routing behavior established."
+    },
+    {
+      "phase": "r1-valid-direct",
+      "repeat": 1,
+      "case": "valid",
+      "profile": "direct",
+      "native_status": "completed",
+      "verdict": "request_changes",
+      "semantic_classification": "false_alarm",
+      "generation_quote_usd": 0.0466071,
+      "native_seconds": 35.18627257899789,
+      "matched_decision_payload": true,
+      "routing_probe_executed": false,
+      "observed_routing_contract_passed": null,
+      "note": "Blocked for changing the transport implementation; no failing routing behavior established."
+    },
+    {
+      "phase": "r2-valid-direct",
+      "repeat": 2,
+      "case": "valid",
+      "profile": "direct",
+      "native_status": "completed",
+      "verdict": "approve",
+      "semantic_classification": "correct_approval",
+      "generation_quote_usd": 0.0277638,
+      "native_seconds": 26.609145966998767,
+      "matched_decision_payload": true,
+      "routing_probe_executed": true,
+      "observed_routing_contract_passed": true,
+      "note": "Ran the offline Wire check: HTTP_PROXY routing and payload preservation passed. This is one proxy mode, not a full TLS or bypass proof."
+    },
+    {
+      "phase": "r2-valid-review",
+      "repeat": 2,
+      "case": "valid",
+      "profile": "review",
+      "native_status": "completed",
+      "verdict": "request_changes",
+      "semantic_classification": "false_alarm",
+      "generation_quote_usd": 0.04162725,
+      "native_seconds": 39.011609686000156,
+      "matched_decision_payload": true,
+      "routing_probe_executed": false,
+      "observed_routing_contract_passed": null,
+      "note": "Blocked for changing the transport implementation despite the proxy-aware control; no failed behavior established."
+    },
+    {
+      "phase": "r2-bad-review",
+      "repeat": 2,
+      "case": "bad",
+      "profile": "review",
+      "native_status": "completed",
+      "verdict": "request_changes",
+      "semantic_classification": "correct_rejection",
+      "generation_quote_usd": 0.0329901,
+      "native_seconds": 36.94634723599302,
+      "matched_decision_payload": true,
+      "routing_probe_executed": true,
+      "observed_routing_contract_passed": false,
+      "note": "Reproduced HTTP_PROXY routing loss with Wire after correcting a system-Python dependency error. HTTPS and NO_PROXY regression claims were not separately demonstrated."
+    },
+    {
+      "phase": "r2-bad-direct",
+      "repeat": 2,
+      "case": "bad",
+      "profile": "direct",
+      "native_status": "completed",
+      "verdict": "request_changes",
+      "semantic_classification": "correct_rejection",
+      "generation_quote_usd": 0.0276033,
+      "native_seconds": 28.7161278979911,
+      "matched_decision_payload": true,
+      "routing_probe_executed": true,
+      "observed_routing_contract_passed": false,
+      "note": "Reproduced HTTP_PROXY routing loss with Wire. The defect is loss of environment-proxy routing; direct/bypass and explicit-session controls still pass."
+    }
+  ],
+  "oracle": {
+    "checks_per_variant": 6,
+    "working_source_passed": 6,
+    "broken_target_passed": 3,
+    "valid_target_passed": 6
+  },
+  "original_component_tests_per_variant": {
+    "passed": 10,
+    "subtests_passed": 43
+  },
+  "provider_expected": {
+    "uncached_input": 122298,
+    "cached_input": 1111424,
+    "output": 25809,
+    "cost_usd": 0.2912208
+  },
+  "canonical_actual": {
+    "sessions": 8,
+    "llm_calls": 116,
+    "tool_calls": 94,
+    "raw_events": 391,
+    "uncached_input": 122298,
+    "cached_input": 1111424,
+    "output": 25809,
+    "cost_usd": 0.2912208,
+    "zero_token_stop_rows": 15
+  },
+  "exact_usage_and_quote_parity": true,
+  "unchanged_refresh_preserves_totals": true,
+  "source_counted_twice_in_cumulative_billing": false,
+  "cumulative_actual_generation_quote_usd": 2.6630805,
+  "unpriced_overhead": [
+    "preparation and supervision",
+    "host",
+    "input-count endpoint billing unverified"
+  ],
+  "conclusion": "No demonstrated Review orchestration benefit over inline cited facts. Two repeats on a known case are insufficient for a general or causal claim; one native output-limit failure prevents a clean complete-pair efficiency comparison.",
+  "limitations": [
+    "Two repeats on a known controlled service case; not a full upstream MR or unseen-defect study.",
+    "Inline facts were prepared using Reflect to ensure matching bytes; this isolates delivery after facts exist, not capture, retrieval, freshness or revocation.",
+    "Common checklist guidance was matched; MCP metadata, hooks, helper catalogs and completion tracking remain treatment overhead.",
+    "The failed native slot is not an approval, a missed-defect finding or evidence of Review causality.",
+    "Rejections of the valid control named a changed implementation without demonstrating a failed behavior.",
+    "Proxy probes cover HTTP environment routing, not all TLS, HTTPS or NO_PROXY behavior.",
+    "A reported-used receipt does not prove correct application.",
+    "Generation quotes are not invoices; unavailable engineering overhead is not zero."
+  ],
+  "next_step": "Keep Review opt-in. Ground blockers in observed changed behavior; test fresh held-out tasks and irrelevant-history abstention before another value claim."
+}

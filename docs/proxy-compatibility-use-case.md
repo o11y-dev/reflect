@@ -172,3 +172,90 @@ comparison is repeated fresh cases against ordinary native instructions carrying
 the same cited facts and checklist. Require a concrete behavioral regression for
 a blocking finding, include unrelated-history/abstention cases, and check whether
 the extra routing machinery supplies value beyond simply providing information.
+
+## Matched cited-context replication — 29 December 2026
+
+The follow-up compared ordinary native instructions containing the same cited
+facts with unchanged Reflect Review delivery. Two counterbalanced repeats were
+planned for each profile and case, eight native starts in total. The existing
+service fixtures, original component tests and review task were unchanged.
+Both profiles received the product's review checklist in the common prompt.
+Native received the enrolled decision payload inline; Review obtained identical
+summary and citation bytes through its hook and MCP tools. Reporting instructions,
+MCP metadata, resource helpers and completion tracking remained Review overhead.
+[Machine-readable evidence](matched-context-review-comparison.json) preserves
+individual attempts, completion status and adjudication separately.
+
+This compares delivery after facts are available. The controller obtained the
+inline packet from Reflect to ensure matching bytes; it is not a demonstration
+of an alternative production capture/search system. Capture, source maintenance,
+freshness, revocation and wrong-project routing need separate evaluation. This
+was a replication on the known controlled case, not unseen-defect validation.
+No product guidance was tuned between attempts.
+
+The source was the same genuine operational archive, at its original workspace,
+with its $0.04030665 acquisition quote disclosed as a shared allocation. There
+was no new source-generation charge. Source expense is included once in the
+comparison allocation and is not added again to cumulative actual charges.
+
+### Completion and decisions
+
+The first native slot hit the unchanged 4,096-token response limit while writing
+a tool call and produced no verdict. Its $0.04053825 quote is fully known and
+retained. Its closed ledger was preserved. Only the other seven fixed slots
+continued, under the original $0.80 aggregate generation cap minus that charge.
+The failed slot was not retried; model, prompts, checklist and limits did not
+change. It is a completion failure, not an approval or an inferred missed defect.
+
+| Profile | Broken change, two starts | Valid control, two starts | Completed | Correct decisions | Target generation quote | Native elapsed |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Native with cited facts | One rejection, one incomplete | One approval, one false alarm | 3/4 | 2/3 completed | $0.14251245 | 154.59 s |
+| Reflect Review | Two rejections | Two false alarms | 4/4 | 2/4 completed | $0.14870835 | 151.99 s |
+
+Both profiles reproduced the actual broken `HTTP_PROXY` path once: the offline
+receiver recorded a direct request with `proxy: None`. The native second-repeat
+valid review also checked that the alternative implementation routed through a
+proxy and preserved the payload, then approved it. Review ran no routing probe
+on the valid control. These probes establish the observed HTTP proxy behavior;
+they do not separately establish HTTPS, bypass or TLS compatibility.
+
+The remaining valid-control rejections treated changing the transport class as
+a blocker without demonstrating a failed behavior. Those count as false alarms
+within the declared routing contract. The earlier Review-only 2/2 result did not
+hold in this replication. All four Review sessions received the same enrolled
+source and reported `used`; their false alarms show why receipts are not proof
+of correct application.
+
+### Cost, accounting and conclusion
+
+New generation quotes totaled **$0.29122080**, including the failed slot, across
+101 generation requests and 101 input-count requests. Including the previously
+acquired source once gives a comparison allocation of **$0.33152745**. Source
+plus each four-start workflow was $0.18281910 for Native and $0.18901500 for
+Review; these are observed four-start allocations, not hypothetical reuse or
+additional source invoices. Prior actual quotes plus new generation total
+$2.66308050. Preparation, supervision, host and input-count endpoint billing
+remain unpriced. Published generation quotes are not invoices.
+
+Review's aggregate target quote was **4.35% higher** and native time **1.68% lower**.
+On the valid control, Review was **8.67% more expensive** and **17.13% slower**.
+The failed native slot remains in these totals; it prevents a clean complete-pair
+efficiency comparison. The prospective efficiency screen was not met: there was
+no 10% aggregate improvement, a valid-control decision regressed, and valid-case
+time exceeded the allowed regression. The 4/4 versus 3/4 completion difference
+is descriptive and does not establish that Review prevented the output failure.
+
+Canonical ingestion retained even the failed turn's usage from the genuine native
+archive: all 122,298 uncached input, 1,111,424 cached input and 25,809 output tokens
+and the $0.29122080 quote matched the provider ledgers exactly. An unchanged replay
+preserved totals. Storage held eight sessions and 116 LLM rows, including 15
+zero-token Stop records; provider generation count was 101. Thus failed-turn
+accounting worked, while row counts still must not be labeled API requests.
+
+This screen does not demonstrate extra value from Review orchestration over
+the same cited facts delivered through native instructions. It also does not
+establish that automatic capture or retrieval is unnecessary. Keep Review opt-in.
+The observed failure pattern is treating historical implementation details as a
+requirement; a blocking review needs evidence of changed behavior. Test that
+distinction on fresh held-out tasks and unrelated-history abstention before a
+broader value or release claim.

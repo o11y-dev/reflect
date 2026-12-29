@@ -40,6 +40,19 @@ over ordinary instructions carrying the same facts. Keep it opt-in while testing
 that simpler control. The [recorded results](proxy-compatibility-screen.json)
 include false alarms, source expense, exact usage reconciliation and limitations.
 
+The subsequent [matched cited-context replication](proxy-compatibility-use-case.md#matched-cited-context-replication--29-december-2026)
+did not establish extra Review value. Across four starts per profile, Native
+with the same facts completed three and made two correct decisions; Review
+completed four and made two correct decisions. Review falsely rejected both
+valid controls, compared with one Native false alarm. Each reproduced the broken
+proxy path once. New generation quotes were $0.29122080 including the priced
+native output-limit failure, or $0.33152745 including the prior source allocation.
+Review cost 4.35% more; valid-control time increased 17.13%. The efficiency screen
+was not met, and the failed cell prevents a clean complete-pair comparison.
+Canonical accounting retained that failure's usage exactly. These results support
+keeping Review opt-in and testing behavioral evidence, rather than promoting the
+earlier small positive screen into a general claim.
+
 ## First remove comparison ambiguity, without model calls
 
 1. Inventory the actual prompt, hooks, native skills, MCP instructions and tools
