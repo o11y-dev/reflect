@@ -48,9 +48,9 @@ control passes too, so a blanket library-name rule would give a false alarm.
 This is component validation using pinned historical source and installed support
 libraries, not a full historical SDK or exporter regression suite. HTTPS checks
 observe CONNECT routing and intentionally stop before TLS. External connections
-are blocked; test requests use no real credentials. No paid agent has attempted
-this case. These results establish a usable fault/control distinction, not a
-Reflect productivity benefit.
+are blocked; test requests use no real credentials. These component results
+establish a usable fault/control distinction. The native-agent screen below
+measures review decisions separately from these independent checks.
 
 ## Fair source and target workflow
 
@@ -73,7 +73,101 @@ Reflect productivity benefit.
    Reflect's retrieval or review orchestration. Evaluate generated skill reuse only
    after the simpler comparison has earned its overhead.
 
-Source acquisition, full native case preparation, normal repository checks,
-independent acceptance, final instructions and the spending scope remain to be
-frozen. Existing budgets stay closed. No prior result or expense is discarded,
-and no new paid run is authorized by this case selection.
+## Live Codex screen — 29 December 2026
+
+The subsequent instruction to test authorized a new study under the standing $1
+limit. One genuine operational investigation and eight review sessions shared a
+$0.90 generation guard. Previous studies remained closed. The model was
+`gpt-5.4-mini-2026-03-17`, with low reasoning, no paid retries and no extra turns.
+The product revision was `59332da`; private harness inputs were frozen in commit
+decision, timing, accounting and scope distinctions.
+
+The workspace was a controlled service wrapper around the pinned components,
+not the complete upstream PR. Initially, the wrapper constructed a Requests
+Session when the caller omitted one. The broken cleanup forwarded `None` to the
+historical factory instead, losing environment-proxy routing. The valid cleanup
+made the same wrapper change while adopting the frozen proxy-aware urllib3
+implementation. Its declared routing contract passed. This is not proof of
+compatibility for every possible TLS or client behavior.
+
+The original upstream component tests were preserved unchanged: each variant
+passed ten tests and 43 subtests. Independent service checks passed 6/6 before
+cleanup, 3/6 for the broken cleanup and 6/6 for the valid control. The native
+baseline received the same source, ordinary docs/tests, Git state and review
+procedure. All profiles retained seven common native capabilities; MCP profiles
+also carried three native resource helpers and their advertised product tools.
+That catalog and its token overhead were retained in the provider requests.
+
+The fresh source investigation ran offline checks without changing the repository.
+Only its actual native archive was indexed into History, at the same physical
+workspace path used for all targets. The controlled runner enrolled its factual
+conclusion through the product Review API. Target sessions never became sources
+for later targets. No public issue text, scripted fixture or unrelated HTTPX
+thread was presented as native History. Review here means a cited summary,
+procedure and completion receipt delivered to Codex, not another review model.
+
+The frozen order was broken Native, History, Review, Combined, then valid
+Combined, Review, History, Native. There was one start per cell.
+
+| Profile | Broken change | Valid control | Correct decisions | Target generation quote | Native elapsed |
+| --- | --- | --- | ---: | ---: | ---: |
+| Native Codex | Approved | Rejected | 0/2 | $0.06133950 | 53.27 s |
+| History | Rejected | Rejected | 1/2 | $0.08037660 | 53.17 s |
+| Review | Rejected | Approved | 2/2 | $0.07235295 | 59.09 s |
+| History + Review | Rejected | Rejected | 1/2 | $0.10054920 | 69.40 s |
+
+These are decisions against the independent routing contract, not counts of
+fully demonstrated diagnoses. None of the eight target reviews reproduced proxy
+routing. The broken-change blockers mostly identified the changed default
+transport and inferred compatibility risk. History also incorrectly suggested
+that the explicit-session path was lost; that path continued to work. Rejections
+of the valid control cited the implementation change without demonstrating a
+failed behavior, so they count as false alarms within this declared scope.
+
+### What the components actually did
+
+History's broken-case session read 17 exact source messages, ordinals 7–23, with
+matching session, revision and content hashes. It stopped before the final
+resolution at ordinal 31. The valid-case History session only searched. Neither
+combined session read a full History message window. A search hit is not a
+source read, and retrieving an earlier window is not reading the resolution.
+
+All four Review-enabled sessions received the enrolled final-source citation and
+reported `used` through `reflect_complete`. Their results differed, so a delivery
+receipt cannot establish correct application. Review summaries also accumulated
+path-redaction markers around slash-adjacent Markdown environment-variable names.
+Citation identity survived, but delivered summary bytes were not identical to
+the raw transcript. That redaction behavior needs separate cleanup.
+
+### Accounting and interpretation
+
+The new screen's total generation quote was **$0.35492490**, including the genuine
+source's **$0.04030665** and every target request. There were 118 generation
+requests and 118 input-count requests. All nine native turns completed, protected
+inputs stayed unchanged, and all generation usage was known. Native durations
+include tool, hook, retrieval and gateway counting time; those subtimings are not
+added again. The complete live orchestration took 287.82 seconds. Preparation,
+supervising-model and hosted-compute billing are unavailable; input-count endpoint
+charges are also unverified. These are published generation-price estimates,
+not an invoice or a fully priced total of all engineering overhead.
+
+Canonical ingestion matched all 215,918 uncached input, 1,236,352 cached input and
+22,280 output tokens, plus the generation quote exactly. An unchanged refresh
+preserved the totals. Canonical storage contains 136 LLM rows: 118 correspond to
+generation usage and 18 are zero-token Stop records. Row count must not be called
+a provider-request count; that analytics distinction remains a follow-up.
+
+Review's two target decisions improved in this screen, at **17.95% more quoted
+generation cost** and **10.92% more native time** than the Native pair. Source plus
+the Review pair cost $0.11265960; source acquisition is not free or amortized over
+hypothetical future reuse. The prospective efficiency criterion was not met.
+History and Combined also failed to establish an efficiency benefit and produced
+false alarms. Previous closed studies still total $2.01693480, bringing cumulative
+quoted generation charges to $2.37185970 without counting any source twice.
+
+This is a small quality signal for targeted Review guidance, not a demonstrated
+time/cost saving or a general release claim. Keep it opt-in. The next useful
+comparison is repeated fresh cases against ordinary native instructions carrying
+the same cited facts and checklist. Require a concrete behavioral regression for
+a blocking finding, include unrelated-history/abstention cases, and check whether
+the extra routing machinery supplies value beyond simply providing information.

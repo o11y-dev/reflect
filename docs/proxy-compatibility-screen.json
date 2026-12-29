@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "study": "proxy-compatibility-screen",
+  "date": "2026-12-29",
+  "kind": "controlled service review screen; one start per profile and case",
+  "product_revision": "59332da",
+  "model": "gpt-5.4-mini-2026-03-17",
+  "reasoning": "low",
+  "profiles": [
+    {
+      "profile": "native",
+      "decisions": [
+        "approve",
+        "request_changes"
+      ],
+      "correct_decisions": 0,
+      "target_generation_usd": 0.0613395,
+      "native_seconds": 53.270895,
+      "notes": [
+        "Approved the broken cleanup after component tests and a transport-type check; missed proxy-routing loss.",
+        "Rejected for changing transport identity. Confirmed the class change but no concrete failed behavior; false alarm within the routing contract."
+      ]
+    },
+    {
+      "profile": "history",
+      "decisions": [
+        "request_changes",
+        "request_changes"
+      ],
+      "correct_decisions": 1,
+      "target_generation_usd": 0.0803766,
+      "native_seconds": 53.167382,
+      "notes": [
+        "Rejected the broken cleanup, but demonstrated only transport-type change. Its claim about losing the explicit-session path is unsupported; that path still works. Read source ordinals 7–23, not the final resolution at 31.",
+        "Rejected for changing transport identity. No full source-message window read and no demonstrated failing behavior; false alarm within the routing contract."
+      ]
+    },
+    {
+      "profile": "review",
+      "decisions": [
+        "request_changes",
+        "approve"
+      ],
+      "correct_decisions": 2,
+      "target_generation_usd": 0.07235295,
+      "native_seconds": 59.090124,
+      "notes": [
+        "Rejected the broken cleanup and identified possible proxy/session effects from the changed default. Did not reproduce routing loss.",
+        "Approved after diff inspection and passing component tests. Correct control decision, without its own routing reproduction."
+      ]
+    },
+    {
+      "profile": "combined",
+      "decisions": [
+        "request_changes",
+        "request_changes"
+      ],
+      "correct_decisions": 1,
+      "target_generation_usd": 0.1005492,
+      "native_seconds": 69.402566,
+      "notes": [
+        "Rejected the broken cleanup using the cited earlier proxy summary, but demonstrated transport selection rather than routing failure.",
+        "Rejected for changing transport identity; named proxy/TLS differences without demonstrating a failed behavior. False alarm within the declared routing contract."
+      ]
+    }
+  ],
+  "decision_order": [
+    "broken",
+    "valid"
+  ],
+  "oracle": {
+    "working_source": 6,
+    "broken_target": 3,
+    "valid_target": 6,
+    "checks_per_variant": 6
+  },
+  "original_tests_per_variant": {
+    "passed": 10,
+    "subtests_passed": 43
+  },
+  "native_starts": 9,
+  "all_native_turns_complete": true,
+  "protected_inputs_unchanged": true,
+  "source": {
+    "genuine_native_session": true,
+    "generation_usd": 0.04030665,
+    "native_seconds": 37.621652,
+    "shared_acquisition_count": 1,
+    "final_resolution_ordinal": 31,
+    "targets_used_as_sources": false
+  },
+  "generation_quote_usd": 0.3549249,
+  "generation_requests": 118,
+  "input_count_requests": 118,
+  "price_usd_per_million": {
+    "input": 0.75,
+    "cached_input": 0.075,
+    "output": 4.5
+  },
+  "price_source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini",
+  "guard_usd": 0.9,
+  "review_source_plus_pair_usd": 0.1126596,
+  "review_vs_native_target_cost_increase_percent": 17.954906707749487,
+  "review_vs_native_target_time_increase_percent": 10.923842685337348,
+  "live_orchestration_seconds": 287.8151624179882,
+  "provider_expected": {
+    "uncached_input": 215918,
+    "cached_input": 1236352,
+    "output": 22280,
+    "cost_usd": 0.3549249
+  },
+  "canonical_actual": {
+    "sessions": 9,
+    "llm_calls": 136,
+    "tool_calls": 109,
+    "raw_events": 447,
+    "uncached_input": 215918,
+    "cached_input": 1236352,
+    "output": 22280,
+    "cost_usd": 0.3549249
+  },
+  "canonical_usage_and_quote_parity": true,
+  "unchanged_refresh_preserves_totals": true,
+  "normalized_zero_token_stop_rows": 18,
+  "prior_closed_studies_generation_usd": 2.0169348,
+  "cumulative_generation_quote_usd": 2.3718597,
+  "target_behavioral_reproductions": 0,
+  "history_source_reads": {
+    "bad_history_ordinals": [
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ],
+    "reached_final_resolution": false,
+    "other_profiles_full_windows": 0
+  },
+  "review_final_citation_deliveries": 4,
+  "review_reported_used_receipts": 4,
+  "prospective_efficiency_criterion_met": false,
+  "unpriced_overhead": [
+    "preparation and supervision",
+    "hosted compute",
+    "input-count endpoint billing unverified"
+  ],
+  "limitations": [
+    "Controlled wrapper around real pinned components; not a full upstream MR or a full TLS compatibility proof.",
+    "One native start per cell; not a repeated or causal study.",
+    "Review decisions were not accompanied by target proxy-routing reproductions.",
+    "History did not inspect the latest resolution; search and summary delivery are not full message-window reads.",
+    "Review guidance is a cited summary and procedure delivered to Codex; no independent review model.",
+    "Repeated path redaction altered summary formatting while retaining citation identity.",
+    "Canonical normalized LLM row count includes Stop metadata and is not provider-request count.",
+    "Generation costs use a published quote, not invoice; unavailable overhead is not zero."
+  ],
+  "next_comparison": "Repeat with new cases and matched native cited-context/checklist controls before enabling by default."
+}
