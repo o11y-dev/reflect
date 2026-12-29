@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from reflect.application import ReflectApplication
 from reflect.authoring_harnesses import AuthoringHarnesses
@@ -62,6 +62,8 @@ class DecisionReview(AgentScope):
 
 class ContextRequest(RequestModel):
     background_agent: str = ''
+    background_target: str = Field(default='', max_length=160,
+                                   pattern=r'^(?:[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+)?$')
     runtime_agent_id: str = Field(default='', max_length=256)
     question: str
     path: str
@@ -73,6 +75,12 @@ class ContextRequest(RequestModel):
     skill_version_id: str | None = None
     evaluation_root: str | None = None
     evaluation_assignment: str | None = None
+
+    @model_validator(mode='after')
+    def background_target_required(self):
+        if bool(self.background_agent) != bool(self.background_target):
+            raise ValueError('Pass background_agent and its exact background_target together.')
+        return self
 
 
 class CompletionRequest(RequestModel):
@@ -135,6 +143,7 @@ class ProductResources:
         arguments['path'] = Path(arguments['path']).expanduser().resolve()
         arguments['task_file'] = Path(arguments['task_file']) if arguments['task_file'] else None
         name = arguments.pop('background_agent')
+        target = arguments.pop('background_target')
         if name and name not in AGENTS:
             raise ValueError('Unknown background agent')
         actor = arguments.pop('runtime_agent_id')
@@ -152,7 +161,7 @@ class ProductResources:
         extra = {}
         if name and not evaluation_root and start.runtime_session_id and start.runtime_agent:
             extra['background_agent'] = self.background_agents.lookup(start.workspace_path, start.runtime_agent,
-                start.runtime_session_id, AGENTS[name].target(request.question), name=name, actor=actor, task_id=start.task_run_id)
+                start.runtime_session_id, target, name=name, actor=actor, task_id=start.task_run_id)
         self.inbox.start(start)
         self.runner.jobs.submit('task_projection', {})
         status = self.inbox.status(start.task_run_id)

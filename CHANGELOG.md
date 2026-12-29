@@ -144,6 +144,8 @@
 
 ### Fixed
 
+- Preserve the repository target from review hooks through MCP as a separate validated field, so shortened task questions retain cited review guidance. Backend API 17 requires restarting older backends; review context calls require both `background_agent` and `background_target`.
+
 - Align the token-usage skill's harness display name with `reflect-usage`, matching the other bundled skill names.
 
 - Default agent-facing History search to explicitly labelled any-word lexical retrieval, while preserving all-word, phrase and substring search. Sentence-length queries no longer require every word to occur in one historical message; workspace consent and source citations remain enforced.
