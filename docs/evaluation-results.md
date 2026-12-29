@@ -2,6 +2,11 @@
 
 Reflect has not demonstrated a reliable engineering time or cost benefit. This record preserves the unsuccessful pilot and the limits of later readiness checks; subsequent implementation changes do not change those measurements or their original criteria.
 
+The proposed [component value evaluation](component-value-evaluation.md) compares
+History, review guidance and skills against native harness capabilities and
+simpler delivery, with explicit keep, merge and retire decisions. It is a protocol,
+not a new measured result or authorization for paid runs.
+
 ## OpenTelemetry History audit — 28 December 2026
 
 The [native History investigation](otel-history-evaluation.md) verified actual
