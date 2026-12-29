@@ -199,6 +199,10 @@ failure with a passing base result or an applicable cited prior observation.
 Include the check, expected and observed behavior, changed cause and user impact.
 A changed implementation alone is insufficient. Keep unverified risks non-blocking
 and state evidence gaps without claiming untested behavior is safe.
+The check's oracle must be a required output, effect, error or state, rather than
+implementation metadata. Exercise the affected path and a relevant control;
+a bypass-only control cannot clear a path it did not exercise. Recheck every
+proposed blocker against the passing-base/failing-candidate behavioral assertion.
 Call reflect_complete once with the task ID and outcome. If offered
 guidance, report disposition used, skipped or not_applicable. Leave verification
 unset if unobserved. If Reflect is unavailable, continue the review.
