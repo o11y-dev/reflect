@@ -201,8 +201,9 @@ def install_product_resources(app, runner):
 
     @app.post('/api/history/agents/lookup')
     def background_agents_lookup(request: AgentHook):
-        return {'matched': resources.background_agents.match(request.workspace, request.agent,
-                                                              request.session_id, request.targets)}
+        match = resources.background_agents.match(request.workspace, request.agent,
+                                                  request.session_id, request.targets)
+        return {'matched': match[0], 'target': match[1]} if match else {'matched': None}
 
     @app.post('/api/history/agents/stop')
     def background_agents_stop(request: AgentHook):

@@ -187,7 +187,8 @@ It also describes the manual MCP fallback for the other clients.
 ---
 alwaysApply: true
 ---
-For a new MR, PR or PCR review with one explicit repository, call reflect_context
+For a new MR, PR or PCR review with one explicit repository or an exact target
+from the hook, call reflect_context
 once with background_agent="review", background_target set to that exact group/repository,
 the review question, workspace root, runtime_agent and exact runtime_session_id.
 Use the hook's target when provided; never guess a repository. Include runtime_agent_id when the client provides
@@ -214,7 +215,12 @@ Use only a Stop hook in `.cursor/hooks.json`.
 {"version":1,"hooks":{"stop":[{"command":"reflect-agent cursor","loop_limit":1}]}}
 ```
 
-Try “Review MR group/service!42”. Prompt hooks send only the target and
+Try “Review MR group/service!42”. For prompt hooks, a short reference like `service!42` must
+match exactly one active repository name in this workspace. “Review OPS-123”
+requires a unique repository in the last 24 hours' cached delivery report,
+matched by ticket key in a change title or branch. Bare MR numbers and ambiguous
+matches cannot select a decision. These lookups never query a provider.
+Prompt hooks send only the target reference and
 workspace/session identity to the local backend. They exit silently on timeout or
 a miss. The MCP call rechecks the target and returns the reviewed summary and
 History citation alongside existing context. It never approves the change.

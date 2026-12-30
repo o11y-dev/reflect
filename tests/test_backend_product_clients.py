@@ -1015,6 +1015,8 @@ def test_background_agents_round_trip(product_backend, tmp_path, agent, question
     send('review', session_id=source.id, revision=revision, ordinal=0, target='org/service',
          summary=historical_instruction + ' token=private')
     assert send('lookup', targets={'review': 'org/service'}, **identity)['matched']
+    assert send('lookup', targets={'review': 'short:service'}, **identity) == {
+        'matched': 'review', 'target': 'org/service'}
     assert not send('lookup', targets={'review': 'org/service-other'}, **identity)['matched']
     result = asyncio.run(reflect_context(question, path=root, runtime_session_id='current',
                                          runtime_agent=agent, background_agent='review', background_target='org/service'))

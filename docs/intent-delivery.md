@@ -1,6 +1,6 @@
 # Task interpretation and delivery
 
-Use the Delivery tab with a checkout root. This version uses backend API 16. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect. [Project filters](projects.md) in Sessions and Explore use recorded workspace identities; Delivery keeps its own checkout and evidence window.
+Use the Delivery tab with a checkout root. This version uses backend API 17. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect. [Project filters](projects.md) in Sessions and Explore use recorded workspace identities; Delivery keeps its own checkout and evidence window.
 
 ## Start with local Git
 
@@ -31,7 +31,7 @@ An execution contributes its recorded uncached input, cache-read input, cache-wr
 
 ## Optional intent analysis
 
-The agent is disabled by default. Preview the selected task before enabling background calls. To preview native fallback data first, save `--native` with no agent. A preview shows the first chunk of one eligible task. Later chunks and other tasks have different content.
+The agent is disabled by default. Preview the selected task before enabling background calls. To preview native fallback data first, save `--native` with no agent. Ordinary Preview shows the first chunk of one eligible task. Decision pilot Preview shows the full discovery input. Later chunks and other tasks have different content.
 
 ```bash
 reflect intent configure --native
@@ -67,3 +67,69 @@ The activation date counts as the first UTC day. A seven-day pilot stops admitti
 Each optional discovery host authorizes read-only provider requests for explicit repository targets in the selected workspace, including attempted operations. Use GitHub.com and at most one GitLab hostname for unqualified GitLab project IDs. Configure the corresponding authenticated CLI for each host. The worker checks repository identity, uses cached changes and schedules a monthly-window sync at most hourly during the pilot. Shell-only credentials may be unavailable to a background service. When a provider is unavailable, a prior report containing its changes remains visible with its original sync time and a warning. Discovery does not prove authorship. Unique matching Git patches are hints and do not allocate usage.
 
 Observed patterns show recurring action sequences across at least three independent conversations. They remain unverified. Changes to candidate counts update live diagnostics independently of saved Impact results. Where an older assessment can be verified, Reflect can append a reassessment using the same frozen tasks after rechecking eligibility and metric coverage. A changed task boundary or missing required data can still block the comparison.
+
+
+## Recurring decisions in Inbox
+
+With Intent enabled, Inbox can show one conditional check for a recurring goal
+and artifact in the same project and repository. Open **View evidence** to
+inspect the cited request, choice, rationale and any explicit reversal. A tool
+event, a passed check or an edited file alone cannot establish a correction.
+The rule needs a comparable procedure, three independent roots, two options
+and two roots with explicit corrections. Children count with their parent.
+Duplicate observations, unresolved ancestry, mixed tasks and marked retries
+or replays cannot supply extra support.
+
+Reflect conservatively requires quoted goal and scope, the selected option,
+and an explicit change of direction on a shared subject. The current English
+wording checks can miss paraphrases and terse corrections. Different stated
+requirements are grouped separately. Ranking uses corrected roots, then total
+roots and finally the decision ID. Missing evidence, exclusions and truncation
+appear alongside the suggestions. Counts describe the analyzed sample only.
+
+**Useful** records local feedback. **Dismiss** hides the same suggestion for
+the same project and evidence revision, even after a refresh. New evidence
+can bring a suggestion back. Neither action installs guidance, blocks a review
+or changes recorded Impact. Inbox reads never start a model. Stale report
+generations hide cards until analysis checks the current evidence again.
+
+## Run a single decision pilot
+
+1. Select the approved project and period in Delivery. Check **Decision pilot**
+   and choose **MR / PR reviews**, **PCR reviews** or **All tasks**. Click
+   **Preview task**. Review samples require an explicit review or investigation
+   request in the opening turn. With native access and an existing History
+   index, only retained, opted-in opening requests linked by timestamp to
+   exactly one execution are eligible. Missing or ambiguous matches are
+   excluded. PCR takes precedence when the request also mentions a
+   linked MR. The largest matching workspace and repository group is selected
+   before the chronological split. Smaller groups cannot add support. The
+   selection is bound to Preview and rechecked before launch. The period selects conversations. Eligible closed
+   turns and children stay with the root. Fewer than twelve eligible roots
+   produces coverage only. Otherwise Preview freezes the latest twelve, ordered
+   by start time. The oldest eight supply discovery examples. The newest four
+   stay out of discovery, including cached summaries and ordinary task analysis.
+2. Inspect the model, instructions, all eight redacted inputs and omissions
+   before continuing. Each packet keeps up to 36 events per root, favoring dialogue and both ends of the conversation. Long roots contribute the first and last six units. Masking is
+   best effort. Anonymous session and execution labels distinguish child work and later turns.
+   The selected provider may receive this content. A paused or
+   expired project cannot start a call.
+3. With the same project and pilot selected, click **Analyze task history**.
+   Reflect checks the preview, source revisions, permissions and shared daily
+   ledger again. One reservation covers the whole pilot, even on interruption
+   or failure. It never retries or falls back to another model. One CLI launch
+   can make multiple provider requests. Usage and a local price estimate are
+   shown where available. Unpriced work remains unknown.
+4. Use **Resume pilot review** to return to the review. Record all four unaided
+   checks before locking them. Verify the proposed patterns and record added
+   checks or reasons to abstain. Lock those answers before inspecting subsequent
+   turns. Record missed corrections, valid alternatives, false alarms and gaps
+   for each case. A missing opening or truncated outcome is a gap.
+5. A promising result needs a confirmed pattern, an additional check that
+   anticipates a missed correction, and an unaffected valid alternative with
+   no harmful suggestion. Otherwise retain a negative or insufficient result.
+   This retrospective exercise cannot establish savings or fewer corrections.
+
+The one-shot state, feedback and answers stay in the local analysis database.
+Changing model, agent or native access revokes the private pilot result and
+preserves a consumed reservation. Keep the split and evidence private.
