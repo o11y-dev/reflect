@@ -9,7 +9,7 @@ def test_agent_hook_avoids_repeat_or_cancel(monkeypatch, agent):
 
     def post(action, body):
         calls.append(action)
-        return {'matched': 'review', 'target': 'org/service', 'task_id': 'mcp_task_test'}
+        return {'matched': 'review', 'target': 'org/service', 'task_id': 'mcp_task_test', 'offer_id': 'a'*32}
 
     monkeypatch.setattr(agent_hook, 'post', post)
     event = {'session_id': 'one', 'conversation_id': 'one', 'cwd': '/example', 'prompt': 'Review MR org/service!42',
@@ -18,6 +18,7 @@ def test_agent_hook_avoids_repeat_or_cancel(monkeypatch, agent):
     if agent == 'cursor':
         assert not result and not calls
     else:
+        assert 'background_offer="' + 'a'*32 + '"' in result['hookSpecificOutput']['additionalContext']
         assert 'background_agent="review"' in result['hookSpecificOutput']['additionalContext']
         assert 'background_target="org/service"' in result['hookSpecificOutput']['additionalContext']
     event['hook_event_name'] = 'stop' if agent == 'cursor' else 'Stop'
@@ -93,15 +94,27 @@ def test_replacement_staleness_and_revocation(tmp_path, monkeypatch):
     service.review(root, source.id, revision, 0, 'org/repo', 'First')
     monkeypatch.setitem(agent_hook.AGENTS, 'second', agent_hook.AGENTS['review'])
     candidates = {'review': 'org/repo', 'second': 'org/repo'}
-    assert service.match(root, 'codex', 'new', candidates) == ('review', 'org/repo')
+    assert service.match(root, 'codex', 'new', candidates)[:2] == ('review', 'org/repo')
     service.configure(root, True, name='second')
     service.review(root, source.id, revision, 0, 'org/repo', 'Independent', name='second')
     assert service.match(root, 'codex', 'new', candidates) is None
     service.configure(root, False, name='second')
-    assert service.match(root, 'codex', 'new', candidates) == ('review', 'org/repo')
+    assert service.match(root, 'codex', 'new', candidates)[:2] == ('review', 'org/repo')
     assert not service.lookup(root, 'claude', 'prior', 'org/repo')
     assert not service.lookup(tmp_path / 'other', 'claude', 'new', 'org/repo')
+    offer = service.match(root, 'codex', 'new', candidates, actor='a')[2]
+    def bind(token, task, actor):
+        return service.lookup(root,'codex','new','org/repo',task_id=task, actor=actor, offer_id=token)
+    assert not bind(offer, "wrong-worker", "b")
+    assert bind(offer, "correct-task", "a")
+    assert not bind(offer, "duplicate", "a")
+    service.report("correct-task", "used", actor="b")
+    assert service.status(root)["receipts"][0]["reported"] == 0
+    service.report("correct-task", "skipped", actor="a")
+    assert service.status(root)["receipts"][0]["reported"] == 1
+    stale = service.match(root, 'codex', 'new', candidates, actor='a')[2]
     service.review(root, source.id, revision, 0, 'org/repo', 'Second')
+    assert not bind(stale, "wrong-source", "a")
     assert service.lookup(root, 'codex', 'new', 'org/repo')['decision']['summary'] == 'Second'
     store.publish(source, [HistoryMessage(1, 'user', 'correction')], epoch=policy.epoch, checkpoint={})
     assert not service.lookup(root, 'codex', 'new', 'org/repo')
@@ -229,7 +242,7 @@ def test_review_resolution_is_scoped_and_rechecked(tmp_path):
 
 @pytest.mark.parametrize('question', ['Review MR service!42', 'Review OPS-123'])
 def test_hook_passes_resolved_target_to_mcp(monkeypatch, question):
-    monkeypatch.setattr(agent_hook, 'post', lambda *_: {'matched': 'review', 'target': 'team/service'})
+    monkeypatch.setattr(agent_hook, 'post', lambda *_: {'matched': 'review', 'target': 'team/service', 'offer_id': 'a'*32})
     result = agent_hook.handle('codex', {'session_id': 'one', 'cwd': '/example',
                                          'hook_event_name': 'UserPromptSubmit', 'prompt': question})
     assert 'background_target="team/service"' in result['hookSpecificOutput']['additionalContext']

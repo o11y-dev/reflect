@@ -139,20 +139,29 @@ class BackgroundAgents:
             return Enrichment(self.store.db_path).ticket_repository(root, ref)
         return None
 
-    def match(self, workspace: str, agent: str, session_id: str, targets: dict[str, str]) -> tuple[str, str] | None:
+    def match(self, workspace: str, agent: str, session_id: str, targets: dict[str, str],
+              *, actor: str = '') -> tuple[str, str, str] | None:
         """One indexed probe per candidate in a single request. Only one unambiguous offer wins."""
         root = workspace_path(workspace)
         with self.store.open() as db:
             candidates = {key: self._resolve(db, root, key, value) for key, value in targets.items()
                           if key in AGENTS and len(value) <= 160}
-            hits = db.execute("""SELECT d.name,d.target FROM json_each(?) t CROSS JOIN current_review_decisions d
+            db.execute('BEGIN IMMEDIATE')
+            hits = db.execute("""SELECT d.name,d.target,d.id FROM json_each(?) t CROSS JOIN current_review_decisions d
                 ON d.name=t.key AND d.target=t.value WHERE d.workspace=?
                 AND NOT (d.agent=? AND d.native_id=?) LIMIT 2""",
                 (_json_dumps(candidates), root, agent, session_id)).fetchall()
-            return (hits[0][0], hits[0][1]) if len(hits) == 1 else None
+            if len(hits) != 1:
+                return None
+            name, target, decision = hits[0]
+            offer = uuid4().hex
+            db.execute('DELETE FROM review_offers WHERE task_id IS NULL AND created<=unixepoch()-86400')
+            db.execute("""INSERT INTO review_offers(id,decision_id,agent,session_id,actor)
+                        VALUES(?,?,?,?,?)""", (offer, decision, agent, session_id, _actor_key(session_id,actor)))
+            return name, target, offer
 
     def lookup(self, workspace: str, agent: str, session_id: str, target: str | None,
-               *, name: str = 'review', actor: str = '', task_id: str | None = None) -> dict | None:
+               *, name: str = 'review', actor: str = '', task_id: str | None = None, offer_id: str = '') -> dict | None:
         if not session_id or not target or name not in AGENTS:
             return None
         root = workspace_path(workspace)
@@ -168,15 +177,26 @@ class BackgroundAgents:
                 (root, target, name, agent, session_id)).fetchone()
             if not hit:
                 return None
+            if offer_id and (not task_id or not db.execute(
+                """SELECT 1 FROM review_offers WHERE id=? AND decision_id=? AND agent=? AND session_id=?
+                   AND actor=? AND task_id IS NULL AND created>unixepoch()-86400""",
+                (offer_id,hit['id'],agent,session_id,_actor_key(session_id,actor))).fetchone()):
+                return None
             if task_id:
                 db.execute("""INSERT INTO agent_receipts(task_id,workspace,agent,session_id,actor,name,decision_id)
                     VALUES(?,?,?,?,?,?,?)""", (task_id, root, agent, session_id, _actor_key(session_id, actor), name, hit['id']))
+                if offer_id:
+                    db.execute('UPDATE review_offers SET task_id=? WHERE id=?', (task_id, offer_id))
             return {'name': name, 'procedure': AGENTS[name].procedure, 'decision': dict(hit)}
 
-    def report(self, task_id: str, disposition: str) -> None:
+    def report(self, task_id: str, disposition: str, *, actor: str = '') -> None:
         with self.store.open() as db:
-            db.execute('UPDATE agent_receipts SET disposition=? WHERE task_id=? AND disposition IS NULL',
-                       (disposition, task_id))
+            row = db.execute("SELECT session_id FROM agent_receipts WHERE task_id=?", (task_id,)).fetchone()
+            if row:
+                db.execute("""UPDATE agent_receipts SET disposition=? WHERE task_id=? AND actor=?
+                           AND disposition IS NULL AND decision_id IN
+                           (SELECT id FROM current_review_decisions WHERE id=agent_receipts.decision_id)""",
+                           (disposition, task_id, _actor_key(row[0],actor)))
 
     def reminder(self, workspace: str, agent: str, session_id: str, inbox, *, actor: str = '') -> str | None:
         root = workspace_path(workspace)
@@ -218,28 +238,44 @@ class BackgroundAgents:
         runs = conn.execute("""SELECT r.id,r.workspace_path,r.runtime_agent,r.outcome,r.status,
             u.id,u.verification_passed FROM mcp_task_runs r LEFT JOIN execution_units u
             ON u.id=r.execution_unit_id AND u.session_id=r.runtime_session_id AND u.source!='mcp_report'
+            AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id=u.workspace_id AND w.root_path=r.workspace_path)
             WHERE r.runtime_session_id=? AND r.runtime_identity_conflict IS NULL
             AND r.workspace_path=?
             ORDER BY r.started_at DESC,r.id LIMIT 51""", (session_id, root)).fetchall()
         items = []
-        if not runs:
-            return {'items': [], 'truncated': False}
         ids = [row[0] for row in runs[:50]]
         with self.store.open() as db:
+            pending = db.execute("""SELECT count(*) FROM review_offers o JOIN current_review_decisions d
+                         ON d.id=o.decision_id WHERE d.workspace=? AND o.session_id=? AND o.task_id IS NULL
+                         AND o.created>unixepoch()-86400""", (root, session_id)).fetchone()[0]
             receipts = {(row['task_id'], row['workspace'], row['agent']): row for row in db.execute(
                 f"""SELECT a.task_id,a.workspace,a.agent,a.actor,a.name,a.disposition,d.target,d.summary,
-                           d.session_id,d.revision,d.ordinal
-                    FROM agent_receipts a LEFT JOIN current_review_decisions d ON d.id=a.decision_id
+                           d.session_id,d.revision,d.ordinal,o.id AS offer
+                    FROM agent_receipts a LEFT JOIN current_review_decisions d
+                      ON d.id=a.decision_id AND d.workspace=a.workspace AND d.name=a.name
+                    LEFT JOIN review_offers o ON o.task_id=a.task_id AND o.decision_id=d.id
+                      AND o.actor=a.actor AND o.agent=a.agent AND o.session_id=a.session_id
                     WHERE a.session_id=? AND a.task_id IN ({','.join('?' for _ in ids)})""", (session_id, *ids))}
         for task, path, agent, outcome, status, unit, check in runs[:50]:
             receipt = receipts.get((task, path, agent))
             source = None
             if receipt and receipt['target']:
                 source = {key: receipt[key] for key in ('target', 'summary', 'session_id', 'revision', 'ordinal')}
-            items.append({'task_run_id': task, 'offered': bool(receipt), 'decision': source,
+            offered = bool(receipt and receipt['offer'])
+            missing = []
+            if not offered:
+                missing.append('offer')
+            if not source:
+                missing.append('source' if receipt else 'context')
+            if not source or not receipt['disposition']:
+                missing.append('disposition')
+            # Neither a linked execution check nor a self-report independently accepts a review.
+            missing.append('independent_outcome')
+            items.append({'task_run_id': task, 'offered': offered, 'decision': source,
+                'context_prepared': bool(receipt), 'missing_receipts': missing,
                 'background_agent': receipt['name'] if receipt else None,
                 'agent': agent, 'worker': receipt['actor'][:8] if receipt else '',
-                'disposition': (receipt['disposition'] or 'not reported') if receipt else 'no decision recorded',
+                'disposition': (receipt['disposition'] or 'not reported') if source else 'no current decision recorded',
                 'reported_outcome': outcome or status, 'execution_unit_id': unit,
                 'observed_check': {1: 'passed', 0: 'failed', None: 'no check observed' if unit else 'no linked unit'}[check]})
-        return {'items': items, 'truncated': len(runs) > 50}
+        return {'items': items, 'truncated': len(runs) > 50, 'unclaimed_offers': pending}

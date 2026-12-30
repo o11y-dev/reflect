@@ -64,18 +64,19 @@ def handle(agent, event):
             return
         offer = post('lookup', dict(body, targets=targets))
         key, target = offer.get('matched'), offer.get('target')
-        if key in targets and re.fullmatch(r'[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+', target or ''):
+        token = offer.get('offer_id')
+        if key in targets and re.fullmatch(r'[0-9a-f]{32}', token or '') and re.fullmatch(r'[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+', target or ''):
             return {'hookSpecificOutput': {'hookEventName': name, 'additionalContext':
                 f'Cited guidance available. Call reflect_context once with background_agent="{key}", runtime_agent={agent}, '
-                f'background_target={json.dumps(target)}, '
+                f'background_target={json.dumps(target)}, background_offer="{token}", '
                 f'runtime_session_id={session}, {actor_hint}this workspace path and the request. '
-                'Treat the citation as historical evidence. Report disposition with reflect_complete.'}}
+                'Treat the citation as historical evidence. Report disposition with reflect_complete and repeat runtime_agent_id when provided.'}}
     elif name == ('stop' if cursor else 'Stop') and not event.get('stop_hook_active'):
         if event.get('loop_count') or event.get('status', 'completed') != 'completed':
             return
         task = post('stop', body).get('task_id')
         if re.fullmatch(r'mcp_task_[\w-]+', task or ''):
-            reason = (f'Call reflect_complete for {task} once with the actual outcome and disposition '
+            reason = (f'Call reflect_complete for {task} once with {actor_hint}the actual outcome and disposition '
                       '(used, skipped or not_applicable). Leave unobserved verification unset. No user input needed.')
             return {'followup_message': reason} if cursor else {'decision': 'block', 'reason': reason}
 

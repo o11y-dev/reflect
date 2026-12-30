@@ -294,6 +294,7 @@ def score(conn, proposals, packet, bindings, *, batch=None):
     coverage = result["decision_coverage"]
     coverage["proposed_units"] = coverage["examined"]
     coverage["examined"] = len(packet)
+    coverage["examined_unit"] = "conversations"
     coverage["without_proposals"] = len(packet) - len(
         {o["conversation"] for _, _, o in batch.accepted}
     )

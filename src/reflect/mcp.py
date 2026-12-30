@@ -181,12 +181,15 @@ async def reflect_context(
     background_agent: str = '',
     runtime_agent_id: str = "",
     background_target: str = '',
+    background_offer: str = '',
 ) -> dict[str, Any]:
-    'Pass background_agent="review" and the hook\'s exact background_target with runtime identity for prior review decisions; pass an exact skill_version_id only after assessing its applicability.'
+    'Pass background_agent="review" and the hook\'s exact background_target and background_offer with runtime identity for prior review decisions; pass an exact skill_version_id only after assessing its applicability.'
     arguments = {'question': question, 'path': path, 'task_file': task_file, 'memory_provider': memory_provider, 'memory_limit': memory_limit, 'runtime_session_id': runtime_session_id, 'runtime_agent': runtime_agent, 'skill_version_id': skill_version_id}
     if background_agent:
         arguments['background_agent'] = background_agent
         arguments['runtime_agent_id'] = runtime_agent_id
+    if background_offer:
+        arguments['background_offer'] = background_offer
     if background_target:
         arguments['background_target'] = background_target
     arguments['path'] = str(Path(path).expanduser().resolve()) if path else str(Path.cwd())
@@ -205,12 +208,15 @@ async def reflect_complete(
     runtime_session_id: str = "",
     runtime_agent: str = "",
     disposition: Literal['used', 'skipped', 'not_applicable'] | None = None,
+    runtime_agent_id: str = '',
 ) -> dict[str, Any]:
-    'Call once after validation to record the task outcome and close the Reflect guidance run.'
+    'Call once after validation to record the task outcome. Repeat runtime_agent_id for a worker disposition.'
     arguments = {'outcome': outcome, 'verification_passed': verification_passed, 'summary': summary, 'runtime_session_id': runtime_session_id, 'runtime_agent': runtime_agent}
     arguments = {key: value for key, value in arguments.items() if value not in ('', None)}
     if disposition:
         arguments['disposition'] = disposition
+        if runtime_agent_id:
+            arguments['runtime_agent_id'] = runtime_agent_id
     return await _request('POST', f"/api/task-runs/{quote(task_run_id, safe='')}/completion", arguments)
 
 
