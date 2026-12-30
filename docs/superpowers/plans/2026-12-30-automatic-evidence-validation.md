@@ -84,7 +84,37 @@ The discovery implementation was local and uncommitted when this plan was writte
 **Files** — `tests/test_decision_discovery.py`, `docs/intent-delivery.md`, `CHANGELOG.md`, `docs/evaluation-results.md`.
 
 - [x] Replay the three failure shapes with synthetic fixtures. Where a retained response exists and permission remains valid, evaluate it offline under a separate validator version. Never reconstruct discarded proposals or rescore old failures as successful runs.
-- [ ] Document permissions, evidence limits, zero-call paths, costs, abstentions and recovery. Update the unreleased changelog. Run `poetry run ruff check .`, `poetry run pytest -q --no-cov`, dashboard parity and `git diff --check`. Record skips and failures. Commit documentation and regression results.
+- [x] Document permissions, evidence limits, zero-call paths, costs, abstentions and recovery. Update the unreleased changelog. Run `poetry run ruff check .`, `poetry run pytest -q --no-cov`, dashboard parity and `git diff --check`. Record skips and failures. Commit documentation and regression results.
 - [ ] Only under a fresh approved scope, freeze the newest twelve independent roots from one comparable family and repository, excluding every prior sample. Stop below twelve. Preview the oldest eight together, seal the newest four and reserve at most one invocation. Never use validation content or summaries for discovery or ranking.
 - [ ] Freeze the result. Lock the reviewer's four unaided checks before revealing cards. Lock additional checks or abstentions before revealing later turns. Record every miss, false alarm, valid alternative and harmful suggestion. Keep this research exercise separate from everyday Inbox use.
 - [ ] Report coverage, calls, failures, tokens, available prices, elapsed time and human interventions. A promising result requires a confirmed pattern, one added check anticipating a real missed correction, a valid alternative left alone and no unsupported or harmful advice. Missing controls mean insufficient evidence. Reserve efficiency claims for the prospective learning-cycle comparison.
+
+
+## Offline verification on 30 December
+
+The repository run passed 3,186 tests and skipped 22 opt-in live-agent cases.
+The two warnings concern deprecated Starlette TestClient and OpenTelemetry
+log exporter dependencies. Changes made during the run were checked separately
+in the 452-test focused suite and in the final decision and enrichment tests.
+The counts overlap. Ruff, dashboard build parity, Chromium checks with synthetic
+Inbox and Delivery data, and Git whitespace checks passed.
+
+A SQLite integration test replaced the published source during a simulated
+pilot while keeping the displayed excerpt and execution digest unchanged.
+The worker consumed one reservation, rejected the changed source and saved no
+proposal. A second integration test used real procedure extraction. Three
+conversation-only sessions produced no check. Adding the same observed file
+inspection to each made the two explicit corrections eligible for one check.
+A local validator update made zero additional calls.
+
+Three synthetic upgrades from History schema 5 preserved 5,000 messages and
+10,000 prior receipts apiece. Schema 6 added 20 KiB and created no retroactive
+offers. Upgrade times ranged from 3.8 to 5.1 ms and the first read took
+2.2 to 2.7 ms. The 50-page read probes ranged from 649 to 1,269 pages/s before
+and 1,160 to 1,254 pages/s afterward. Publishing the first 5,000 messages took
+0.74–0.80 s. Appending another 5,000 after the upgrade took 0.83–1.06 s.
+The database size and concurrent test load differed. These are migration smoke
+checks only. SQLite used the expiry index for unclaimed offers.
+
+The live steps above remain open. The previous samples stay closed. There is
+no new model spend or demonstrated engineering benefit from this offline run.
