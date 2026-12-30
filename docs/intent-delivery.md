@@ -1,6 +1,6 @@
 # Task interpretation and delivery
 
-Use the Delivery tab with a checkout root. This version uses backend API 17. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect. [Project filters](projects.md) in Sessions and Explore use recorded workspace identities; Delivery keeps its own checkout and evidence window.
+Use the Delivery tab with a checkout root. This version uses backend API 18. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect. [Project filters](projects.md) in Sessions and Explore use recorded workspace identities; Delivery keeps its own checkout and evidence window.
 
 ## Start with local Git
 
@@ -44,7 +44,7 @@ reflect impact --basis inferred
 
 Include the provider and repository options again when saving if you want to keep them. Run `reflect intent configure` with no options to disable both integrations. Changing model, agent or native permission clears prepared interpretations for that project. The daily reservation count remains.
 
-- The selected Codex or Claude CLI may send data to a hosted model. Approve only projects where this is appropriate. Masking is best effort. The CLI receives bounded user, assistant and tool excerpts with local citation numbers. Native fallback is optional and limited to timestamped records from supported local files up to 32 MiB. No tools are required for the analysis.
+- The selected Codex or Claude CLI may send data to a hosted model. Approve only projects where this is appropriate. Masking is best effort. The CLI receives bounded user, assistant and tool excerpts with local citation numbers. Native fallback is optional and limited to timestamped records from supported local files up to 32 MiB. The runner disables tools. A reported tool call invalidates the response.
 - After a successful refresh or publication, enabled projects analyze newly completed executions, prioritizing ambiguous tasks. Historical runs are explicit. A pass visits up to 40 changed tasks. Rerun historical analysis to continue. `day`, `week`, `month` and `all` are supported. The daily budget counts invocations across manual and automatic runs per project in UTC. Each chunk reserves a slot before launch, including failed attempts. A zero budget pauses new calls.
 - Missing requests and conflicting classifications stay unknown or mixed. Reflect keeps model proposals separate from recorded checks, outcomes and human decisions. Review citations in the task timeline. Inbox coaching uses the analyzed sample. Workflow opportunities require a matching procedure and three independent checked sessions at a checked ratio of at least 60%. No recommendation is applied automatically.
 - Inferred Impact compares distinct independent sessions on each side of the recorded exposure time, within one interpretation generation, task family and scope. Sessions spanning both sides are excluded. Missing metric data, including unsupported contract adherence, can prevent a comparison. These are exploratory associations. Recorded Impact and its frozen evidence remain unchanged.
@@ -93,6 +93,52 @@ can bring a suggestion back. Neither action installs guidance, blocks a review
 or changes recorded Impact. Inbox reads never start a model. Stale report
 generations hide cards until analysis checks the current evidence again.
 
+### How to read the evidence
+
+For a migration, a useful check might ask whether existing records must remain
+readable. Expand **View evidence** to compare the initial choice with each
+later user correction. Follow the session or event link to review the source.
+An uncorrected choice may be a legitimate alternative. Silence alone cannot
+show that the choice was right.
+
+Intent considers the choice, strongest opposing evidence, conditions and
+exceptions together in the existing call. The model proposes a check. Reflect
+validates event numbers, speaker roles, ordering and exact quote spans against
+the local packet. Only an explicit later user reversal can cross into a
+subsequent execution in the same session. The local clock ordering must be
+unambiguous. An unmatched, ambiguous or malformed proposal receives a reason.
+If it could hide a counterexample, Reflect withholds the affected decision.
+Independent evidence can still support another suggestion.
+
+The denominator in Inbox is analyzed executions. In the pilot it is discovery
+conversations. Accepted and rejected counts refer to proposals. Unresolved
+proposals are a subset of rejected proposals, so do not add them twice.
+Published checks count visible families. Omitted evidence rows count additional
+roots beyond the displayed examples.
+
+| Inbox state | What to do |
+| --- | --- |
+| No recurrence | The examined sample yielded no repeated choice. Continue working normally. |
+| Insufficient evidence | Check the rejection reasons and independent root count. No manual validation is needed. |
+| Missing or partial coverage | Check project settings, stale evidence, omissions and pending work in Delivery. |
+| Failed or interrupted | Inspect the attempt and the local CLI configuration. The spent scope stays closed. |
+| Dismissed | The same decision stays hidden for that evidence revision. |
+
+Preview, opening Inbox, viewing evidence, feedback and local rechecks start
+zero model calls. A validator update replays retained proposals on the next
+analysis of unchanged sources. The original response assessment and usage
+remain separate. A new interpretation prompt, different model or changed
+source can require a new ordinary invocation under the project policy.
+An interruption still consumes its reservation. A missing price or incomplete
+token counters mean unknown cost. CLI elapsed time excludes human review.
+
+The local analysis database stores bounded redacted proposals, source hashes,
+dispositions and usage. Treat it as sensitive. Disabling the agent or changing
+model or native access removes private interpretations. A source change
+invalidates dependent suggestions on refresh. A source removed from a sealed
+pilot invalidates its private answers on recheck. The reservation stays closed.
+Historical failures with no retained response cannot be reconstructed.
+
 ## Run a single decision pilot
 
 1. Select the approved project and period in Delivery. Check **Decision pilot**
@@ -130,6 +176,8 @@ generations hide cards until analysis checks the current evidence again.
    no harmful suggestion. Otherwise retain a negative or insufficient result.
    This retrospective exercise cannot establish savings or fewer corrections.
 
+A validator-only recheck appears separately after the unaided answers are
+locked. It cannot replace the frozen result. Previous samples remain closed.
 The one-shot state, feedback and answers stay in the local analysis database.
 Changing model, agent or native access revokes the private pilot result and
 preserves a consumed reservation. Keep the split and evidence private.

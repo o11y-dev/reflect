@@ -98,6 +98,9 @@
 
 ### Changed
 
+- Explain Inbox abstentions, evidence gaps and eligible recurring checks. Show exact citations, applicable conditions, exceptions and alternative choices. Recheck retained proposals locally after validator changes.
+- Link a Review hook offer to one exact task, worker and current source. Separate context, reported use and missing independent acceptance in session history. Restart older backends for API 18. The History migration preserves prior receipts without inventing past offers.
+
 - Specify affected-path coverage and passing-base/failing-candidate behavioral assertions in opt-in Review guidance. This remains advisory: development replays still contain unsupported blockers and missing-context failures, so it is not a verified blocking gate.
 
 - Show the actual controlled-evaluation treatment, precise USD estimates, task-time totals and measurement coverage in Impact. Keep workflow comparison counts distinct, and make long AI questions readable on mobile without hiding the complete question.
@@ -149,6 +152,9 @@
 - Route product CLI and MCP operations through the shared local FastAPI backend. Reads lease completed evidence during refresh; workflow reviews commit independently. Long operations use durable jobs and `reflect jobs` inspects progress.
 
 ### Fixed
+
+- Isolate invalid decision proposals so unrelated checks survive. Withhold findings with ambiguous counterexamples and withdraw stale evidence after a source or consent change.
+- Keep returned usage on failed Intent runs and prevent another reservation of the same packet after a crash or cache loss.
 
 - Keep the Review procedure unambiguous when included in a review prompt, so slash-separated checklist wording cannot suppress its repository offer.
 
