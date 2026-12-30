@@ -1,6 +1,8 @@
 # Engineer and harness learning cycle
 
-Start with [automatic evidence validation](2026-12-30-automatic-evidence-validation.md).
+For real sessions that must stay on the operator's computer, start with the
+[local-only decision pilot](2026-12-30-local-only-decision-pilot.md).
+Keep that data out of hosted evaluations and agent prompts.
 The [release plan](2026-12-25-value-and-release-readiness.md) retains the
 workspace checks. The original goal and evidence requirements below remain authoritative.
 

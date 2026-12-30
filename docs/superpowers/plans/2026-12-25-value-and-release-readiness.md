@@ -1,5 +1,9 @@
 # Reflect value and release-readiness continuation
 
+Keep private sessions out of the provider comparisons below. The
+[local-only decision pilot](2026-12-30-local-only-decision-pilot.md)
+has separate isolation and review requirements.
+
 ## Goal and scope
 
 Make captured engineering work useful on the next task, measure the benefit, and

@@ -29,7 +29,32 @@ These checks use fake runners and no paid model calls. They establish that
 validation can retain independent evidence. They cannot establish how often
 that evidence will help a person.
 
-A new [sealed pilot](intent-delivery.md#run-a-single-decision-pilot) needs fresh
+### Offline validation at `509168f`
+
+The repository run passed 3,186 tests and skipped 22 opt-in live-agent cases.
+Two warnings concerned Starlette TestClient and OpenTelemetry log exporter
+dependencies. A focused 452-test run and final decision and enrichment checks
+covered changes made during the run. The counts overlap. Ruff, dashboard
+parity, synthetic Chromium checks and Git whitespace checks passed.
+
+Replacing a published source while keeping its excerpt and execution digest
+unchanged consumed one simulated reservation and saved no proposal. Three
+conversation-only sessions produced no check. Adding the same file inspection
+to each made two explicit corrections eligible for one check. A local validator
+update made zero additional calls.
+
+Three synthetic History upgrades from schema 5 to 6 each retained 5,000 messages
+and 10,000 receipts, added 20 KiB and created no retroactive offers. Upgrades
+took 3.8–5.1 ms and first reads took 2.2–2.7 ms. The 50-page probes measured
+649–1,269 pages/s before and 1,160–1,254 afterward. Publishing the first 5,000
+messages took 0.74–0.80 s. Appending 5,000 after upgrading took 0.83–1.06 s.
+SQLite used the expiry index for unclaimed offers. Database size and concurrent
+load differed, so these are migration smoke checks only.
+
+### Pending local evaluation
+
+A new [local-only pilot](superpowers/plans/2026-12-30-local-only-decision-pilot.md)
+requires verified offline operation on the computer holding the sessions, fresh
 permission and twelve previously unused independent conversations from one
 project, repository and comparable family. Stop below twelve. Inspect the
 oldest eight in Preview, leave the newest four sealed and allow at most one
