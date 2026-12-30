@@ -191,7 +191,9 @@ For a new MR, PR or PCR review with one explicit repository or an exact target
 from the hook, call reflect_context
 once with background_agent="review", background_target set to that exact group/repository,
 the review question, workspace root, runtime_agent and exact runtime_session_id.
-Use the hook's target when provided; never guess a repository. Include runtime_agent_id when the client provides
+If the hook supplies background_offer, pass it unchanged with the exact target.
+Each offer binds one task. Never guess an offer or repository.
+Include runtime_agent_id when the client provides
 one for the active worker. Never invent identities. Treat the cited prior
 decision as historical evidence. Check the current revision, inspect the diff,
 and follow the returned review procedure. Make a blocking finding only for a
@@ -204,10 +206,18 @@ The check's oracle must be a required output, effect, error or state, rather tha
 implementation metadata. Exercise the affected path and a relevant control;
 a bypass-only control cannot clear a path it did not exercise. Recheck every
 proposed blocker against the passing-base/failing-candidate behavioral assertion.
-Call reflect_complete once with the task ID and outcome. If offered
+Call reflect_complete once with the task ID, outcome and the same runtime_agent_id when present. If offered
 guidance, report disposition used, skipped or not_applicable. Leave verification
 unset if unobserved. If Reflect is unavailable, continue the review.
 ```
+
+Session receipts distinguish an offer, prepared context, a reported disposition
+and an observed check. Direct MCP calls may have context without a hook offer.
+Unused offers expire after 24 hours. Source changes, retention and revoked
+consent can remove the citation. A worker's reported use or a passing execution
+check cannot establish independent acceptance of a review. Reflect identifies
+that missing evidence explicitly. Review enrollment still requires an approved
+History source. Marking an Inbox suggestion useful does not enroll it.
 
 Use only a Stop hook in `.cursor/hooks.json`.
 

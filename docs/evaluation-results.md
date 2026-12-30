@@ -7,6 +7,40 @@ History, review guidance and skills against native harness capabilities and
 simpler delivery, with explicit keep, merge and retire decisions. It is a protocol,
 not a new measured result or authorization for paid runs.
 
+## Recurring decisions — 30 December 2026
+
+The three original one-shot pilots remain closed. None demonstrated a useful
+check. The first crossed execution boundaries. The next produced nine proposals
+and zero eligible suggestions. A review-only batch of ten stopped at an
+unsupported quote, leaving its eligible count unknown. Keep all starts and
+their original costs in the local ledger. This checkout contains no verified
+cost breakdown for those runs.
+
+The offline regressions exercise the failure cases with synthetic data.
+
+| Synthetic case | Expected result |
+| --- | --- |
+| Choice and rationale from another execution | Reject the observation. A correctly ordered user correction in the same session can cross executions. |
+| Nine unrelated proposals across eight conversations | Nine accepted observations and zero suggestions. |
+| Ten proposals including an unsupported quote, a malformed item and a wrong speaker | Seven accepted, three rejected, one supported family with two corrections in three roots. The uncorrected alternative stays visible in either input order. |
+| Potential counterexample with missing evidence | Withhold the affected decision. |
+
+These checks use fake runners and no paid model calls. They establish that
+validation can retain independent evidence. They cannot establish how often
+that evidence will help a person.
+
+A new [sealed pilot](intent-delivery.md#run-a-single-decision-pilot) needs fresh
+permission and twelve previously unused independent conversations from one
+project, repository and comparable family. Stop below twelve. Inspect the
+oldest eight in Preview, leave the newest four sealed and allow at most one
+launch. Lock four unaided checks before reading suggestions. Lock additional
+checks or abstentions before opening later turns. Record every miss, valid
+alternative, harmful check and false alarm along with human time, calls,
+failures, tokens and available prices. A promising result requires a confirmed
+pattern and an additional check anticipating a missed correction while leaving
+a valid alternative alone, with no harmful or unsupported advice. Missing
+controls leave the result inconclusive. Savings require a prospective comparison.
+
 ## OpenTelemetry History audit — 28 December 2026
 
 The [native History investigation](otel-history-evaluation.md) verified actual

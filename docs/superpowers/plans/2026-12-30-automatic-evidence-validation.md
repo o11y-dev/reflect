@@ -39,11 +39,11 @@ The discovery implementation was local and uncommitted when this plan was writte
 
 **Interface** — Add `validate_observations(raw, bindings) -> ValidationBatch` shared by ordinary Intent and pilot scoring. Return accepted observations, rejected proposal indexes with stable reason codes and unresolved decision scopes. Support and counts come only from local bindings.
 
-- [ ] Write a synthetic ten-proposal regression with an unsupported quote, malformed item, wrong-role citation, independent valid cluster and valid counterexample. Reverse input order. Require identical eligible cards and reconcile every proposal with exactly one disposition.
-- [ ] Run `poetry run pytest -q --no-cov tests/test_decision_discovery.py tests/test_enrichment.py`. Confirm the current whole-batch failure.
-- [ ] Validate the bounded response envelope first, then parse each item independently. Reject malformed envelopes, tool use, changed packet identity and revoked consent as run failures. Keep a valid task classification if only an optional observation fails. Never swallow storage or programming errors as bad evidence.
-- [ ] Persist bounded, redacted proposal evidence and dispositions with the packet, policy, validator and source hashes, usage, elapsed time and price coverage. Revalidate locally without regenerating proposals. Preserve original results separately from later evaluations. Apply the same retention and revocation rules as the source.
-- [ ] Rerun both suites. Verify a failure after model return retains usage, and private text never appears in job errors. Commit the shared validation change and its tests.
+- [x] Write a synthetic ten-proposal regression with an unsupported quote, malformed item, wrong-role citation, independent valid cluster and valid counterexample. Reverse input order. Require identical eligible cards and reconcile every proposal with exactly one disposition.
+- [x] Run `poetry run pytest -q --no-cov tests/test_decision_discovery.py tests/test_enrichment.py`. Confirm the current whole-batch failure.
+- [x] Validate the bounded response envelope first, then parse each item independently. Reject malformed envelopes, tool use, changed packet identity and revoked consent as run failures. Keep a valid task classification if only an optional observation fails. Never swallow storage or programming errors as bad evidence.
+- [x] Persist bounded, redacted proposal evidence and dispositions with the packet, policy, validator and source hashes, usage, elapsed time and price coverage. Revalidate locally without regenerating proposals. Preserve original results separately from later evaluations. Apply the same retention and revocation rules as the source.
+- [x] Rerun both suites. Verify a failure after model return retains usage, and private text never appears in job errors. Commit the shared validation change and its tests.
 
 ### Task 2 — Bind claims to sources and protect counterexamples
 
@@ -51,11 +51,11 @@ The discovery implementation was local and uncommitted when this plan was writte
 
 **Interface** — Feed accepted observations and unresolved scopes from `ValidationBatch` into `discover`. Keep evidence identity separate from inferred meaning.
 
-- [ ] Add failing cases for a reversed correction, unrelated follow-up, changed constraints, duplicate captures, child sessions, ambiguous timestamps, stale revisions, parent changes and a rejected potential counterexample. Run the decision suite.
-- [ ] Have the model cite packet event indexes and bounded spans. Reconstruct the displayed quote locally. Accept only unique, role-correct, ordered references within the frozen execution. Only a later user correction may cross executions within the same session. No fuzzy substitution or fabricated missing text.
-- [ ] Separate explicit clarification, repository evidence, stated assumption and unknown rationale. Preserve opposing cases. If a rejected observation could be a counterexample, withhold the affected decision until resolved. If its scope is unknown, withhold claims that depend on that packet. Retain unaffected evidence and explain the uncertainty.
-- [ ] Require a cited shared goal and artifact, compatible constraints and comparable procedure in one workspace and repository. Count each independent root once. Exclude retries, replays and unresolved ancestry. Require three roots, two observed alternatives and two explicitly corrected roots. Rank by corrected roots, total roots, then stable ID. Keep one winner per family.
-- [ ] Recheck sources before publication and after refresh. Run the decision suite plus `tests/improvements/test_ai_diagnostics.py` and `tests/improvements/test_skill_drafting_evidence.py`. Commit only after all pass.
+- [x] Add failing cases for a reversed correction, unrelated follow-up, changed constraints, duplicate captures, child sessions, ambiguous timestamps, stale revisions, parent changes and a rejected potential counterexample. Run the decision suite.
+- [x] Have the model cite packet event indexes and bounded spans. Reconstruct the displayed quote locally. Accept only unique, role-correct, ordered references within the frozen execution. Only a later user correction may cross executions within the same session. No fuzzy substitution or fabricated missing text.
+- [x] Separate explicit clarification, repository evidence, stated assumption and unknown rationale. Preserve opposing cases. If a rejected observation could be a counterexample, withhold the affected decision until resolved. If its scope is unknown, withhold claims that depend on that packet. Retain unaffected evidence and explain the uncertainty.
+- [x] Require a cited shared goal and artifact, compatible constraints and comparable procedure in one workspace and repository. Count each independent root once. Exclude retries, replays and unresolved ancestry. Require three roots, two observed alternatives and two explicitly corrected roots. Rank by corrected roots, total roots, then stable ID. Keep one winner per family.
+- [x] Recheck sources before publication and after refresh. Run the decision suite plus `tests/improvements/test_ai_diagnostics.py` and `tests/improvements/test_skill_drafting_evidence.py`. Commit only after all pass.
 
 ### Task 3 — Automate semantic assessment within existing permissions
 
@@ -63,10 +63,10 @@ The discovery implementation was local and uncommitted when this plan was writte
 
 **Interface** — Each proposal supplies a supported interpretation, opposing evidence, applicability conditions and an abstention reason where appropriate. Local validation decides eligibility. Reuse the diagnostic distinction between hypotheses and verified observations.
 
-- [ ] Test a paraphrased reversal, a legitimate exception, a missing source, prompt injection, a paused project, an exhausted budget, two concurrent starts and an interrupted launch. Prove that model agreement cannot repair a missing event or invent an outcome.
-- [ ] Extend the existing Intent prompt and schema to assess the choice and strongest alternative together in one invocation. Prefer source indexes over copied prose. Keep an ambiguous interpretation as an abstention. Do not silently call the separate diagnostic provider or start a second model.
-- [ ] Bind preview to exact excerpts, omissions, model, policy, split and revisions. Reserve atomically in the existing daily ledger before launch. Recheck consent before saving. Record failed and interrupted starts. Cache by source and interpretation version. A validator-only change rechecks cached evidence locally.
-- [ ] Run both suites with a fake runner. Assert one invocation for an authorized new packet and zero for unchanged refresh, preview, inspection, duplicate submissions and expired policy. Commit the worker changes.
+- [x] Test a paraphrased reversal, a legitimate exception, a missing source, prompt injection, a paused project, an exhausted budget, two concurrent starts and an interrupted launch. Prove that model agreement cannot repair a missing event or invent an outcome.
+- [x] Extend the existing Intent prompt and schema to assess the choice and strongest alternative together in one invocation. Prefer source indexes over copied prose. Keep an ambiguous interpretation as an abstention. Do not silently call the separate diagnostic provider or start a second model.
+- [x] Bind preview to exact excerpts, omissions, model, policy, split and revisions. Reserve atomically in the existing daily ledger before launch. Recheck consent before saving. Record failed and interrupted starts. Cache by source and interpretation version. A validator-only change rechecks cached evidence locally.
+- [x] Run both suites with a fake runner. Assert one invocation for an authorized new packet and zero for unchanged refresh, preview, inspection, duplicate submissions and expired policy. Commit the worker changes.
 
 ### Task 4 — Publish useful checks and observe later use
 
@@ -74,16 +74,16 @@ The discovery implementation was local and uncommitted when this plan was writte
 
 **Interface** — Extend `GET /api/enrichment/inferred` through `decision_suggestions` and `decision_coverage`. Return separate counts for examined, accepted, rejected, unresolved, omitted and published evidence with explicit denominators.
 
-- [ ] Test escaped hostile content, exact source links, empty and partial results, stale withdrawals, unchanged dismissals, wrong-project feedback and zero inference on reads.
-- [ ] Show a conditional check, exception, supporting roots, corrections and counterexamples. Aggregate reasons for discarded items. Avoid a manual validation queue. Ask only when a concrete unresolved choice changes the action. Keep Useful and Dismiss scoped to project, decision and evidence revision.
-- [ ] Keep persistent instructions, skill changes and Review enrollment subject to explicit approval. For an enrolled decision, join the existing offer, context, disposition and independent outcome receipts by exact task, actor and source version. Report missing links separately. Never infer use from an offer.
-- [ ] Run the listed tests, rebuild with `poetry run python scripts/build_dashboard.py` and verify `cmp src/reflect/data/index.html docs/report.html`. Check Inbox and Delivery in Chromium with synthetic data. Commit source, generated artifacts and tests together.
+- [x] Test escaped hostile content, exact source links, empty and partial results, stale withdrawals, unchanged dismissals, wrong-project feedback and zero inference on reads.
+- [x] Show a conditional check, exception, supporting roots, corrections and counterexamples. Aggregate reasons for discarded items. Avoid a manual validation queue. Ask only when a concrete unresolved choice changes the action. Keep Useful and Dismiss scoped to project, decision and evidence revision.
+- [x] Keep persistent instructions, skill changes and Review enrollment subject to explicit approval. For an enrolled decision, join the existing offer, context, disposition and independent outcome receipts by exact task, actor and source version. Report missing links separately. Never infer use from an offer.
+- [x] Run the listed tests, rebuild with `poetry run python scripts/build_dashboard.py` and verify `cmp src/reflect/data/index.html docs/report.html`. Check Inbox and Delivery in Chromium with synthetic data. Commit source, generated artifacts and tests together.
 
 ### Task 5 — Prove the change before another live experiment
 
 **Files** — `tests/test_decision_discovery.py`, `docs/intent-delivery.md`, `CHANGELOG.md`, `docs/evaluation-results.md`.
 
-- [ ] Replay the three failure shapes with synthetic fixtures. Where a retained response exists and permission remains valid, evaluate it offline under a separate validator version. Never reconstruct discarded proposals or rescore old failures as successful runs.
+- [x] Replay the three failure shapes with synthetic fixtures. Where a retained response exists and permission remains valid, evaluate it offline under a separate validator version. Never reconstruct discarded proposals or rescore old failures as successful runs.
 - [ ] Document permissions, evidence limits, zero-call paths, costs, abstentions and recovery. Update the unreleased changelog. Run `poetry run ruff check .`, `poetry run pytest -q --no-cov`, dashboard parity and `git diff --check`. Record skips and failures. Commit documentation and regression results.
 - [ ] Only under a fresh approved scope, freeze the newest twelve independent roots from one comparable family and repository, excluding every prior sample. Stop below twelve. Preview the oldest eight together, seal the newest four and reserve at most one invocation. Never use validation content or summaries for discovery or ranking.
 - [ ] Freeze the result. Lock the reviewer's four unaided checks before revealing cards. Lock additional checks or abstentions before revealing later turns. Record every miss, false alarm, valid alternative and harmful suggestion. Keep this research exercise separate from everyday Inbox use.

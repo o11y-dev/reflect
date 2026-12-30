@@ -75,7 +75,9 @@ is an implementation requirement, not a capability established by current receip
    while still retaining the cited source behind the review decision.
 3. Prove delivery through the real hook/MCP boundary using scripted native probes.
    Review hooks now pass an explicit `background_target` separately from the MCP
-   question, and the backend requires that target with `background_agent` (API 17).
+   question. API 18 also carries the single-use `background_offer` from the hook.
+   The backend requires the target with `background_agent` and records direct
+   context without an offer separately.
    This replaces re-extraction from rewritten questions, which could lose the
    repository found by the hook. A missed offer must still be recorded as a routing
    failure, distinct from correct abstention.
