@@ -618,10 +618,10 @@ def test_pilot_shows_anonymous_boundaries_but_checks_real_bindings(pilot):
         return Proposals(observations=[Observation(**{**claim, **changes})])
 
     score(None, proposals(correction=6), packet, bindings)
-    with pytest.raises(ValueError, match="Unrelated event"):
-        score(None, proposals(correction=10), packet, bindings)
-    with pytest.raises(ValueError, match="Unrelated event"):
-        score(None, proposals(choice=5, reason=5, correction=6), packet, bindings)
+    for invalid in (proposals(correction=10), proposals(choice=5, reason=5, correction=6)):
+        result = score(None, invalid, packet, bindings)
+        assert result["decision_coverage"]["rejection_reasons"] == {"unrelated_event": 1}
+        assert result["decision_suggestions"] == []
 
 
 def test_fresh_pilot_retains_previous_seal_without_resampling(pilot, monkeypatch):
@@ -727,3 +727,127 @@ def test_review_openings_obey_history_consent_and_ignore_followups(tmp_path):
     assert not history_openings(store.db_path, str(tmp_path / "other"), ["one"])
     store.configure(root, include_content=False)
     assert not history_openings(store.db_path, root, ["one"])
+
+
+def pilot_claim(i, **changes):
+    return {**sample(i)[2], "family": "implementation", "conversation": i, **changes}
+
+
+def test_mixed_batch_isolates_three_rejections_and_preserves_counterexample(pilot, monkeypatch):
+    from reflect import decision_pilot as dp
+
+    run, items = pilot
+    monkeypatch.setattr(
+        ia,
+        "windows",
+        lambda _, t, native: iter([sample(int(t["unit"][1:]), correction=t["unit"] != "u2")[1]]),
+    )
+    packet, bindings, _ = dp.packet_for(
+        None, [[dict(t, root_session=t["session"])] for t in items[:8]], False
+    )
+    claims = [
+        pilot_claim(0),
+        pilot_claim(1),
+        pilot_claim(2, selected="retain", correction=None, alternative=""),
+        pilot_claim(3, decision="logging", selected="unsupported"),
+        pilot_claim(4, decision="audit", choice=0),
+        {"conversation": 5, "decision": "unrelated"},
+        *[pilot_claim(i, decision=f"separate {i}") for i in (3, 4, 6, 7)],
+    ]
+
+    def score(rows):
+        proposals = dp.Proposals.model_validate({"observations": rows})
+        return dp.score(None, proposals, packet, bindings)
+
+    result = score(claims)
+    assert score(claims[::-1]) == result
+    (card,) = result["decision_suggestions"]
+    assert (card["roots"], card["corrections"]) == (3, 2)
+    assert card["evidence"][-1]["selected"] == "retain"
+    coverage = result["decision_coverage"]
+    assert (coverage["proposed"], coverage["accepted"], coverage["rejected"]) == (10, 7, 3)
+    assert coverage["rejection_reasons"] == {
+        "unsupported_quote": 1,
+        "wrong_role": 1,
+        "malformed": 1,
+    }
+
+
+def test_optional_bad_claim_does_not_erase_classification_or_cost(pilot, monkeypatch):
+    import json
+
+    run, _ = pilot
+    policy, _ = run.store.policy(run.root)
+    _, packet, claim = sample(1)
+
+    def fake(*args):
+        return ia.Interpretation(
+            family="review",
+            objective="migration",
+            target="schema",
+            constraints=[],
+            decisions=[],
+            corrections=[],
+            success_criteria=[],
+            citations=[0],
+            observations=[claim, {"bad": "sensitive"}, dict(claim, selected="invented")],
+        ), {"input_tokens": 42}
+
+    monkeypatch.setattr(ia, "invoke", fake)
+    result = ia.interpret(run.store, policy, packet, "gen")
+    assert result["family"] == "review" and len(result["observations"]) == 1
+    assert "sensitive" not in str(result)
+    with run.store.open() as db:
+        audit = json.loads(db.execute("SELECT result FROM chunks").fetchone()[0])["audit"]
+    assert [row["index"] for row in audit["dispositions"]] == [0, 1, 2]
+    assert audit["usage"]["input_tokens"] == 42 and audit["elapsed_seconds"] >= 0
+    assert audit["estimated_usd"] is None and len(audit["source_hash"]) == 64
+    assert "sensitive" not in str(audit)
+    assert ia.interpret(run.store, policy, packet, "gen") == result
+    assert run.store.read(run.root, "intent")["calls_today"] == 1
+
+
+def test_malformed_envelope_retains_returned_usage_without_private_error(pilot, monkeypatch):
+    from types import SimpleNamespace
+
+    run, _ = pilot
+    policy, _ = run.store.policy(run.root)
+
+    def fake(self, cmd, cwd, prompt):
+        (cwd / "stdout.log").write_text(
+            '{"type":"item.completed","item":{"type":"agent_message","text":"private model response"}}\n'
+            '{"type":"turn.completed","usage":{"input_tokens":34,"cached_input_tokens":4,"output_tokens":2}}\n'
+        )
+        return SimpleNamespace(status="completed", exit_code=0, capture_failed=False)
+
+    monkeypatch.setattr(ia.EvaluationProcess, "run", fake)
+    with pytest.raises(ValueError) as exc:
+        ia.interpret(run.store, policy, sample(1)[1], "g")
+    assert "private" not in str(exc.value)
+    (attempt,) = run.store.read(run.root, "intent")["attempts"]
+    assert attempt["status"] == "failed" and attempt["usage"]["input_tokens"] == 34
+
+
+def test_local_recheck_keeps_original_and_never_invokes(pilot, monkeypatch):
+    from reflect import decision_discovery as dd
+    from reflect import decision_pilot as dp
+
+    run, _ = pilot
+    calls = []
+
+    def invoke(*args, **kwargs):
+        calls.append(1)
+        return dp.Proposals(observations=[pilot_claim(i) for i in range(3)]), {"output_tokens": 5}
+
+    monkeypatch.setattr(ia, "invoke", invoke)
+    token = run.preview()["preview_id"]
+    run.analyze(token)
+    before = run.store.read(run.root, dp.KIND)
+    monkeypatch.setattr(dd, "VALIDATOR_VERSION", dd.VALIDATOR_VERSION + 1)
+    assert "audit" not in run.review() and "recheck" not in run.review()
+    review = run.review("unaided", ["unaided"] * 4)
+    assert review["decision_coverage"]["validator"] == before["audit"]["validator"]
+    assert review["recheck"]["decision_coverage"]["validator"] == dd.VALIDATOR_VERSION
+    assert "audit" not in review
+    assert len(calls) == 1
+    assert run.store.read(run.root, dp.KIND)["result"] == before["result"]
