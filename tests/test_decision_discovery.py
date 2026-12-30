@@ -415,6 +415,7 @@ def test_source_text_and_parent_refresh(monkeypatch):
     for source in observation["sources"].values():
         source.update(unit="u0", session="s0", evidence="e0")
     task["segments"] = [{"observations": [observation]}]
+    task["packet_hash"] = ia.digest([packet])
     monkeypatch.setattr(ia, "windows", lambda *a: iter([packet]))
     monkeypatch.setattr(ia, "independent_session", lambda *_: "s0")
     assert ia.current_observations(None, task, False, {"u0": task})
@@ -851,3 +852,83 @@ def test_local_recheck_keeps_original_and_never_invokes(pilot, monkeypatch):
     assert "audit" not in review
     assert len(calls) == 1
     assert run.store.read(run.root, dp.KIND)["result"] == before["result"]
+
+
+def test_only_locally_reconstructed_unambiguous_spans():
+    from reflect.decision_discovery import Decision, validate
+
+    _, packet, claim = sample(1)
+    packet[1] = ("a1", "assistant", "I assume discard old records, discard logs")
+    with pytest.raises(ValueError, match="ambiguous_quote"):
+        validate(Decision(**claim), packet)
+    claim["selected"] = {"start": 9, "end": 16}
+    accepted = validate(Decision(**claim), packet)
+    assert accepted["selected"] == "discard"
+    assert accepted["sources"]["choice"]["spans"]["selected"] == [9, 16]
+    for start, end in [(9, 12), (-1, 16), (9, 500), (9, 9)]:
+        with pytest.raises(ValueError):
+            validate(Decision(**dict(claim, selected={"start": start, "end": end})), packet)
+    packet[2] = ("a1", "user", packet[2][2])
+    with pytest.raises(ValueError, match="ambiguous_reference"):
+        validate(Decision(**claim), packet)
+
+
+def test_uncertain_or_retried_followups_abstain(pilot):
+    from reflect.decision_discovery import followups
+
+    _, items = pilot
+    first = dict(items[0], ended="2026-01-02T01:00+01:00")
+    later = dict(items[1], session=first["session"], started="2026-01-02T00:00Z")
+    assert not followups([first, later])
+    first["ended"] = first["started"]
+    assert not followups([first, later, dict(later, unit="u3")])
+    assert not followups([first, dict(later, retry=True)])
+
+
+def test_cannot_gain_support_by_dropping_a_conflict():
+    rows = [sample(i, correction=i != 2) for i in range(3)]
+    for conflict in (sample(1, correction=False), sample(4, correction=False, root="s1")):
+        assert not discover(*rows, conflict)
+        assert not discover(conflict, *rows)
+
+
+@pytest.mark.parametrize(
+    "changes", [{"selected": "absent"}, {"conversation": 99}, {"goal": "wrong", "conversation": 0}]
+)
+def test_rejected_counterexample_withholds_affected_decision(pilot, changes):
+    from reflect import decision_pilot as dp
+
+    _, items = pilot
+    packet, refs, _ = dp.packet_for(
+        None, [[dict(t, root_session=t["session"])] for t in items[:4]], False
+    )
+    raw = [*(pilot_claim(i) for i in range(3)), pilot_claim(3, **changes)]
+    result = dp.score(None, dp.Proposals(observations=raw), packet, refs)
+    assert not result["decision_suggestions"]
+    assert result["decision_coverage"]["withheld_groups"] == 1
+
+
+@pytest.mark.parametrize("changed", ["u1", "u12"])
+def test_change_during_analysis_with_same_execution_digest_fails_closed(
+    pilot, monkeypatch, changed
+):
+    from reflect import decision_pilot as dp
+
+    run, _ = pilot
+    windows = ia.windows
+
+    def invoke(*a, **kwargs):
+        def updated(conn, t, native):
+            for packet in windows(conn, t, native):
+                if t["unit"] == changed:
+                    packet[0] = ("edited", "user", "edited user message")
+                yield packet
+
+        monkeypatch.setattr(ia, "windows", updated)
+        return dp.Proposals(observations=[]), {"input_tokens": 20}
+
+    monkeypatch.setattr(ia, "invoke", invoke)
+    with pytest.raises(ValueError):
+        run.analyze(run.preview()["preview_id"])
+    assert run.review()["stage"] == "failed"
+    assert "audit" not in run.store.read(run.root, dp.KIND)

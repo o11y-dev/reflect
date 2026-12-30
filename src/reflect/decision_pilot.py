@@ -189,6 +189,11 @@ def sample(conn, root, period, frozen=None, *, family=None, native=False, db_pat
                 by_scope[first["workspace"], first["repo"]].append(group)
                 counts["family_matches"] += 1
         eligible = by_scope[min(by_scope, key=lambda k: (-len(by_scope[k]), k))] if by_scope else []
+    else:
+        by_scope = defaultdict(list)
+        for group in eligible:
+            by_scope[group[0]["workspace"], group[0]["repo"]].append(group)
+        eligible = by_scope[min(by_scope, key=lambda k: (-len(by_scope[k]), k))] if by_scope else []
     counts["eligible_roots"] = len(eligible)
     return eligible[-12:], dict(counts)
 
@@ -360,6 +365,12 @@ class Pilot:
             )
         packet, bindings, omissions = packet_for(conn, groups[:8], policy.native)
         revisions = [[ia.digest(t) for t in group] for group in groups]
+        # Holdouts never enter discovery. Only seal hashes of their source rows locally.
+        for group in groups[8:]:
+            for item in group:
+                revisions.append(
+                    [ia.digest(chunk) for chunk in ia.windows(conn, item, policy.native)]
+                )
         if policy.native:
             for sid, item in sorted({t["session"]: t for group in groups for t in group}.items()):
                 path = ia.native_path(conn, item)
@@ -369,7 +380,17 @@ class Pilot:
                         [sid, ia.digest([str(path), stat.st_ino, stat.st_size, stat.st_mtime_ns])]
                     )
         token = ia.digest(
-            [self.root, period, policy.model_dump(), enabled, revisions, packet, PROMPT]
+            [
+                self.root,
+                period,
+                policy.model_dump(),
+                enabled,
+                revisions,
+                packet,
+                omissions,
+                ia.source_hash(bind_packet(packet, bindings)),
+                PROMPT,
+            ]
         )
         if family:
             token = ia.digest([token, family])
@@ -464,7 +485,9 @@ class Pilot:
                     usage,
                     monotonic() - start,
                 )
-                result = score(svc.conn, proposals, preview["packet"], bindings, batch=batch)
+                with ia.ReflectApplication(self.store.db_path).read() as latest:
+                    self._check(latest.conn, state, policy, enabled)
+                    result = score(latest.conn, proposals, preview["packet"], bindings, batch=batch)
                 result["decision_coverage"].update(preview["coverage"])
                 result["decision_coverage"]["discovery_omissions"] = preview["omissions"]
                 if self.store.policy(self.root) != (policy, enabled):

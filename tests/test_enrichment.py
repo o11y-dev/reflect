@@ -532,3 +532,40 @@ def test_delivery_policy_change_during_sync_does_not_publish(store, tmp_path, mo
     monkeypatch.setattr(delivery, "attribute", lambda *_: None)
     assert delivery.sync(store, root).get("paused") is True
     assert store.read(root, "delivery") == previous
+
+
+def test_changed_request_with_unmodified_digest_retires_cached_proposals(store, tmp_path, monkeypatch):
+    from reflect.backend_runtime import action_store_path
+    from reflect.store.snapshots import PublishedSnapshotStore
+    from reflect.store.sqlite import mark_snapshot
+    from reflect.store.user_state import UserStateStore
+    from reflect.store.user_state_migration import UserStateMigration
+
+    root = str(tmp_path)
+    with closing(connect_sqlite(store.db_path)) as conn:
+        seed(conn, root)
+    UserStateMigration(store.db_path, UserStateStore(action_store_path(store.db_path))).run()
+
+    def publish(revision):
+        with closing(connect_sqlite(store.db_path)) as conn:
+            mark_snapshot(conn, ready=True)
+        PublishedSnapshotStore(store.db_path, reserve_bytes=0).publish(evidence_revision=revision)
+
+    publish("original")
+    store.configure(ProjectPolicy(project_root=root, agent="codex", model="test"))
+    response = answer([0])
+    response.observations = [{"choice": 3}]
+    monkeypatch.setattr(ia, "invoke", lambda *_: (response, {}))
+    ia.analyze(store, root, "all")
+    assert store.read(root, "inferred")["decision_coverage"]["rejected"] == 1
+    monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("refresh should be local"))
+    with closing(connect_sqlite(store.db_path)) as conn:
+        conn.execute("UPDATE conversation_facts SET content_preview_redacted='Edited request'")
+        conn.commit()
+    publish("changed")
+    ia.analyze(store, root, "all")
+    report = store.read(root, "inferred")
+    assert report["decision_coverage"]["stale_sources"] == 1
+    assert not store.read(root, "intent")["tasks"]
+    with store.open() as db:
+        assert not db.execute("SELECT 1 FROM chunks").fetchone()
