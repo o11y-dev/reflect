@@ -299,34 +299,6 @@ def score(conn, proposals, packet, bindings, *, batch=None):
     return result
 
 
-def estimate(agent, model, usage, cache):
-    """Use only local prices. Usage formats differ on whether reads are in input."""
-    from reflect.pricing import PricingTable, _parse_pricing_map, calculate_cost
-
-    if not usage:
-        return None
-    try:
-        payload = json.loads(cache.read_text())
-        table = PricingTable(
-            _parse_pricing_map(payload["prices"]), "cache", payload.get("fetched_at_unix", 0)
-        )
-        tokens = {"input": usage["input_tokens"], "output": usage["output_tokens"]}
-        if agent == "codex":
-            tokens["cache_read"] = usage["cached_input_tokens"]
-            tokens["input"] -= tokens["cache_read"]
-        else:
-            tokens["cache_read"] = usage["cache_read_input_tokens"]
-            tokens["cache_creation"] = usage["cache_creation_input_tokens"]
-        if any(type(v) is not int or v < 0 for v in tokens.values()):
-            return None
-        cost = calculate_cost(tokens, model, table, aliases={})
-        if cost.resolution.source != "missing" and not cost.missing_price_buckets:
-            return cost.total_cost_usd
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-    return None
-
-
 class Pilot:
     def __init__(self, store, root):
         self.store, self.root = store, root
@@ -471,7 +443,7 @@ class Pilot:
                 state.update(stage="reserved", day=day)
                 self._save(db, state)
             start = monotonic()
-            usage = None
+            usage = metrics = None
             try:
                 try:
                     proposals, usage = ia.invoke(
@@ -483,15 +455,9 @@ class Pilot:
                     raise ia.IntentFailure() from None
                 events = bind_packet(preview["packet"], bindings)
                 batch = validate_observations(proposals.observations, events)
+                metrics = ia.attempt_metrics(self.store, policy, usage, monotonic() - start)
                 state["audit"] = ia.audit_record(
-                    self.store,
-                    policy,
-                    proposals.observations,
-                    events,
-                    batch,
-                    token,
-                    usage,
-                    monotonic() - start,
+                    policy, proposals.observations, events, batch, token, metrics
                 )
                 with ia.ReflectApplication(self.store.db_path).read() as latest:
                     try:
@@ -513,15 +479,12 @@ class Pilot:
                     state.update(stage="interrupted")
                 if state["stage"] != "unaided":
                     state.pop("audit", None)
+                elapsed = monotonic() - start
+                metrics = metrics or ia.attempt_metrics(self.store, policy, usage, elapsed)
                 state.update(
-                    analysis_seconds=round(monotonic() - start, 3),
+                    analysis_seconds=round(elapsed, 3),
                     usage=usage,
-                    estimated_usd=estimate(
-                        policy.agent,
-                        policy.model,
-                        usage,
-                        self.store.db_path.parent.parent / "cache" / "litellm-pricing.json",
-                    ),
+                    estimated_usd=metrics["estimated_usd"],
                 )
                 with self.store.open() as db:
                     db.execute("BEGIN IMMEDIATE")
@@ -535,7 +498,7 @@ class Pilot:
                         "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
                         (
                             "complete" if state["stage"] == "unaided" else state["stage"],
-                            json.dumps(usage),
+                            json.dumps(metrics),
                             self.root,
                             day,
                             token,

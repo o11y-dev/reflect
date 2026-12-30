@@ -460,7 +460,7 @@ def test_pilot_feedback_and_no_discovery_leak(pilot, monkeypatch):
 def test_local_quote_only(tmp_path):
     import json
 
-    from reflect.decision_pilot import estimate
+    from reflect.intent_analysis import estimate
 
     prices = tmp_path / "prices"
     assert estimate("codex", "model", {}, prices) is None
@@ -815,7 +815,10 @@ def test_optional_bad_claim_does_not_erase_classification_or_cost(pilot, monkeyp
     assert run.store.read(run.root, "intent")["calls_today"] == 1
 
 
-def test_malformed_envelope_retains_returned_usage_without_private_error(pilot, monkeypatch):
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_malformed_envelope_retains_returned_usage_without_private_error(
+    pilot, monkeypatch, exit_code
+):
     from types import SimpleNamespace
 
     run, _ = pilot
@@ -826,7 +829,7 @@ def test_malformed_envelope_retains_returned_usage_without_private_error(pilot, 
             '{"type":"item.completed","item":{"type":"agent_message","text":"private model response"}}\n'
             '{"type":"turn.completed","usage":{"input_tokens":34,"cached_input_tokens":4,"output_tokens":2}}\n'
         )
-        return SimpleNamespace(status="completed", exit_code=0, capture_failed=False)
+        return SimpleNamespace(status="completed", exit_code=exit_code, capture_failed=False)
 
     monkeypatch.setattr(ia.EvaluationProcess, "run", fake)
     with pytest.raises(ValueError) as exc:
@@ -834,6 +837,7 @@ def test_malformed_envelope_retains_returned_usage_without_private_error(pilot, 
     assert "private" not in str(exc.value)
     (attempt,) = run.store.read(run.root, "intent")["attempts"]
     assert attempt["status"] == "failed" and attempt["usage"]["input_tokens"] == 34
+    assert attempt["elapsed_seconds"] >= 0 and attempt["estimated_usd"] is None
 
 
 def test_local_recheck_keeps_original_and_never_invokes(pilot, monkeypatch):
@@ -1039,9 +1043,8 @@ def test_revoke_and_restore_during_launch_does_not_restore_evidence(pilot, monke
         ia.interpret(run.store, policy, sample(1)[1], "gen")
     with run.store.open() as db:
         assert not db.execute("SELECT 1 FROM chunks").fetchone()
-    assert run.store.read(run.root, "intent")["attempts"] == [
-        {"status": "failed", "usage": {"input_tokens": 18}}
-    ]
+    (attempt,) = run.store.read(run.root, "intent")["attempts"]
+    assert attempt["status"] == "failed" and attempt["usage"] == {"input_tokens": 18}
 
 
 def test_tool_use_is_a_run_failure_even_with_valid_json(pilot, monkeypatch):
@@ -1202,3 +1205,13 @@ def test_revoked_pilot_source_erases_private_copy_without_reopening(pilot, monke
     assert state["usage"]["input_tokens"] == 18 and len(state["roots"]) == 12
     with pytest.raises(ValueError):
         run.preview()
+
+
+def test_unchanged_source_without_cache_does_not_charge_again(pilot, monkeypatch):
+    run, _ = pilot
+    policy, _ = run.store.policy(run.root)
+    with run.store.open() as db:
+        key, _ = ia.packet_key(sample(0)[1], {}, "gen", None)
+        db.execute("insert into calls values(?,?,?,'complete',NULL)", (run.root, "2000-01-01", key))
+    monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("charged again after cache loss"))
+    assert ia.interpret(run.store, policy, sample(0)[1], "gen") is None
