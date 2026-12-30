@@ -253,7 +253,7 @@ def units(conn, root, period, session=None, enabled=None):
         OR coalesce(json_extract(eu.boundary_json,'$.benchmark'),0)
         OR json_extract(eu.boundary_json,'$.replay_of') IS NOT NULL,
       json_extract(eu.boundary_json,'$.retry_of') IS NOT NULL,
-      coalesce(eu.repo_id,w.repo_id),s.workspace_id
+      coalesce(eu.repo_id,w.repo_id),s.workspace_id,s.parent_session_id
       FROM workspaces w
       JOIN execution_units eu ON eu.workspace_id=w.id JOIN sessions s ON s.id=eu.session_id
       LEFT JOIN agents a ON a.id=s.agent_id LEFT JOIN execution_unit_archetypes ea ON ea.execution_unit_id=eu.id
@@ -283,6 +283,7 @@ def units(conn, root, period, session=None, enabled=None):
                     "retry",
                     "decision_repo",
                     "session_workspace",
+                    "parent_session",
                 ],
                 row,
                 strict=True,
@@ -444,7 +445,16 @@ def reserve(db, policy, day, key, historical=False):
 def source_hash(bindings):
     return digest(
         [
-            [e.row() + [e.task.get("unit"), e.task.get("evidence")] for e in rows]
+            [
+                e.row()
+                + [
+                    e.task.get("unit"),
+                    e.task.get("evidence"),
+                    e.task.get("later"),
+                    e.task.get("session"),
+                ]
+                for e in rows
+            ]
             for rows in bindings.values()
         ]
     )
@@ -463,7 +473,13 @@ def audit_record(store, policy, raw, bindings, batch, key, usage, elapsed):
                 if name in Observation.model_fields:
                     if isinstance(v, str):
                         filtered[name] = redact(v)[:200]
-                    elif type(v) is int or v is None:
+                    elif (
+                        isinstance(v, dict)
+                        and v.keys() == {"start", "end"}
+                        and all(type(n) is int for n in v.values())
+                        or type(v) is int
+                        or v is None
+                    ):
                         filtered[name] = v
         if disposition.get("reason") == "malformed" or fields != filtered:
             # Sanitizing a malformed item must never make it eligible on replay.
@@ -493,7 +509,7 @@ def interpret(store, policy, packet, generation, *, historical=False, parent=Non
         raise ValueError("Private content withheld")
     task = item or {}
     bindings = {None: [BoundEvent(ref, role, text, task) for ref, role, text in packet]}
-    key = digest([generation, packet, task.get("unit"), parent])
+    key = digest([generation, source_hash(bindings), parent])
     root = policy.project_root
     day = now()[:10]
     with store.open() as db:
@@ -595,28 +611,33 @@ def unsealed(store, root, conn, items):
     return [t for t in items if parents[t["session"]] and parents[t["session"]] not in sealed]
 
 
+def packets_for(conn, item, native, items):
+    packets = list(windows(conn, item, native))
+    if packets and item.get("later"):
+        following = next(windows(conn, items[item["later"][0]], native), [])
+        opening = next((r for r in following if r[1] == "user"), None)
+        if opening:
+            packets[-1].append([opening[0], "later user", opening[2]])
+    return packets
+
+
 def current_observations(conn, task, native, items):
-    observations = [o for seg in task["segments"] for o in seg.get("observations", ())]
-    if not observations:
-        return True
-    if independent_session(conn, task["session"]) != task["root_session"]:
-        return False
-    sources = [s for o in observations for s in o["sources"].values()]
-    for uid in {s["unit"] for s in sources}:
-        item = items.get(uid)
-        if not item or item["session"] != task["session"]:
-            return False
-        remaining = {s["revision"] for s in sources if s["unit"] == uid}
-        for chunk in windows(conn, item, native):
-            for ref, role, text in chunk:
-                if uid != task["unit"] and role == "user":
-                    role = "later user"
-                remaining.discard(digest([ref, role, text]))
-            if not remaining:
-                break
-        if remaining:
-            return False
-    return True
+    item = items.get(task["unit"])
+    return bool(
+        item
+        and independent_session(conn, item["session"]) == task["root_session"]
+        and task.get("packet_hash") == digest(packets_for(conn, item, native, items))
+    )
+
+
+def retire(db, root, task, revision):
+    if db.execute(
+        "DELETE FROM tasks WHERE root=? AND unit=? AND revision=?", (root, task["unit"], revision)
+    ).rowcount:
+        db.executemany(
+            "DELETE FROM chunks WHERE root=? AND digest=?",
+            ((root, s["chunk"]) for s in task["segments"] if "chunk" in s),
+        )
 
 
 def bind_followups(items):
@@ -650,7 +671,7 @@ def analyze(
         available = unsealed(
             store, project_root, svc.conn, list(units(svc.conn, project_root, "all"))
         )
-        later = bind_followups(available)
+        bind_followups(available)
         by_id = {t["unit"]: t for t in available}
         selected = [
             by_id[t["unit"]]
@@ -692,13 +713,8 @@ def analyze(
         progress(f"Reading task {done + 1} of {len(selected)}")
         try:
             with app.read() as svc:
-                packets = list(windows(svc.conn, item, policy.native))
+                packets = packets_for(svc.conn, item, policy.native, by_id)
                 parent = independent_session(svc.conn, item["session"])
-                if packets and item.get("later"):
-                    following = next(windows(svc.conn, later[item["unit"]], policy.native), [])
-                    opening = next((r for r in following if r[1] == "user"), None)
-                    if opening:
-                        packets[-1].append([opening[0], "later user", opening[2]])
         except (OSError, ValueError):
             failed += 1
             if failed >= 3:
@@ -750,6 +766,7 @@ def analyze(
         task.update(
             generation=generation,
             root_session=parent,
+            packet_hash=digest(packets),
             segments=answers,
             family=next(iter(families))
             if len(families) == 1
@@ -774,27 +791,23 @@ def analyze(
         current = {t["unit"]: task_revision(generation, t) for t in fresh}
         sealed = sorted(store.read(project_root, "decision_pilot").get("roots", []))
         visible = {t["unit"] for t in unsealed(store, project_root, svc.conn, fresh)}
-        tasks = [
-            json.loads(data)
-            for uid, rev, data in db.execute(
-                "SELECT unit,revision,data FROM tasks WHERE root=? ORDER BY started",
-                (project_root,),
-            )
-            if uid in visible and current.get(uid) == rev
-        ]
         items = {t["unit"]: t for t in fresh}
-        stale = []
-        for task in tasks:
-            if not current_observations(svc.conn, task, policy.native, items):
-                stale.append(task["unit"])
-                for seg in task["segments"]:
-                    seg["observations"] = []
-        for uid, rev in known.items():
-            if uid not in current:
-                db.execute(
-                    "DELETE FROM tasks WHERE root=? AND unit=? AND revision=?",
-                    (project_root, uid, rev),
-                )
+        stale, tasks = [], []
+        rows = db.execute(
+            "SELECT unit,revision,data FROM tasks WHERE root=? ORDER BY started,unit",
+            (project_root,),
+        ).fetchall()
+        for uid, rev, data in rows:
+            task = json.loads(data)
+            if current.get(uid) != rev:
+                retire(db, project_root, task, rev)
+                stale.append(uid)
+            elif uid in visible:
+                if not current_observations(svc.conn, task, policy.native, items):
+                    stale.append(uid)
+                    retire(db, project_root, task, rev)
+                else:
+                    tasks.append(task)
         from reflect.store.snapshots import active_publication
 
         publication = active_publication(svc.conn)
@@ -819,6 +832,7 @@ def analyze(
         if report.get("inputs") != inputs:
             report = compare(svc.conn, tasks, generation)
             report["inputs"] = inputs
+        report["decision_coverage"]["stale_sources"] = len(stale)
         report["seal"] = sealed
         report["source_generation"] = publication.generation if publication else None
     summary = {
