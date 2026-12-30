@@ -323,36 +323,123 @@ class Enrichment:
                 ]
             return out
 
-    def decisions(self, root, report):
+    def decisions(self, root, report, *, db=None):
+        if db is None:
+            with self.open() as conn:
+                return self.decisions(root, report, db=conn)
         from reflect.store.snapshots import PublishedSnapshotStore
 
         current = PublishedSnapshotStore(self.db_path).current()
-        stale = not current or current.generation != report.get("source_generation")
-        coverage = dict(report.get("decision_coverage", {}))
+        row = db.execute(
+            """SELECT p.policy, p.enabled_at, r.updated,
+                          json_extract(r.data,'$.source_generation'),json_extract(r.data,'$.decision_suggestions')
+                          FROM projects p LEFT JOIN reports r ON p.root=r.root AND r.kind='inferred'
+                          WHERE p.root=?""",
+            (root,),
+        ).fetchone()
+        policy = ProjectPolicy.model_validate_json(row[0]) if row else None
+        same = bool(
+            row
+            and row[2]
+            and row[3] == report.get("source_generation")
+            and report.get("updated", row[2]) == row[2]
+        )
+        stale = bool(
+            report.get("updated") and (not current or not same or current.generation != row[3])
+        )
+        enabled = bool(policy and policy.agent and not policy.expired(row[1]))
+        coverage = dict(report.get("decision_coverage", {})) if same else {}
+        counts = dict(
+            db.execute(
+                """SELECT status,count(*) FROM calls WHERE root=? AND day=?
+                    GROUP BY status""",
+                (root, now()[:10]),
+            )
+        )
+        failures = counts.get("failed", 0) + counts.get("interrupted", 0)
         cards = []
-        with self.open() as db:
-            row = db.execute("SELECT policy FROM projects WHERE root=?", (root,)).fetchone()
-            if not stale and row and ProjectPolicy.model_validate_json(row[0]).agent:
-                for card in report.get("decision_suggestions", []):
-                    vote = db.execute(
-                        "SELECT data FROM reports WHERE root=? AND kind=?",
-                        (root, "decision:" + card["id"] + ":" + card["revision"]),
-                    ).fetchone()
-                    if vote and json.loads(vote[0])["action"] == "dismiss":
-                        coverage["dismissed"] = coverage.get("dismissed", 0) + 1
-                    else:
-                        cards.append(dict(card, useful=bool(vote)))
-        return {
-            "decision_suggestions": cards,
-            "decision_coverage": coverage,
-            "stale": bool(report.get("updated") and stale),
-        }
+        dismissed = 0
+        if (
+            same
+            and current
+            and current.generation == row[3]
+            and enabled
+            and not coverage.get("sealed")
+            and row[4]
+        ):
+            for card in json.loads(row[4]):
+                vote = db.execute(
+                    "SELECT data FROM reports WHERE root=? AND kind=?",
+                    (root, "decision:" + card["id"] + ":" + card["revision"]),
+                ).fetchone()
+                if vote and json.loads(vote[0])["action"] == "dismiss":
+                    dismissed += 1
+                else:
+                    cards.append(dict(card, useful=bool(vote)))
+        if stale or not enabled or coverage.get("sealed"):
+            status = "missing_coverage"
+        elif cards:
+            status = (
+                "partial"
+                if any(
+                    coverage.get(k)
+                    for k in (
+                        "rejected",
+                        "withheld_groups",
+                        "truncated",
+                        "excluded",
+                        "stale_sources",
+                        "missing",
+                        "pending",
+                    )
+                )
+                or failures
+                else "supported"
+            )
+        elif dismissed:
+            status = "dismissed"
+        elif failures and not coverage.get("examined"):
+            status = "failed"
+        elif (
+            not coverage.get("examined")
+            or coverage.get("stale_sources")
+            or coverage.get("excluded", 0) >= coverage["examined"]
+            or coverage.get("pending")
+        ):
+            status = "missing_coverage"
+        elif (
+            coverage.get("rejected")
+            or coverage.get("insufficient_groups")
+            or coverage.get("withheld_groups")
+        ):
+            status = "insufficient"
+        else:
+            status = "no_recurrence"
+        coverage.update(
+            status=status,
+            examined_unit="executions",
+            published=len(cards),
+            dismissed=dismissed,
+            failed_starts_today=failures,
+            reserved_today=counts.get("reserved", 0),
+        )
+        return {"decision_suggestions": cards, "decision_coverage": coverage, "stale": stale}
 
     def feedback(self, root, identity, revision, action):
-        report = self.read(root, "inferred")
-        cards = self.decisions(root, report)["decision_suggestions"]
-        if action not in {"dismiss", "useful"} or not any(
-            c["id"] == identity and c["revision"] == revision for c in cards
-        ):
-            raise ValueError("Suggestion unavailable or changed")
-        self.save(root, "decision:" + identity + ":" + revision, {"action": action})
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            report = self.read(root, "inferred")
+            cards = self.decisions(root, report, db=db)["decision_suggestions"]
+            if action not in {"dismiss", "useful"} or not any(
+                c["id"] == identity and c["revision"] == revision for c in cards
+            ):
+                raise ValueError("Suggestion unavailable or changed")
+            db.execute(
+                "INSERT OR REPLACE INTO reports VALUES(?,?,?,?)",
+                (
+                    root,
+                    "decision:" + identity + ":" + revision,
+                    now(),
+                    json.dumps({"action": action}),
+                ),
+            )

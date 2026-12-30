@@ -62,6 +62,7 @@ class DecisionReview(AgentScope):
 
 class ContextRequest(RequestModel):
     background_agent: str = ''
+    background_offer: str = Field(default='', pattern=r'^(?:[0-9a-f]{32})?$')
     background_target: str = Field(default='', max_length=160,
                                    pattern=r'^(?:[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+)?$')
     runtime_agent_id: str = Field(default='', max_length=256)
@@ -78,12 +79,15 @@ class ContextRequest(RequestModel):
 
     @model_validator(mode='after')
     def background_target_required(self):
+        if self.background_offer and not (self.background_agent and self.runtime_session_id and self.runtime_agent):
+            raise ValueError("A Review offer requires a background agent and runtime identity.")
         if bool(self.background_agent) != bool(self.background_target):
             raise ValueError('Pass background_agent and its exact background_target together.')
         return self
 
 
 class CompletionRequest(RequestModel):
+    runtime_agent_id: str = Field(default="", max_length=256)
     disposition: Literal['used', 'skipped', 'not_applicable'] | None = None
     outcome: MCPTaskOutcome
     verification_passed: bool | None = None
@@ -143,6 +147,7 @@ class ProductResources:
         arguments['path'] = Path(arguments['path']).expanduser().resolve()
         arguments['task_file'] = Path(arguments['task_file']) if arguments['task_file'] else None
         name = arguments.pop('background_agent')
+        offer = arguments.pop('background_offer')
         target = arguments.pop('background_target')
         if name and name not in AGENTS:
             raise ValueError('Unknown background agent')
@@ -161,7 +166,7 @@ class ProductResources:
         extra = {}
         if name and not evaluation_root and start.runtime_session_id and start.runtime_agent:
             extra['background_agent'] = self.background_agents.lookup(start.workspace_path, start.runtime_agent,
-                start.runtime_session_id, target, name=name, actor=actor, task_id=start.task_run_id)
+                start.runtime_session_id, target, name=name, actor=actor, task_id=start.task_run_id, offer_id=offer)
         self.inbox.start(start)
         self.runner.jobs.submit('task_projection', {})
         status = self.inbox.status(start.task_run_id)
@@ -202,8 +207,8 @@ def install_product_resources(app, runner):
     @app.post('/api/history/agents/lookup')
     def background_agents_lookup(request: AgentHook):
         match = resources.background_agents.match(request.workspace, request.agent,
-                                                  request.session_id, request.targets)
-        return {'matched': match[0], 'target': match[1]} if match else {'matched': None}
+                                                  request.session_id, request.targets, actor=request.actor)
+        return {'matched': match[0], 'target': match[1], 'offer_id': match[2]} if match else {'matched': None}
 
     @app.post('/api/history/agents/stop')
     def background_agents_stop(request: AgentHook):
@@ -241,10 +246,11 @@ def install_product_resources(app, runner):
         with application.read():
             arguments = request.model_dump(mode='json')
             disposition = arguments.pop('disposition')
+            actor = arguments.pop('runtime_agent_id')
             arguments['summary_redacted'] = arguments.pop('summary')
             result = resources.inbox.accept(task_id, 'complete', arguments)
             if disposition:
-                resources.background_agents.report(task_id, disposition)
+                resources.background_agents.report(task_id, disposition, actor=actor)
             runner.jobs.submit('task_projection', {})
             status = resources.inbox.status(task_id)
             return {**status.model_dump(mode='json'), 'idempotent': result['idempotent'],

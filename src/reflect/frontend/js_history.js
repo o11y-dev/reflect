@@ -311,11 +311,15 @@ class HistoryBrowser {
         const link = source && new URLSearchParams({tab:'sessions', history_workspace:this.workspace,
           history_session:source.session_id, history_revision:source.revision, history_ordinal:source.ordinal});
         const citation = source ? `<a href="?${escHtml(link.toString())}">${escHtml(source.target)} · message ${source.ordinal}</a><p>${escHtml(source.summary)}</p>` :
-          item.offered ? 'Earlier decision no longer available' : 'No reviewed decision recorded';
+          item.context_prepared ? 'Earlier decision no longer available' : 'No reviewed decision recorded';
         const worker = item.worker ? ' · worker ' + item.worker : '';
         const label = (item.background_agent ? item.background_agent + ' agent · ' : '') + (item.agent || 'Agent') + worker + ' · task ' + item.task_run_id.slice(-8);
-        return `<article class="history-analysis-item"><strong>${escHtml(label)}</strong>${citation}<p>Agent reported · ${escHtml(item.disposition)} · ${escHtml(item.reported_outcome)}</p><p>Observed check · ${escHtml(item.observed_check)}</p></article>`;
+        const missing=(item.missing_receipts||[]).map(k=>k.replaceAll('_',' ')).join(', ');
+        return `<article class="history-analysis-item"><strong>${escHtml(label)}</strong>${citation}
+          <p>${item.offered?'Offer linked':'No linked offer'} · ${item.context_prepared?'Context prepared':'No context recorded'}</p>
+          <p>Agent reported · ${escHtml(item.disposition)} · ${escHtml(item.reported_outcome)}</p><p>Observed check · ${escHtml(item.observed_check)}</p><p>Missing evidence · ${escHtml(missing)}</p></article>`;
       }).join('') || 'No published Reflect task receipts for this session.';
+      if (result.unclaimed_offers) panel.append(' Offers without linked context · '+Number(result.unclaimed_offers)+'. ');
       if (result.truncated) panel.append('Showing the latest 50 tasks.');
     } catch {
       panel.textContent = 'Task receipts unavailable. Reopen to retry.';

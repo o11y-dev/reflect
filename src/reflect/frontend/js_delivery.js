@@ -13,20 +13,44 @@
   let policy={}, offset=0, report={}, version=0;
   let frozen=null;
   function evidence(card){
-    return '<article class="ledger-card"><h4>'+escHtml(card.check)+'</h4><p>'+
-      escHtml([card.goal,card.artifact,card.decision,card.constraint].filter(Boolean).join(' · '))+
-      '</p><p>'+Number(card.corrections)+' explicit corrections in '+Number(card.roots)+' independent conversations. Verify against current requirements.</p>'+
+    const scope=[card.goal,card.artifact,card.constraint].filter(Boolean).join(' · ');
+    const exceptions=(card.exceptions||[]).map(escHtml).join(' · ');
+    return '<article class="ledger-card"><h4>'+escHtml(card.check)+'</h4>'+
+      '<p>When working on '+escHtml(scope)+' · '+escHtml(card.decision)+'</p>'+
+      (exceptions?'<p>Check for exceptions · '+exceptions+'</p>':'')+
+      '<p>'+Number(card.corrections)+' explicit corrections in '+Number(card.roots)+' independent conversations · '+
+      Number(card.counterexamples??(card.roots-card.corrections))+' without an explicit reversal. Verify against current requirements.</p>'+
       '<details><summary>View evidence</summary>'+card.evidence.map(row=>'<p>'+source(row.session)+' · '+escHtml(row.unit)+' · '+escHtml(row.rationale)+
-      (row.alternative?' · Corrected':' · No explicit correction')+'</p>'+
-      Object.entries(row.sources).map(([name,s])=>'<p><strong>'+escHtml(name)+'</strong> '+escHtml(s.text)+' <small>'+escHtml(s.ref)+'</small></p>').join('')).join('')+
+      ' · '+escHtml(row.selected||'')+(row.alternative?' → '+escHtml(row.alternative):' · No explicit correction')+'</p>'+
+      Object.entries(row.sources).map(([name,s])=>'<p><strong>'+escHtml(name)+'</strong> '+escHtml(s.text)+
+      ' <a href="?tab=sessions&amp;range=all&amp;session='+encodeURIComponent(s.session||row.session)+'&amp;evidence='+encodeURIComponent(s.ref)+'">'+escHtml(s.ref)+'</a></p>').join('')).join('')+
       (card.omitted?'<p>'+Number(card.omitted)+' more roots omitted</p>':'')+'</details></article>';
+  }
+  function coverageLine(c){
+    const counts=['accepted','rejected','unresolved'].map(k=>Number(c[k]||0)+' '+k).join(' · ');
+    const reasons=Object.entries(c.rejection_reasons||{}).map(([k,n])=>Number(n)+' '+escHtml(k.replaceAll('_',' ')));
+    const gaps=['excluded','truncated','stale_sources','withheld_groups','pending','omitted_cards','failed_starts_today','reserved_today']
+      .filter(k=>c[k]).map(k=>Number(c[k])+' '+k.replaceAll('_',' '));
+    return '<p><small>'+Number(c.examined||0)+' '+(c.examined_unit==='conversations'?'conversations':'executions')+' examined · '+
+      Number(c.proposed||0)+' proposals · '+counts+' · '+Number(c.published||0)+' checks shown · '+Number(c.omitted||0)+' evidence rows omitted</small></p>'+
+      (reasons.length?'<p>Rejected proposals · '+reasons.join(' · ')+'</p>':'')+
+      (gaps.length?'<p>Coverage limits · '+gaps.join(' · ')+'</p>':'');
   }
   function inbox(result){
     const cards=result.decision_suggestions||[], coverage=result.decision_coverage||{};
-    return '<h4>Recurring decisions</h4>'+(cards.length?cards.map((card,i)=>'<div>'+evidence(card)+
+    const notes={
+      no_recurrence:'No recurring decision was found in the examined tasks.',
+      insufficient:'Insufficient evidence for a check. A decision needs three independent conversations and two explicit corrections.',
+      missing_coverage:'Analysis coverage is incomplete. Check the project and Intent settings in Delivery.',
+      failed:'Analysis failed or was interrupted. Review attempts in Delivery before planning another run.',
+      partial:'Partial coverage. These checks use only the supported evidence.',
+      dismissed:'All current suggestions were dismissed.'
+    };
+    const note=notes[coverage.status]||(!cards.length?'No recurring decision has enough visible evidence.':'');
+    return '<h4>Recurring decisions</h4>'+(note?'<p>'+escHtml(note)+'</p>':'')+coverageLine(coverage)+
+      cards.map((card,i)=>'<div>'+evidence(card)+
       '<button class="ledger-button" data-vote="useful" data-card="'+i+'" '+(card.useful?'disabled':'')+'>'+(card.useful?'Marked useful':'Useful')+'</button> '+
-      '<button class="ledger-button" data-vote="dismiss" data-card="'+i+'">Dismiss</button></div>').join(''):'<p>No recurring decision has enough visible evidence.</p>')+
-      '<small>'+escHtml(Object.entries(coverage).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · '))+'</small>';
+      '<button class="ledger-button" data-vote="dismiss" data-card="'+i+'">Dismiss</button></div>').join('');
   }
   async function review(project_root,stage,answers){
     const data=await ledgerRequest('/api/enrichment/review',{method:'POST',body:{project_root,stage,answers}});
@@ -35,10 +59,12 @@
     const ask={unaided:'Record initial checks and constraints before viewing suggestions.',assisted:'Verify each pattern. Record additional checks or why it does not apply.',compare:'Compare with later turns. Record actual corrections, valid alternatives, misses, false alarms and abstentions.'};
     panel.innerHTML='<h4>'+escHtml(ask[data.stage]||data.stage||'Preview the pilot first')+'</h4>';
     if(!data.validation){
-      if(data.stage==='failed'||data.stage==='reserved')panel.insertAdjacentHTML('beforeend','<p>One launch reserved. No retry. '+escHtml(JSON.stringify(data))+'</p>');
+      if(['failed','interrupted','reserved'].includes(data.stage))panel.insertAdjacentHTML('beforeend','<p>One launch reserved. No retry. '+escHtml(JSON.stringify(data))+'</p>');
       return;
     }
-    if(data.decision_suggestions)panel.insertAdjacentHTML('beforeend',data.decision_suggestions.map(evidence).join('')||'<p>Discovery abstained.</p>');
+    if(data.decision_suggestions)panel.insertAdjacentHTML('beforeend',coverageLine(data.decision_coverage)+(data.decision_suggestions.map(evidence).join('')||'<p>Discovery abstained.</p>'));
+    if(data.recheck)panel.insertAdjacentHTML('beforeend','<h4>Local recheck · original result preserved</h4>'+
+      coverageLine(data.recheck.decision_coverage)+data.recheck.decision_suggestions.map(evidence).join(''));
     data.validation.forEach((events,i)=>{
       const text=document.createElement('p');
       text.textContent=(i+1)+'. '+events.map(e=>e.slice(1).join(' · ')).join(' / ')+
@@ -169,15 +195,21 @@
         (result.opportunities||[]).map(o=>'<details><summary>Draft opportunity · '+escHtml(o.family)+' · '+o.checked+' independently checked sessions</summary><p>'+escHtml(o.proposal)+'</p>'+o.sessions.map(source).join(' · ')+'</details>');
       if(tab==='workflows' && result.patterns?.length) rows.push('<h4>Observed patterns · unverified</h4>',...result.patterns.map(p=>'<p>'+escHtml(p.family+' · '+p.steps.join(' → ')+' · '+p.breadth+' independent sessions')+'<br>'+p.sessions.map(source).join(' · ')+'</p>'));
       if(tab==='inbox'){
-        rows.push(inbox(result));
+        rows.push('<section data-decisions>'+inbox(result)+'</section>');
         panel.onclick=async event=>{
           const button=event.target.closest('[data-vote]');
-          if(!button)return;
+          if(!button||field('root').value.trim()!==root)return;
           const card=result.decision_suggestions[Number(button.dataset.card)];
           try{
             await ledgerRequest('/api/enrichment/feedback',{method:'POST',body:{project_root:root,id:card.id,revision:card.revision,action:button.dataset.vote}});
-            if(button.dataset.vote==='dismiss')button.parentElement.remove();
-            else {button.disabled=true;button.textContent='Marked useful';}
+            if(button.dataset.vote==='dismiss'){
+              result.decision_suggestions=result.decision_suggestions.filter(c=>c!==card);
+              result.decision_coverage.published=result.decision_suggestions.length;
+              if(!result.decision_suggestions.length)result.decision_coverage.status='dismissed';
+              const section=button.closest('[data-decisions]');
+              if(section?.isConnected)section.innerHTML=inbox(result);
+            }
+            else {card.useful=true;button.disabled=true;button.textContent='Marked useful';}
           }catch{button.textContent='Refresh Inbox';}
         };
       }

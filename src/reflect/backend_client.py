@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from reflect.jobs import Job
 
-API_VERSION = 17
+API_VERSION = 18
 
 
 class BackendError(RuntimeError):

@@ -279,6 +279,7 @@ def test_feedback_staleness_and_revocation(pilot, monkeypatch):
     with pytest.raises(ValueError):
         store.feedback(run.root, card["id"], "fake", "dismiss")
     card["revision"] = "changed"
+    store.save(run.root, "inferred", report)
     assert store.decisions(run.root, report)["decision_suggestions"]
     monkeypatch.setattr(
         PublishedSnapshotStore, "current", lambda self: SimpleNamespace(generation="two")
@@ -511,7 +512,13 @@ const html=inbox({decision_suggestions:[{check:'<script>',goal:'<button>',roots:
 evidence:[{session:'a&b',unit:'<img>',sources:{request:{text:'<img>',ref:'<i>'}}}]}]});
 assert(!html.includes('<script>') && !html.includes('<img>'));
 assert(html.includes('session=a%26b') && html.includes('&lt;script&gt;'));
+assert(html.includes('evidence=%3Ci%3E'));
 assert(inbox({}).includes('No recurring'));
+assert(inbox({decision_coverage:{status:'failed'}}).includes('failed'));
+assert(inbox({decision_coverage:{status:'missing_coverage'}}).includes('coverage'));
+assert(inbox({decision_coverage:{status:'insufficient'}}).includes('evidence'));
+const partial=inbox({decision_coverage:{status:'partial',rejection_reasons:{'<img>':2}}});
+assert(!partial.includes('<img>') && !partial.includes('[object Object]'));
 """
     )
     subprocess.run([node, "-e", script], timeout=10, check=True)
@@ -1041,6 +1048,7 @@ def test_tool_use_is_a_run_failure_even_with_valid_json(pilot, monkeypatch):
     from types import SimpleNamespace
 
     run, _ = pilot
+
     def fake(self, cmd, cwd, prompt):
         assert "shell_tool" in cmd and "mcp_servers={}" in cmd
         (cwd / "stdout.log").write_text(
@@ -1049,6 +1057,7 @@ def test_tool_use_is_a_run_failure_even_with_valid_json(pilot, monkeypatch):
             '{"type":"turn.completed","usage":{"input_tokens":44,"cached_input_tokens":0,"output_tokens":10}}\n'
         )
         return SimpleNamespace(status="completed", exit_code=0, capture_failed=False)
+
     monkeypatch.setattr(ia.EvaluationProcess, "run", fake)
     with pytest.raises(ValueError, match="Pilot failed"):
         run.analyze(run.preview()["preview_id"])
@@ -1056,3 +1065,72 @@ def test_tool_use_is_a_run_failure_even_with_valid_json(pilot, monkeypatch):
     assert state["stage"] == "failed"
     assert state["usage"]["input_tokens"] == 44
     assert "private" not in str(state)
+
+
+@pytest.mark.parametrize(
+    "examined,missing,groups,rejected,expected",
+    [
+        (0, 0, 0, 0, "missing_coverage"),
+        (4, 4, 0, 0, "no_recurrence"),
+        (4, 1, 1, 0, "insufficient"),
+        (4, 3, 0, 1, "insufficient"),
+    ],
+)
+def test_inbox_coverage_states(pilot, monkeypatch, examined, missing, groups, rejected, expected):
+    from types import SimpleNamespace
+
+    from reflect.store.snapshots import PublishedSnapshotStore
+
+    run, _ = pilot
+    monkeypatch.setattr(
+        PublishedSnapshotStore, "current", lambda self: SimpleNamespace(generation="one")
+    )
+    monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("inspection started inference"))
+    report = {
+        "source_generation": "one",
+        "decision_suggestions": [],
+        "decision_coverage": {
+            "examined": examined,
+            "missing": missing,
+            "insufficient_groups": groups,
+            "rejected": rejected,
+        },
+    }
+    run.store.save(run.root, "inferred", report)
+    coverage = run.store.decisions(run.root, run.store.read(run.root, "inferred"))[
+        "decision_coverage"
+    ]
+    assert coverage["status"] == expected
+    assert coverage["examined_unit"] == "executions" and coverage["published"] == 0
+
+
+def test_failed_missing_and_wrong_project_are_distinct(pilot, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from reflect.enrichment import ProjectPolicy
+    from reflect.store.snapshots import PublishedSnapshotStore
+
+    run, _ = pilot
+    monkeypatch.setattr(
+        PublishedSnapshotStore, "current", lambda self: SimpleNamespace(generation="one")
+    )
+    card = discover(sample(1), sample(2), sample(3))[0]
+    report = {
+        "source_generation": "one",
+        "decision_suggestions": [card],
+        "decision_coverage": {"examined": 3},
+    }
+    run.store.save(run.root, "inferred", report)
+    other = tmp_path / "other"
+    other.mkdir()
+    root = str(other)
+    run.store.configure(ProjectPolicy(project_root=root, agent="codex", model="test"))
+    with run.store.open() as db:
+        db.execute("INSERT INTO calls VALUES(?,?,?,'failed',NULL)", (root, ia.now()[:10], "x"))
+    assert not run.store.decisions(root, report)["decision_suggestions"]
+    with pytest.raises(ValueError):
+        run.store.feedback(root, card["id"], card["revision"], "useful")
+    assert (
+        run.store.decisions(root, run.store.read(root, "inferred"))["decision_coverage"]["status"]
+        == "failed"
+    )

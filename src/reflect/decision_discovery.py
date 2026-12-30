@@ -440,9 +440,18 @@ def discover(tasks, *, validation=None):
         )
     cards = [card for _, card in sorted(winners.values())]
     coverage["truncated"] += sum(c["omitted"] for c in cards) + max(0, len(cards) - 20)
+    coverage.update(
+        published=min(len(cards), 20),
+        omitted=sum(c["omitted"] for c in cards),
+        omitted_cards=max(0, len(cards) - 20),
+    )
     return {
         "decision_suggestions": cards[:20],
-        "decision_coverage": {**coverage, "rejection_reasons": dict(sorted(reasons.items()))},
+        "decision_coverage": {
+            **coverage,
+            "examined_unit": "executions",
+            "rejection_reasons": dict(sorted(reasons.items())),
+        },
     }
 
 

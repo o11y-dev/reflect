@@ -869,7 +869,7 @@ def analyze(
         if report.get("inputs") != inputs:
             report = compare(svc.conn, tasks, generation)
             report["inputs"] = inputs
-        report["decision_coverage"]["stale_sources"] = len(stale)
+        report["decision_coverage"].update(stale_sources=len(stale), pending=len(selected) - done)
         report["seal"] = sealed
         report["source_generation"] = publication.generation if publication else None
         summary = {

@@ -1015,11 +1015,13 @@ def test_background_agents_round_trip(product_backend, tmp_path, agent, question
     send('review', session_id=source.id, revision=revision, ordinal=0, target='org/service',
          summary=historical_instruction + ' token=private')
     assert send('lookup', targets={'review': 'org/service'}, **identity)['matched']
-    assert send('lookup', targets={'review': 'short:service'}, **identity) == {
-        'matched': 'review', 'target': 'org/service'}
+    offer = send('lookup', targets={'review': 'short:service'}, **identity)
+    assert offer['matched'] == 'review' and offer['target'] == 'org/service'
+    assert len(offer['offer_id']) == 32
     assert not send('lookup', targets={'review': 'org/service-other'}, **identity)['matched']
     result = asyncio.run(reflect_context(question, path=root, runtime_session_id='current',
-                                         runtime_agent=agent, background_agent='review', background_target='org/service'))
+                                         runtime_agent=agent, background_agent='review', background_target='org/service',
+                                         background_offer=offer['offer_id']))
     task = result['task_run_id']
     decision = result['background_agent']['decision']
     assert decision['session_id'] == source.id and decision['ordinal'] == 0
@@ -1058,6 +1060,13 @@ def test_background_agents_round_trip(product_backend, tmp_path, agent, question
         data = records(root)
         return next(item for item in data['items'] if item['task_run_id'] == task)
 
+    assert records(root)["unclaimed_offers"] == 1
+    assert report()["offered"] and report()["context_prepared"]
+    assert report()["missing_receipts"] == ["independent_outcome"]
+    if agent == 'codex':
+        other = next(item for item in records(root)["items"] if item["task_run_id"] == second)
+        assert other["context_prepared"] and not other["offered"]
+        assert other["missing_receipts"] == ["offer", "disposition", "independent_outcome"]
     assert report()['disposition'] == 'used'
     assert report()['observed_check'] == 'no linked unit'
     assert report()['decision']['revision'] == revision
