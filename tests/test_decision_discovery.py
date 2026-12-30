@@ -932,3 +932,127 @@ def test_change_during_analysis_with_same_execution_digest_fails_closed(
         run.analyze(run.preview()["preview_id"])
     assert run.review()["stage"] == "failed"
     assert "audit" not in run.store.read(run.root, dp.KIND)
+
+
+def test_exception_and_abstention_require_local_evidence():
+    from reflect.decision_discovery import BoundEvent, validate_observations
+
+    task, packet, claim = sample(1, correction=False)
+    packet[0] = ("r1", "user", "Migrate schema for active accounts except trial accounts")
+    claim.update(constraint="active accounts", opposing=0, exception="trial accounts")
+    batch = validate_observations(
+        [
+            claim,
+            dict(claim, opposing=97),
+            dict(claim, exception="all accounts"),
+            dict(claim, abstain_reason="ambiguous"),
+            dict(claim, verified=True),
+        ],
+        {None: [BoundEvent(*row, task) for row in packet]},
+    )
+    assert len(batch.accepted) == 1
+    assert batch.accepted[0][2]["exception"] == "trial accounts"
+    assert batch.summary()["rejection_reasons"] == {
+        "unknown_citation": 1,
+        "unsupported_quote": 1,
+        "abstained": 1,
+        "malformed": 1,
+    }
+    # Paraphrases may be meaningful but are not proof of a reversal.
+    _, packet, claim = sample(1)
+    packet[2] = ("c1", "user", "We need old records to survive the migration")
+    with pytest.raises(ValueError):
+        discover((task, packet, claim))
+
+
+def test_duplicate_pilot_launch_is_reserved_once(pilot, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from reflect.decision_pilot import Proposals
+
+    run, _ = pilot
+    token = run.preview()["preview_id"]
+    called, resume = Event(), Event()
+
+    def invoke(*args, **kwargs):
+        called.set()
+        assert resume.wait(5)
+        return Proposals(observations=[]), {}
+
+    monkeypatch.setattr(ia, "invoke", invoke)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future = pool.submit(run.analyze, token)
+        assert called.wait(5)
+        try:
+            with pytest.raises(ValueError):
+                run.analyze(token)
+        finally:
+            resume.set()
+        assert future.result()["stage"] == "unaided"
+    assert run.store.read(run.root, "intent")["calls_today"] == 1
+
+
+def test_interrupted_scope_cannot_be_retried_tomorrow(pilot, monkeypatch):
+    run, _ = pilot
+    policy, _ = run.store.policy(run.root)
+
+    def stop(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ia, "invoke", stop)
+    with pytest.raises(KeyboardInterrupt):
+        ia.interpret(run.store, policy, sample(1)[1], "gen")
+    assert run.store.read(run.root, "intent")["attempts"][0]["status"] == "interrupted"
+    monkeypatch.setattr(ia, "now", lambda: "2030-01-02T12:00:00Z")
+    monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("duplicate invocation"))
+    assert ia.interpret(run.store, policy, sample(1)[1], "gen") is None
+
+
+def test_revoke_and_restore_during_launch_does_not_restore_evidence(pilot, monkeypatch):
+    run, _ = pilot
+    policy, _ = run.store.policy(run.root)
+
+    def revoke(*args):
+        run.store.configure(policy.model_copy(update={"agent": None}))
+        run.store.configure(policy)
+        return ia.Interpretation(
+            family="review",
+            objective="review",
+            target="r",
+            constraints=[],
+            decisions=[],
+            corrections=[],
+            success_criteria=[],
+            citations=[0],
+        ), {"input_tokens": 18}
+
+    monkeypatch.setattr(ia, "invoke", revoke)
+    with pytest.raises(ia.IntentFailure):
+        ia.interpret(run.store, policy, sample(1)[1], "gen")
+    with run.store.open() as db:
+        assert not db.execute("SELECT 1 FROM chunks").fetchone()
+    assert run.store.read(run.root, "intent")["attempts"] == [
+        {"status": "failed", "usage": {"input_tokens": 18}}
+    ]
+
+
+def test_tool_use_is_a_run_failure_even_with_valid_json(pilot, monkeypatch):
+    from types import SimpleNamespace
+
+    run, _ = pilot
+    def fake(self, cmd, cwd, prompt):
+        assert "shell_tool" in cmd and "mcp_servers={}" in cmd
+        (cwd / "stdout.log").write_text(
+            '{"type":"item.completed","item":{"type":"command_execution","command":"private"}}\n'
+            '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"observations\\":[]}"}}\n'
+            '{"type":"turn.completed","usage":{"input_tokens":44,"cached_input_tokens":0,"output_tokens":10}}\n'
+        )
+        return SimpleNamespace(status="completed", exit_code=0, capture_failed=False)
+    monkeypatch.setattr(ia.EvaluationProcess, "run", fake)
+    with pytest.raises(ValueError, match="Pilot failed"):
+        run.analyze(run.preview()["preview_id"])
+    state = run.review()
+    assert state["stage"] == "failed"
+    assert state["usage"]["input_tokens"] == 44
+    assert "private" not in str(state)
