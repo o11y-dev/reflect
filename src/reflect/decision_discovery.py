@@ -129,6 +129,8 @@ def excerpt(text: str, value: Span | str, minimum=2):
 def validate(claim: Decision, packet: list) -> dict:
     """Only source IDs from the supplied local packet ever leave this boundary."""
     citations = {}
+    if not normalize(claim.check) or not normalize(claim.decision):
+        raise Unsupported("missing_objective")
     if claim.abstain_reason:
         raise Unsupported("abstained")
     refs = Counter(row[0] for row in packet)
@@ -236,6 +238,11 @@ def validate(claim: Decision, packet: list) -> dict:
                 - set((before + " " + after).split())
             )
 
+        if any(
+            phrase + after in normalize(correction)
+            for phrase in ("don't ", "do not ", "not ", "never ")
+        ):
+            raise Unsupported("ambiguous_correction")
         if not re.search(directed, normalize(correction)) or not subjects(correction) & subjects(
             choice + " " + values["artifact"]
         ):
@@ -264,7 +271,8 @@ def unresolved_scope(fields, events):
         request = events[index]
         if request.role == "user":
             try:
-                parts = []
+                task = request.task
+                parts = [task.get("workspace"), task.get("decision_repo", task.get("repo"))]
                 for k in ("goal", "artifact"):
                     v = fields.get(k)
                     quote, _ = excerpt(
@@ -297,6 +305,8 @@ def validate_observations(raw, bindings: dict[int | None, list[BoundEvent]]) -> 
             proposal = model.model_validate(value)
             if not events:
                 raise Unsupported("unknown_conversation")
+            if pilot and not normalize(proposal.family):
+                raise Unsupported("missing_objective")
             claim = validate(proposal, [e.row() for e in events])
             task = events[proposal.request].task
             for name, source in claim["sources"].items():
@@ -377,11 +387,13 @@ def discover(tasks, *, validation=None):
                 normalize(o["artifact"]),
             )
             key = (family, t["signature"], normalize(o["decision"]), normalize(o["constraint"]))
-            identifiers = [(key, o["capture"]), (key, t["unit"])]
-            if t.get("evidence"):
-                identifiers.append((key, t["evidence"]))
+            identifiers = [
+                (key, "capture", o["capture"]),
+                (key, "unit", t["unit"]),
+                (key, "evidence", t["evidence"]),
+                (key, "root", root),
+            ]
             dependencies[key].add(t["unit"])
-            identifiers.append((key, root))
             stance = normalize(o["selected"]), normalize(o["alternative"])
             if any(k in seen for k in identifiers):
                 coverage["duplicates"] += 1
@@ -402,7 +414,7 @@ def discover(tasks, *, validation=None):
         if len(rows) < 3 or count < 2 or len(options) < 2:
             coverage["insufficient_groups"] += 1
             continue
-        affected = fingerprint([key[0][3], key[0][4], key[2]])
+        affected = fingerprint([*key[0][:2], *key[0][3:], key[2]])
         units = dependencies[key]
         if key in conflicts or any(
             (

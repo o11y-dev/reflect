@@ -327,3 +327,10 @@ def test_recent_identical_untimed_append_keeps_its_own_clock_on_replay(history, 
     history.publish(src, [HistoryMessage(ordinal=0, role='user', content='Repeated request'), recent],
                     epoch=history.policy(src.workspace).epoch, checkpoint={}, replace=True)
     assert [row['ordinal'] for row in history.messages(src.workspace, src.id)['messages']] == [1]
+
+
+def test_unclaimed_offer_expiry_uses_creation_time_index(history):
+    with history.open() as db:
+        plan = db.execute("""EXPLAIN QUERY PLAN DELETE FROM review_offers
+                           WHERE task_id IS NULL AND created<=unixepoch()-86400""").fetchall()
+        assert any("pending_offer_expiry" in row[3] for row in plan)
