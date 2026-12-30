@@ -1,9 +1,8 @@
 # Engineer and harness learning cycle
 
-Start with [recurring tasks and decision discovery](2026-12-30-recurring-task-decision-discovery.md)
-for the next local pilot. The [earlier handoff](2026-12-24-reflect-continuation.md)
-retains the workspace checks. The original goal and evidence requirements below
-remain authoritative.
+Start with [automatic evidence validation](2026-12-30-automatic-evidence-validation.md).
+The [release plan](2026-12-25-value-and-release-readiness.md) retains the
+workspace checks. The original goal and evidence requirements below remain authoritative.
 
 The approved goal is to turn verified engineering work into better future runs through scoped memory, graph evidence and reusable skills. The loop is work → capture → consolidate → retrieve/assess → use or abstain → verify → measure → refine/retire. It must demonstrate two successive learning cycles and at least 10% improvement in the same predeclared elapsed-time or verified-priced-cost metric across two separate realistic held-out task sets, without reduced correctness or safety regressions. All source and runtime overhead counts; older negative results retain their original criteria.
 

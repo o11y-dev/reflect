@@ -123,6 +123,17 @@ representative multi-turn workspace browsing/search/refresh checks, upgrade and
 revocation verification, and a clear report of what benefit remains unproven.
 Do not merge or publish a release as part of this continuation.
 
+### Remaining checks from the December 24 handoff
+
+- Verify current-head Linux and macOS results for Python 3.12 and 3.13. Distinguish
+  unavailable runner capacity from test failures. Exercise snapshot retention
+  with preserved timestamps, active reader leases and legacy manifests, including
+  `tests/test_published_snapshots.py::test_noop_reclaims_released_generation_and_abandoned_partial`.
+- On a consented workspace compare Sessions, CLI, MCP and History search during
+  refresh. Check turn and tool order, parent navigation, Back, narrow layouts,
+  metadata-only states and revocation. Record changed and unchanged refresh timings
+  before retiring legacy readers. Preserve negative Project Knowledge controls.
+
 ## Measured checkpoint and next intelligence work
 
 The [dated result](../../evaluation-results.md#native-codex-regression-checkpoint--25-december-2026)
