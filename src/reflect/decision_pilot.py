@@ -10,24 +10,25 @@ from contextlib import closing
 from pathlib import Path
 from time import monotonic
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 
 from reflect import intent_analysis as ia
-from reflect.decision_discovery import INSTRUCTIONS, Decision, discover, validate
+from reflect.decision_discovery import (
+    INSTRUCTIONS,
+    BoundEvent,
+    Observation,
+    discover,
+    validate_observations,
+)
 from reflect.improvements.procedures import ProcedureEvidenceRepository, independent_session
 from reflect.improvements.workflow_roles import WorkflowEvidenceRepository
 
 KIND = "decision_pilot"
 
 
-class Observation(Decision):
-    conversation: int
-    family: str = Field(min_length=3, max_length=60)
-
-
 class Proposals(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    observations: list[Observation] = Field(max_length=48)
+    observations: list[SkipValidation[Observation]] = Field(max_length=48)
 
 
 PROMPT = (
@@ -260,45 +261,36 @@ def packet_for(conn, groups, native, opening=False):
     return packets, bindings, dict(omitted)
 
 
-def score(conn, proposals, packet, bindings):
-    tasks = {}
-    ids = sorted({item["unit"] for group in bindings for item, _ in group})
-    sigs = signatures(conn, ids)
-    for obs in proposals.observations:
-        i = obs.conversation
-        if not 0 <= i < len(packet):
-            raise ValueError("Unknown conversation")
-        events = [
-            (ref, role, text)
-            for (_, role, text, _, _), (_, ref) in zip(packet[i], bindings[i], strict=True)
+def bind_packet(packet, bindings):
+    return {
+        i: [
+            BoundEvent(ref, row[1], row[2], item)
+            for row, (item, ref) in zip(rows, refs, strict=True)
         ]
-        claim = validate(obs, events)
-        task = bindings[i][obs.request][0]
-        for name, source in claim["sources"].items():
-            item = bindings[i][getattr(obs, name)][0]
-            if item["session"] != task["session"] or (
-                name != "correction" and item["unit"] != task["unit"]
-            ):
-                raise ValueError("Unrelated event")
-            source.update(unit=item["unit"], session=item["session"], evidence=item["evidence"])
-        t = tasks.setdefault(
-            task["unit"],
-            dict(
-                task,
-                family=obs.family.casefold().strip(),
-                signature=sigs.get(task["unit"]),
-                segments=[],
-            ),
+        for i, (rows, refs) in enumerate(zip(packet, bindings, strict=True))
+    }
+
+
+def score(conn, proposals, packet, bindings, *, batch=None):
+    if batch is None:
+        batch = validate_observations(proposals.observations, bind_packet(packet, bindings))
+    tasks = {}
+    ids = sorted({item["unit"] for item, _, _ in batch.accepted})
+    sigs = signatures(conn, ids)
+    for item, family, claim in batch.accepted:
+        uid = item["unit"]
+        task = tasks.setdefault(
+            uid, dict(item, family=family, signature=sigs.get(uid), segments=[])
         )
-        if t["family"] != obs.family.casefold().strip():
-            t["family"] = "mixed"
-        t["segments"].append({"observations": [claim]})
-    result = discover(list(tasks.values()))
+        if task["family"] != family:
+            task["family"] = "mixed"
+        task["segments"].append({"observations": [claim]})
+    result = discover(list(tasks.values()), validation=batch.summary())
     coverage = result["decision_coverage"]
     coverage["proposed_units"] = coverage["examined"]
     coverage["examined"] = len(packet)
     coverage["without_proposals"] = len(packet) - len(
-        {o.conversation for o in proposals.observations}
+        {o["conversation"] for _, _, o in batch.accepted}
     )
     return result
 
@@ -460,16 +452,34 @@ class Pilot:
                 proposals, usage = ia.invoke(
                     policy, preview["packet"], prompt=PROMPT, schema=Proposals
                 )
-                result = score(svc.conn, proposals, preview["packet"], bindings)
+                events = bind_packet(preview["packet"], bindings)
+                batch = validate_observations(proposals.observations, events)
+                state["audit"] = ia.audit_record(
+                    self.store,
+                    policy,
+                    proposals.observations,
+                    events,
+                    batch,
+                    token,
+                    usage,
+                    monotonic() - start,
+                )
+                result = score(svc.conn, proposals, preview["packet"], bindings, batch=batch)
                 result["decision_coverage"].update(preview["coverage"])
                 result["decision_coverage"]["discovery_omissions"] = preview["omissions"]
                 if self.store.policy(self.root) != (policy, enabled):
                     raise ValueError("Policy changed")
                 state.update(stage="unaided", result=result, review_started=ia.now())
-            except Exception:
+            except (ValueError, OSError) as exc:
+                if isinstance(exc, ia.IntentFailure):
+                    usage = exc.usage
                 state.update(stage="failed")
                 raise ValueError("Pilot failed. No retry.") from None
             finally:
+                if state["stage"] == "reserved":
+                    state.update(stage="interrupted")
+                if state["stage"] != "unaided":
+                    state.pop("audit", None)
                 state.update(
                     analysis_seconds=round(monotonic() - start, 3),
                     usage=usage,
@@ -485,7 +495,7 @@ class Pilot:
                     db.execute(
                         "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
                         (
-                            "complete" if state["stage"] == "unaided" else "failed",
+                            "complete" if state["stage"] == "unaided" else state["stage"],
                             json.dumps(usage),
                             self.root,
                             day,
@@ -517,7 +527,7 @@ class Pilot:
                 )
             }
         with ia.ReflectApplication(self.store.db_path).read() as svc:
-            _, groups, _ = self._check(svc.conn, state, policy, enabled)
+            preview, groups, bindings = self._check(svc.conn, state, policy, enabled)
             if stage:
                 if (
                     stage != state["stage"]
@@ -542,9 +552,27 @@ class Pilot:
                         ia.event_time(ia.now()) - ia.event_time(state["review_started"])
                     ).total_seconds()
                     self._save(db, state)
-            visible = {k: v for k, v in state.items() if k not in ("roots", "result", "preview_id")}
+            visible = {
+                k: v
+                for k, v in state.items()
+                if k not in ("roots", "result", "preview_id", "audit")
+            }
             if state["stage"] != "unaided":
                 visible.update(state["result"])
+                audit = state.get("audit")
+                if audit and audit["validator"] != ia.decisions.VALIDATOR_VERSION:
+                    if (
+                        audit["source_hash"]
+                        != ia.source_hash(bind_packet(preview["packet"], bindings))
+                        or audit["packet_hash"] != state["preview_id"]
+                    ):
+                        raise ValueError("Frozen evidence changed")
+                    visible["recheck"] = score(
+                        svc.conn,
+                        Proposals(observations=audit["proposals"]),
+                        preview["packet"],
+                        bindings,
+                    )
             packet, _, omitted = packet_for(
                 svc.conn,
                 groups[8:],

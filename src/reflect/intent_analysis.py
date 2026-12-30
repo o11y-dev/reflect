@@ -8,14 +8,23 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 
+from reflect import decision_discovery as decisions
 from reflect.agent_capabilities import get_agent_capability
 from reflect.application import ReflectApplication
 from reflect.authoring_harnesses import build_authoring_command
-from reflect.decision_discovery import INSTRUCTIONS, Decision, discover, followups, validate
+from reflect.decision_discovery import (
+    INSTRUCTIONS,
+    BoundEvent,
+    Decision,
+    discover,
+    followups,
+    validate_observations,
+)
 from reflect.enrichment import now
 from reflect.evaluation.process import EvaluationProcess
 from reflect.improvements.measurement_validity import EXECUTION_EVIDENCE_CURRENT_SQL
@@ -45,7 +54,7 @@ class Interpretation(BaseModel):
     corrections: list[str] = Field(max_length=6)
     success_criteria: list[str] = Field(max_length=6)
     citations: list[int] = Field(max_length=24)
-    observations: list[Decision] = Field(default_factory=list, max_length=6)
+    observations: list[SkipValidation[Decision]] = Field(default_factory=list, max_length=6)
     opportunity: str = ""
     dimension: Literal[
         "workflow", "instruction", "prompt", "context", "reliability", "cost", "friction", "none"
@@ -117,6 +126,12 @@ def sample_order(conn, selected, coverage):
     return [t for _, _, t in sorted(ordered)]
 
 
+class IntentFailure(ValueError):
+    def __init__(self, usage=None):
+        self.usage = usage
+        super().__init__("Intent CLI failed or returned invalid evidence. Check CLI configuration.")
+
+
 def invoke(policy, packet, *, prompt=PROMPT, schema=Interpretation):
     from reflect.agent_output import decode_codex_output, native_usage_counters
 
@@ -164,30 +179,54 @@ def invoke(policy, packet, *, prompt=PROMPT, schema=Interpretation):
         if result.status != "completed" or result.exit_code or result.capture_failed:
             raise ValueError("Intent CLI failed or timed out")
         stdout = (folder / "stdout.log").read_text()
-        if policy.agent == "codex":
-            answer = decode_codex_output(stdout)
-            for line in stdout.splitlines():
-                if not line.strip():
-                    continue
-                event = json.loads(line)
-                if (event.get("item") or {}).get("type") in {
-                    "command_execution",
-                    "mcp_tool_call",
-                    "web_search",
-                    "file_change",
-                }:
-                    raise ValueError("Unexpected tool use")
-            if answer.failed or answer.truncated or not answer.completed:
-                raise ValueError("Incomplete intent response")
-            raw = answer.message
-            usage, _ = native_usage_counters(answer)
-        else:
-            answer = json.loads(stdout)
-            if answer.get("is_error"):
-                raise ValueError("Incomplete response")
-            raw = answer["result"]
-            usage = answer.get("usage", {})
-        return schema.model_validate_json(raw), usage
+        usage = None
+        try:
+            if policy.agent == "codex":
+                answer = decode_codex_output(stdout, strict_jsonl=True)
+                usage, _ = native_usage_counters(answer)
+                for line in stdout.splitlines():
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    item = event.get("item") or {}
+                    if not isinstance(item, dict) or item.get("type") not in {
+                        None,
+                        "agent_message",
+                        "reasoning",
+                        "todo_list",
+                    }:
+                        raise IntentFailure(usage)
+                if answer.failed or answer.truncated or not answer.completed:
+                    raise IntentFailure(usage)
+                raw = answer.message
+            else:
+                answer = json.loads(stdout)
+                if not isinstance(answer, dict):
+                    raise IntentFailure()
+                counts = answer.get("usage")
+                if isinstance(counts, dict):
+                    usage = {
+                        k: counts[k]
+                        for k in (
+                            "input_tokens",
+                            "output_tokens",
+                            "cache_read_input_tokens",
+                            "cache_creation_input_tokens",
+                        )
+                        if type(counts.get(k)) is int and counts[k] >= 0
+                    }
+                if (
+                    answer.get("is_error")
+                    or answer.get("permission_denials")
+                    or answer.get("num_turns", 1) != 1
+                ):
+                    raise IntentFailure(usage)
+                raw = answer.get("result")
+            if not isinstance(raw, str) or len(raw.encode()) > 262144:
+                raise IntentFailure(usage)
+            return schema.model_validate_json(raw), usage
+        except (ValueError, RecursionError):
+            raise IntentFailure(usage) from None
 
 
 def units(conn, root, period, session=None, enabled=None):
@@ -402,11 +441,59 @@ def reserve(db, policy, day, key, historical=False):
     ).rowcount
 
 
-def interpret(store, policy, packet, generation, *, historical=False, parent=None):
+def source_hash(bindings):
+    return digest(
+        [
+            [e.row() + [e.task.get("unit"), e.task.get("evidence")] for e in rows]
+            for rows in bindings.values()
+        ]
+    )
+
+
+def audit_record(store, policy, raw, bindings, batch, key, usage, elapsed):
+    from reflect.decision_discovery import Observation
+    from reflect.decision_pilot import estimate
+
+    proposals = []
+    for value, disposition in zip(raw, batch.dispositions, strict=True):
+        fields = value.model_dump() if isinstance(value, Decision) else value
+        filtered = {}
+        if isinstance(fields, dict):
+            for name, v in fields.items():
+                if name in Observation.model_fields:
+                    if isinstance(v, str):
+                        filtered[name] = redact(v)[:200]
+                    elif type(v) is int or v is None:
+                        filtered[name] = v
+        if disposition.get("reason") == "malformed" or fields != filtered:
+            # Sanitizing a malformed item must never make it eligible on replay.
+            filtered["invalid"] = True
+        proposals.append(filtered)
+    return {
+        "packet_hash": key,
+        "source_hash": source_hash(bindings),
+        "policy_hash": digest(policy.model_dump()),
+        "validator": decisions.VALIDATOR_VERSION,
+        "proposals": proposals,
+        "dispositions": batch.dispositions,
+        "usage": usage,
+        "elapsed_seconds": elapsed,
+        "estimated_usd": estimate(
+            policy.agent,
+            policy.model,
+            usage,
+            store.db_path.parent.parent / "cache" / "litellm-pricing.json",
+        ),
+    }
+
+
+def interpret(store, policy, packet, generation, *, historical=False, parent=None, item=None):
     evidence = [[i, role, text] for i, (_, role, text) in enumerate(packet)]
     if any(_PRIVATE.search(text) or str(Path.home()) in text for _, _, text in evidence):
         raise ValueError("Private content withheld")
-    key = digest([generation, packet])
+    task = item or {}
+    bindings = {None: [BoundEvent(ref, role, text, task) for ref, role, text in packet]}
+    key = digest([generation, packet, task.get("unit"), parent])
     root = policy.project_root
     day = now()[:10]
     with store.open() as db:
@@ -421,38 +508,77 @@ def interpret(store, policy, packet, generation, *, historical=False, parent=Non
             "SELECT result FROM chunks WHERE root=? AND digest=?", (root, key)
         ).fetchone()
         if saved:
-            return json.loads(saved[0])
+            cached = json.loads(saved[0])
+            result = cached["result"]
+            audit = cached["audit"]
+            if audit["source_hash"] != source_hash(bindings) or audit["packet_hash"] != key:
+                raise IntentFailure()
+            if audit["validator"] != decisions.VALIDATOR_VERSION:
+                batch = validate_observations(audit["proposals"], bindings)
+                result = dict(
+                    result,
+                    observations=[o for _, _, o in batch.accepted],
+                    validation=batch.summary(),
+                )
+            return result
         if not reserve(db, policy, day, key, historical):
             return None
+    started = monotonic()
+    usage = None
+    status = "interrupted"
     try:
-        answer, usage = invoke(policy, evidence)
+        try:
+            answer, usage = invoke(policy, evidence)
+        except IntentFailure as exc:
+            usage = exc.usage
+            raise
+        except (ValueError, OSError):
+            raise IntentFailure() from None
         if any(i < 0 or i >= len(packet) for i in answer.citations):
-            raise ValueError("Unrecognized citation")
+            raise IntentFailure(usage)
         if answer.family not in ("mixed", "unknown") and not any(
             packet[i][1] == "user" for i in answer.citations
         ):
-            raise ValueError("Missing request citation")
-        observations = [validate(o, packet) for o in answer.observations]
+            raise IntentFailure(usage)
+        batch = validate_observations(answer.observations, bindings)
         result = {
-            **answer.model_dump(),
-            "observations": observations,
+            **answer.model_dump(exclude={"observations"}),
+            "observations": [claim for _, _, claim in batch.accepted],
+            "validation": batch.summary(),
             "citations": [packet[i][0] for i in answer.citations],
+            "chunk": key,
         }
-    except (ValueError, TypeError, KeyError, OSError):
-        with store.open() as db:
-            db.execute(
-                "UPDATE calls SET status='failed' WHERE root=? AND day=? AND digest=?",
-                (root, day, key),
-            )
-        raise ValueError(
-            "Intent CLI failed or returned invalid evidence. Check CLI configuration."
-        ) from None
-    with store.open() as db:
-        db.execute("INSERT OR REPLACE INTO chunks VALUES(?,?,?)", (root, key, json.dumps(result)))
-        db.execute(
-            "UPDATE calls SET status='complete',usage=? WHERE root=? AND day=? AND digest=?",
-            (json.dumps(usage), root, day, key),
+        audit = audit_record(
+            store, policy, answer.observations, bindings, batch, key, usage, monotonic() - started
         )
+        status = "complete"
+    except IntentFailure:
+        status = "failed"
+        raise
+    finally:
+        with store.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if status == "complete":
+                configured = db.execute(
+                    "SELECT policy,enabled_at FROM projects WHERE root=?", (root,)
+                ).fetchone()
+                if (
+                    not configured
+                    or type(policy).model_validate_json(configured[0]) != policy
+                    or policy.expired(configured[1])
+                ):
+                    status = "failed"
+                else:
+                    db.execute(
+                        "INSERT INTO chunks VALUES(?,?,?)",
+                        (root, key, json.dumps({"result": result, "audit": audit})),
+                    )
+            db.execute(
+                "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
+                (status, json.dumps(usage), root, day, key),
+            )
+    if status != "complete":
+        raise IntentFailure(usage)
     return result
 
 
@@ -584,7 +710,13 @@ def analyze(
                 raise ValueError("Project settings changed")
             try:
                 answer = interpret(
-                    store, policy, packet, generation, historical=historical, parent=parent
+                    store,
+                    policy,
+                    packet,
+                    generation,
+                    historical=historical,
+                    parent=parent,
+                    item=item,
                 )
             except ValueError:
                 if not policy.pilot_days:
