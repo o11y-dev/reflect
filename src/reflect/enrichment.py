@@ -310,12 +310,15 @@ class Enrichment:
                 out["calls_today"] = db.execute(
                     "SELECT count(*) FROM calls WHERE root=? AND day=?", (root, now()[:10])
                 ).fetchone()[0]
-                out["attempts"] = [
-                    {"status": state, "usage": json.loads(usage) if usage else None}
-                    for state, usage in db.execute(
-                        "SELECT status,usage FROM calls WHERE root=? AND day=?", (root, now()[:10])
-                    )
-                ]
+                out["attempts"] = []
+                for state, usage in db.execute(
+                    "SELECT status,usage FROM calls WHERE root=? AND day=?", (root, now()[:10])
+                ):
+                    receipt = json.loads(usage) if usage else None
+                    # Older ledger entries stored only the native token counters.
+                    if not isinstance(receipt, dict) or "usage" not in receipt:
+                        receipt = {"usage": receipt}
+                    out["attempts"].append({"status": state, **receipt})
                 saved = db.execute(
                     "SELECT policy,enabled_at FROM projects WHERE root=?", (root,)
                 ).fetchone()

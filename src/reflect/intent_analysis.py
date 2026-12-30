@@ -176,8 +176,7 @@ def invoke(policy, packet, *, prompt=PROMPT, schema=Interpretation):
         result = EvaluationProcess(folder, timeout_seconds=120).run(
             cmd, cwd=folder, prompt=prompt + "\n" + json.dumps(packet, ensure_ascii=False)
         )
-        if result.status != "completed" or result.exit_code or result.capture_failed:
-            raise ValueError("Intent CLI failed or timed out")
+        failed = result.status != "completed" or result.exit_code or result.capture_failed
         stdout = (folder / "stdout.log").read_text()
         usage = None
         try:
@@ -224,7 +223,7 @@ def invoke(policy, packet, *, prompt=PROMPT, schema=Interpretation):
                 ):
                     raise IntentFailure(usage)
                 raw = answer.get("result")
-            if not isinstance(raw, str) or len(raw.encode()) > 262144:
+            if failed or not isinstance(raw, str) or len(raw.encode()) > 262144:
                 raise IntentFailure(usage)
             return schema.model_validate_json(raw), usage
         except (ValueError, RecursionError):
@@ -420,9 +419,7 @@ def reserve(db, policy, day, key, historical=False):
     root = policy.project_root
     if not Enrichment.authorized(db, policy):
         return False
-    if db.execute(
-        "SELECT 1 FROM calls WHERE root=? AND digest=? AND status!='complete'", (root, key)
-    ).fetchone():
+    if db.execute("SELECT 1 FROM calls WHERE root=? AND digest=?", (root, key)).fetchone():
         return False
     spent = db.execute("SELECT count(*) FROM calls WHERE root=? AND day=?", (root, day)).fetchone()[
         0
@@ -459,9 +456,49 @@ def source_hash(bindings):
     )
 
 
-def audit_record(store, policy, raw, bindings, batch, key, usage, elapsed):
+def estimate(agent, model, usage, cache):
+    """Use only local prices. Usage formats differ on whether reads are in input."""
+    from reflect.pricing import PricingTable, _parse_pricing_map, calculate_cost
+
+    if not usage:
+        return None
+    try:
+        payload = json.loads(cache.read_text())
+        table = PricingTable(
+            _parse_pricing_map(payload["prices"]), "cache", payload.get("fetched_at_unix", 0)
+        )
+        tokens = {"input": usage["input_tokens"], "output": usage["output_tokens"]}
+        if agent == "codex":
+            tokens["cache_read"] = usage["cached_input_tokens"]
+            tokens["input"] -= tokens["cache_read"]
+        else:
+            tokens["cache_read"] = usage["cache_read_input_tokens"]
+            tokens["cache_creation"] = usage["cache_creation_input_tokens"]
+        if any(type(v) is not int or v < 0 for v in tokens.values()):
+            return None
+        cost = calculate_cost(tokens, model, table, aliases={})
+        if cost.resolution.source != "missing" and not cost.missing_price_buckets:
+            return cost.total_cost_usd
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def attempt_metrics(store, policy, usage, elapsed):
+    return {
+        "usage": usage,
+        "elapsed_seconds": elapsed,
+        "estimated_usd": estimate(
+            policy.agent,
+            policy.model,
+            usage,
+            store.db_path.parent.parent / "cache" / "litellm-pricing.json",
+        ),
+    }
+
+
+def audit_record(policy, raw, bindings, batch, key, metrics):
     from reflect.decision_discovery import Observation
-    from reflect.decision_pilot import estimate
 
     proposals = []
     for value, disposition in zip(raw, batch.dispositions, strict=True):
@@ -491,14 +528,7 @@ def audit_record(store, policy, raw, bindings, batch, key, usage, elapsed):
         "validator": decisions.VALIDATOR_VERSION,
         "proposals": proposals,
         "dispositions": batch.dispositions,
-        "usage": usage,
-        "elapsed_seconds": elapsed,
-        "estimated_usd": estimate(
-            policy.agent,
-            policy.model,
-            usage,
-            store.db_path.parent.parent / "cache" / "litellm-pricing.json",
-        ),
+        **metrics,
     }
 
 
@@ -550,7 +580,7 @@ def interpret(
         if not reserve(db, policy, day, key, historical):
             return None
     started = monotonic()
-    usage = None
+    usage = metrics = None
     status = "interrupted"
     try:
         try:
@@ -574,14 +604,14 @@ def interpret(
             "citations": [packet[i][0] for i in answer.citations],
             "chunk": key,
         }
-        audit = audit_record(
-            store, policy, answer.observations, bindings, batch, key, usage, monotonic() - started
-        )
+        metrics = attempt_metrics(store, policy, usage, monotonic() - started)
+        audit = audit_record(policy, answer.observations, bindings, batch, key, metrics)
         status = "complete"
     except IntentFailure:
         status = "failed"
         raise
     finally:
+        metrics = metrics or attempt_metrics(store, policy, usage, monotonic() - started)
         with store.open() as db:
             db.execute("BEGIN IMMEDIATE")
             if status == "complete":
@@ -594,7 +624,7 @@ def interpret(
                     )
             db.execute(
                 "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
-                (status, json.dumps(usage), root, day, key),
+                (status, json.dumps(metrics), root, day, key),
             )
     if status != "complete":
         raise IntentFailure(usage)
