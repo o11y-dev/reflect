@@ -559,6 +559,10 @@ def test_changed_request_with_unmodified_digest_retires_cached_proposals(store, 
     ia.analyze(store, root, "all")
     assert store.read(root, "inferred")["decision_coverage"]["rejected"] == 1
     monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("refresh should be local"))
+    monkeypatch.setattr(ia.decisions, "VALIDATOR_VERSION", ia.decisions.VALIDATOR_VERSION + 1)
+    ia.analyze(store,root,"all")
+    assert store.read(root, "inferred")["decision_coverage"]["validator"] == ia.decisions.VALIDATOR_VERSION
+    assert store.read(root, "intent")["calls_today"] == 1
     with closing(connect_sqlite(store.db_path)) as conn:
         conn.execute("UPDATE conversation_facts SET content_preview_redacted='Edited request'")
         conn.commit()

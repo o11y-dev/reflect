@@ -93,11 +93,17 @@ class Enrichment:
             raise ValueError("Specify the provider project as owner/repository")
         policy.project_root = str(path)
         with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT policy FROM projects WHERE root=?", (str(path),)
             ).fetchone()
             if existing:
                 previous = ProjectPolicy.model_validate_json(existing[0])
+                if previous != policy:
+                    db.execute(
+                        "UPDATE calls SET status='interrupted' WHERE root=? AND status='reserved'",
+                        (str(path),),
+                    )
                 if (previous.provider, previous.repository, previous.discover_hosts) != (
                     policy.provider,
                     policy.repository,
@@ -133,6 +139,26 @@ class Enrichment:
             )
         return policy.model_dump()
 
+    @staticmethod
+    def authorized(db, policy, enabled=None, *, reservation=None):
+        row = db.execute(
+            "SELECT policy,enabled_at FROM projects WHERE root=?", (policy.project_root,)
+        ).fetchone()
+        if (
+            not row
+            or not policy.agent
+            or ProjectPolicy.model_validate_json(row[0]) != policy
+            or (enabled is not None and enabled != row[1])
+            or policy.expired(row[1])
+        ):
+            return False
+        return reservation is None or bool(
+            db.execute(
+                "SELECT 1 FROM calls WHERE root=? AND day=? AND digest=? AND status='reserved'",
+                (policy.project_root, *reservation),
+            ).fetchone()
+        )
+
     def policy(self, root):
         with self.open() as db:
             row = db.execute(
@@ -150,26 +176,37 @@ class Enrichment:
         if not self.path.exists():
             return None
         try:
-            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.05)) as db:
-                row = db.execute("""SELECT data FROM reports WHERE root=? AND kind='delivery'
+            with closing(
+                sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.05)
+            ) as db:
+                row = db.execute(
+                    """SELECT data FROM reports WHERE root=? AND kind='delivery'
                     AND unixepoch(updated) BETWEEN unixepoch()-86400 AND unixepoch()
-                    AND length(data)<=2000000""", (root,)).fetchone()
+                    AND length(data)<=2000000""",
+                    (root,),
+                ).fetchone()
             if not row:
                 return None
             report = json.loads(row[0])
-            key = re.compile(r'(?<![\w])' + re.escape(ticket) + r'(?![\w])', re.I)
+            key = re.compile(r"(?<![\w])" + re.escape(ticket) + r"(?![\w])", re.I)
             matches = set()
-            for change in report.get('changes', []):
-                if not any(key.search(str(change.get(field) or '')) for field in ('title', 'branch')):
+            for change in report.get("changes", []):
+                if not any(
+                    key.search(str(change.get(field) or "")) for field in ("title", "branch")
+                ):
                     continue
-                repo = change.get('repository') if report.get('provider') == 'discovered' else report.get('repository')
+                repo = (
+                    change.get("repository")
+                    if report.get("provider") == "discovered"
+                    else report.get("repository")
+                )
                 if not repo:
                     return None
                 matches.add(repo.lower())
             if len(matches) != 1:
                 return None
             repo = matches.pop()
-            return repo.partition('/')[2] if report.get('provider') == 'discovered' else repo
+            return repo.partition("/")[2] if report.get("provider") == "discovered" else repo
         except (sqlite3.Error, ValueError, AttributeError, TypeError):
             return None
 

@@ -202,7 +202,8 @@ def _execute_owned_job(db_path: Path, state_path: Path, job_id: str, owner: str)
                                  'completed_at': publication.completed_at}
         registry.update(job_id, owner=owner, state=JobState.SUCCEEDED, result=result)
     except Exception as exc:
-        registry.update(job_id, owner=owner, state=JobState.FAILED, error=str(exc))
+        error = 'Intent analysis failed. Check project settings and local harness.' if job.kind == 'intent_analysis' else str(exc)
+        registry.update(job_id, owner=owner, state=JobState.FAILED, error=error)
 
 
 class BackendJobRunner:

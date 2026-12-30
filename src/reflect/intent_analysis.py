@@ -25,7 +25,7 @@ from reflect.decision_discovery import (
     followups,
     validate_observations,
 )
-from reflect.enrichment import now
+from reflect.enrichment import Enrichment, now
 from reflect.evaluation.process import EvaluationProcess
 from reflect.improvements.measurement_validity import EXECUTION_EVIDENCE_CURRENT_SQL
 from reflect.improvements.procedures import independent_session
@@ -188,6 +188,8 @@ def invoke(policy, packet, *, prompt=PROMPT, schema=Interpretation):
                     if not line.strip():
                         continue
                     event = json.loads(line)
+                    if not isinstance(event, dict):
+                        raise IntentFailure(usage)
                     item = event.get("item") or {}
                     if not isinstance(item, dict) or item.get("type") not in {
                         None,
@@ -416,14 +418,11 @@ def windows(conn, item, native=False):
 
 def reserve(db, policy, day, key, historical=False):
     root = policy.project_root
-    configured = db.execute(
-        "SELECT policy,enabled_at FROM projects WHERE root=?", (root,)
-    ).fetchone()
-    if (
-        not configured
-        or type(policy).model_validate_json(configured[0]) != policy
-        or policy.expired(configured[1])
-    ):
+    if not Enrichment.authorized(db, policy):
+        return False
+    if db.execute(
+        "SELECT 1 FROM calls WHERE root=? AND digest=? AND status!='complete'", (root, key)
+    ).fetchone():
         return False
     spent = db.execute("SELECT count(*) FROM calls WHERE root=? AND day=?", (root, day)).fetchone()[
         0
@@ -503,13 +502,36 @@ def audit_record(store, policy, raw, bindings, batch, key, usage, elapsed):
     }
 
 
-def interpret(store, policy, packet, generation, *, historical=False, parent=None, item=None):
+def packet_key(packet, item, generation, parent):
+    bindings = {None: [BoundEvent(ref, role, text, item) for ref, role, text in packet]}
+    return digest([generation, source_hash(bindings), parent]), bindings
+
+
+def cached_result(db, root, key, bindings):
+    saved = db.execute(
+        "SELECT result FROM chunks WHERE root=? AND digest=?", (root, key)
+    ).fetchone()
+    if not saved:
+        return None
+    cached = json.loads(saved[0])
+    result, audit = cached["result"], cached["audit"]
+    if audit["source_hash"] != source_hash(bindings) or audit["packet_hash"] != key:
+        raise IntentFailure()
+    if audit["validator"] != decisions.VALIDATOR_VERSION:
+        batch = validate_observations(audit["proposals"], bindings)
+        result = dict(
+            result, observations=[o for _, _, o in batch.accepted], validation=batch.summary()
+        )
+    return result
+
+
+def interpret(
+    store, policy, packet, generation, *, historical=False, parent=None, item=None, enabled=None
+):
     evidence = [[i, role, text] for i, (_, role, text) in enumerate(packet)]
     if any(_PRIVATE.search(text) or str(Path.home()) in text for _, _, text in evidence):
-        raise ValueError("Private content withheld")
-    task = item or {}
-    bindings = {None: [BoundEvent(ref, role, text, task) for ref, role, text in packet]}
-    key = digest([generation, source_hash(bindings), parent])
+        raise IntentFailure()
+    key, bindings = packet_key(packet, item or {}, generation, parent)
     root = policy.project_root
     day = now()[:10]
     with store.open() as db:
@@ -520,23 +542,11 @@ def interpret(store, policy, packet, generation, *, historical=False, parent=Non
             (root, parent),
         ).fetchone():
             return None
-        saved = db.execute(
-            "SELECT result FROM chunks WHERE root=? AND digest=?", (root, key)
-        ).fetchone()
-        if saved:
-            cached = json.loads(saved[0])
-            result = cached["result"]
-            audit = cached["audit"]
-            if audit["source_hash"] != source_hash(bindings) or audit["packet_hash"] != key:
-                raise IntentFailure()
-            if audit["validator"] != decisions.VALIDATOR_VERSION:
-                batch = validate_observations(audit["proposals"], bindings)
-                result = dict(
-                    result,
-                    observations=[o for _, _, o in batch.accepted],
-                    validation=batch.summary(),
-                )
-            return result
+        if not store.authorized(db, policy, enabled):
+            return None
+        cached = cached_result(db, root, key, bindings)
+        if cached is not None:
+            return cached
         if not reserve(db, policy, day, key, historical):
             return None
     started = monotonic()
@@ -575,14 +585,7 @@ def interpret(store, policy, packet, generation, *, historical=False, parent=Non
         with store.open() as db:
             db.execute("BEGIN IMMEDIATE")
             if status == "complete":
-                configured = db.execute(
-                    "SELECT policy,enabled_at FROM projects WHERE root=?", (root,)
-                ).fetchone()
-                if (
-                    not configured
-                    or type(policy).model_validate_json(configured[0]) != policy
-                    or policy.expired(configured[1])
-                ):
+                if not store.authorized(db, policy, enabled, reservation=(day, key)):
                     status = "failed"
                 else:
                     db.execute(
@@ -647,6 +650,36 @@ def bind_followups(items):
         if later:
             t["later"] = [later["unit"], later["evidence"]]
     return links
+
+
+def bind_sources(answer, item):
+    for observation in answer["observations"]:
+        for source in observation["sources"].values():
+            uid, version = (
+                item["later"]
+                if source["role"] == "later user"
+                else (item["unit"], item["evidence"])
+            )
+            source.update(unit=uid, session=item["session"], evidence=version)
+
+
+def revalidate_task(db, root, conn, task, items, native):
+    """Replay private receipts locally. The original chunks remain immutable."""
+    item = items[task["unit"]]
+    segments = []
+    for packet in packets_for(conn, item, native, items):
+        key, bindings = packet_key(packet, item, task["generation"], task["root_session"])
+        answer = cached_result(db, root, key, bindings)
+        if answer is None:
+            raise IntentFailure()
+        bind_sources(answer, item)
+        segments.append(answer)
+    if [s["chunk"] for s in segments] != [s["chunk"] for s in task["segments"]]:
+        raise IntentFailure()
+    task.update(segments=segments, validator=decisions.VALIDATOR_VERSION)
+    db.execute(
+        "UPDATE tasks SET data=? WHERE root=? AND unit=?", (json.dumps(task), root, item["unit"])
+    )
 
 
 def analyze(
@@ -733,22 +766,16 @@ def analyze(
                     historical=historical,
                     parent=parent,
                     item=item,
+                    enabled=enabled,
                 )
-            except ValueError:
+            except IntentFailure:
                 if not policy.pilot_days:
                     raise
                 failed += 1
                 break
             if answer is None:
                 break
-            for observation in answer["observations"]:
-                for source in observation["sources"].values():
-                    uid, version = (
-                        item["later"]
-                        if source["role"] == "later user"
-                        else (item["unit"], item["evidence"])
-                    )
-                    source.update(unit=uid, session=item["session"], evidence=version)
+            bind_sources(answer, item)
             answers.append(answer)
         if store.policy(project_root)[0] != policy:
             raise ValueError("Project settings changed")
@@ -765,6 +792,7 @@ def analyze(
         task = {k: v for k, v in item.items() if k not in ("source_ref", "source_kind")}
         task.update(
             generation=generation,
+            validator=decisions.VALIDATOR_VERSION,
             root_session=parent,
             packet_hash=digest(packets),
             segments=answers,
@@ -775,6 +803,9 @@ def analyze(
             else "unknown",
         )
         with store.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not store.authorized(db, policy, enabled):
+                raise IntentFailure()
             db.execute(
                 "INSERT OR REPLACE INTO tasks VALUES(?,?,?,?,?)",
                 (project_root, item["unit"], revision, item["started"], json.dumps(task)),
@@ -792,6 +823,9 @@ def analyze(
         sealed = sorted(store.read(project_root, "decision_pilot").get("roots", []))
         visible = {t["unit"] for t in unsealed(store, project_root, svc.conn, fresh)}
         items = {t["unit"]: t for t in fresh}
+        db.execute("BEGIN IMMEDIATE")
+        if not store.authorized(db, policy, enabled):
+            raise IntentFailure()
         stale, tasks = [], []
         rows = db.execute(
             "SELECT unit,revision,data FROM tasks WHERE root=? ORDER BY started,unit",
@@ -807,6 +841,8 @@ def analyze(
                     stale.append(uid)
                     retire(db, project_root, task, rev)
                 else:
+                    if task.get("validator") != decisions.VALIDATOR_VERSION:
+                        revalidate_task(db, project_root, svc.conn, task, items, policy.native)
                     tasks.append(task)
         from reflect.store.snapshots import active_publication
 
@@ -815,6 +851,7 @@ def analyze(
         inputs = digest(
             [
                 generation,
+                decisions.VALIDATOR_VERSION,
                 publication.source_revision if publication else None,
                 stale,
                 [(t["unit"], current[t["unit"]]) for t in tasks],
@@ -835,21 +872,28 @@ def analyze(
         report["decision_coverage"]["stale_sources"] = len(stale)
         report["seal"] = sealed
         report["source_generation"] = publication.generation if publication else None
-    summary = {
-        "examined": done,
-        "unchanged": skipped,
-        "pending": len(selected) - done,
-        "eligible": total,
-        "failed": failed,
-        "independent_sessions": len(
-            {t["root_session"] for t in tasks if t["segments"] and t["root_session"]}
-        ),
-        "generation": generation,
-        "classified": sum(t["family"] not in ("unknown", "mixed") for t in tasks),
-        "total": len(tasks),
-    }
-    store.save(project_root, "inferred", report)
-    store.save(project_root, "intent", summary)
+        summary = {
+            "examined": done,
+            "unchanged": skipped,
+            "pending": len(selected) - done,
+            "eligible": total,
+            "failed": failed,
+            "independent_sessions": len(
+                {t["root_session"] for t in tasks if t["segments"] and t["root_session"]}
+            ),
+            "generation": generation,
+            "classified": sum(t["family"] not in ("unknown", "mixed") for t in tasks),
+            "total": len(tasks),
+        }
+        if not store.authorized(db, policy, enabled):
+            raise IntentFailure()
+        db.executemany(
+            "INSERT OR REPLACE INTO reports VALUES(?,?,?,?)",
+            [
+                (project_root, kind, now(), json.dumps(data))
+                for kind, data in (("inferred", report), ("intent", summary))
+            ],
+        )
     return summary
 
 

@@ -35,6 +35,9 @@ class Decision(BaseModel):
     correction: int | None
     alternative: Span | str
     check: str = Field(min_length=5)
+    opposing: int | None = None
+    exception: Span | str = ""
+    abstain_reason: Literal["ambiguous", "conflict", "missing_source"] | None = None
 
 
 VALIDATOR_VERSION = 2
@@ -86,7 +89,10 @@ decision name for the same choice. Quote the selected option from an assistant o
 Cite a user clarification, repository tool evidence, stated assistant assumption, or unknown (null).
 Only cite a correction for an explicit later user reversal of this same choice naming both options.
 Quote the replacement as alternative, otherwise use null correction and empty alternative.
-Include valid counterexamples. Suggest a short conditional check, never commands or authorization.
+Assess the strongest opposing interpretation in the same pass. Record applicability in constraint.
+Cite the opposing event index if present, and the exact exception span there if stated by the user.
+Keep valid counterexamples as uncorrected observations. For unresolved evidence set abstain_reason.
+Suggest a short conditional check, never commands or authorization. Do not infer outcomes.
 """
 
 
@@ -123,8 +129,12 @@ def excerpt(text: str, value: Span | str, minimum=2):
 def validate(claim: Decision, packet: list) -> dict:
     """Only source IDs from the supplied local packet ever leave this boundary."""
     citations = {}
+    if claim.abstain_reason:
+        raise Unsupported("abstained")
     refs = Counter(row[0] for row in packet)
-    values = claim.model_dump(exclude={"request", "choice", "reason", "correction"})
+    values = claim.model_dump(
+        exclude={"request", "choice", "reason", "correction", "opposing", "abstain_reason"}
+    )
 
     def cite(name, index, roles, *quotes):
         if index is None or not 0 <= index < len(packet):
@@ -182,6 +192,15 @@ def validate(claim: Decision, packet: list) -> dict:
             raise Unsupported("unstated_assumption")
     elif claim.reason is not None:
         raise Unsupported("unexpected_rationale")
+    if claim.opposing is not None:
+        if claim.opposing < claim.request:
+            raise Unsupported("unrelated_event")
+        if claim.exception:
+            cite("opposing", claim.opposing, {"user"}, "exception")
+        else:
+            cite("opposing", claim.opposing, {"user", "assistant", "tool"})
+    elif claim.exception:
+        raise Unsupported("missing_source")
     if claim.correction is not None:
         if claim.correction <= claim.choice:
             raise Unsupported("correction_order")
@@ -411,6 +430,8 @@ def discover(tasks, *, validation=None):
                 "artifact": first["artifact"],
                 "constraint": first["constraint"],
                 "check": first["check"],
+                "exceptions": sorted({r["exception"] for r in rows if r.get("exception")})[:6],
+                "counterexamples": len(rows) - count,
                 "roots": len(rows),
                 "corrections": count,
                 "evidence": rows[:12],

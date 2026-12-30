@@ -463,16 +463,23 @@ class Pilot:
                 ):
                     raise ValueError("Preview already consumed")
                 day = ia.now()[:10]
-                if not ia.reserve(db, policy, day, token):
+                if not self.store.authorized(db, policy, enabled) or not ia.reserve(
+                    db, policy, day, token
+                ):
                     raise ValueError("Budget or permission unavailable")
                 state.update(stage="reserved", day=day)
                 self._save(db, state)
             start = monotonic()
             usage = None
             try:
-                proposals, usage = ia.invoke(
-                    policy, preview["packet"], prompt=PROMPT, schema=Proposals
-                )
+                try:
+                    proposals, usage = ia.invoke(
+                        policy, preview["packet"], prompt=PROMPT, schema=Proposals
+                    )
+                except ia.IntentFailure:
+                    raise
+                except (ValueError, OSError):
+                    raise ia.IntentFailure() from None
                 events = bind_packet(preview["packet"], bindings)
                 batch = validate_observations(proposals.observations, events)
                 state["audit"] = ia.audit_record(
@@ -486,16 +493,18 @@ class Pilot:
                     monotonic() - start,
                 )
                 with ia.ReflectApplication(self.store.db_path).read() as latest:
-                    self._check(latest.conn, state, policy, enabled)
+                    try:
+                        self._check(latest.conn, state, policy, enabled)
+                    except (ValueError, OSError):
+                        raise ia.IntentFailure(usage) from None
                     result = score(latest.conn, proposals, preview["packet"], bindings, batch=batch)
                 result["decision_coverage"].update(preview["coverage"])
                 result["decision_coverage"]["discovery_omissions"] = preview["omissions"]
                 if self.store.policy(self.root) != (policy, enabled):
-                    raise ValueError("Policy changed")
+                    raise ia.IntentFailure(usage)
                 state.update(stage="unaided", result=result, review_started=ia.now())
-            except (ValueError, OSError) as exc:
-                if isinstance(exc, ia.IntentFailure):
-                    usage = exc.usage
+            except ia.IntentFailure as exc:
+                usage = exc.usage
                 state.update(stage="failed")
                 raise ValueError("Pilot failed. No retry.") from None
             finally:
@@ -515,6 +524,12 @@ class Pilot:
                 )
                 with self.store.open() as db:
                     db.execute("BEGIN IMMEDIATE")
+                    if state["stage"] == "unaided" and not self.store.authorized(
+                        db, policy, enabled, reservation=(day, token)
+                    ):
+                        state.update(stage="failed")
+                        state.pop("audit", None)
+                        state.pop("result", None)
                     db.execute(
                         "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
                         (
@@ -527,6 +542,8 @@ class Pilot:
                     )
                     if self._state(db).get("preview_id") == token:
                         self._save(db, state)
+        if state["stage"] != "unaided":
+            raise ValueError("Pilot failed. No retry.")
         return {
             "stage": state["stage"],
             "usage": usage,
@@ -549,6 +566,8 @@ class Pilot:
                     "preparation_seconds",
                 )
             }
+        if not policy.agent or policy.expired(enabled):
+            raise ValueError("Pilot permissions expired")
         with ia.ReflectApplication(self.store.db_path).read() as svc:
             preview, groups, bindings = self._check(svc.conn, state, policy, enabled)
             if stage:
@@ -563,7 +582,11 @@ class Pilot:
                 with self.store.open() as db:
                     db.execute("BEGIN IMMEDIATE")
                     old = self._state(db)
-                    if old.get("stage") != stage or old["preview_id"] != state["preview_id"]:
+                    if (
+                        not self.store.authorized(db, policy, enabled)
+                        or old.get("stage") != stage
+                        or old["preview_id"] != state["preview_id"]
+                    ):
                         raise ValueError("Review already locked")
                     state[stage] = answers
                     state["stage"] = {
