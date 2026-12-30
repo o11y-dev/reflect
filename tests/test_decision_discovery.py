@@ -1134,3 +1134,71 @@ def test_failed_missing_and_wrong_project_are_distinct(pilot, monkeypatch, tmp_p
         run.store.decisions(root, run.store.read(root, "inferred"))["decision_coverage"]["status"]
         == "failed"
     )
+
+
+def test_nine_supported_but_unrelated_proposals_do_not_make_a_finding(pilot):
+    from reflect import decision_pilot as dp
+
+    _, items = pilot
+    packet, refs, _ = dp.packet_for(
+        None, [[dict(t, root_session=t["session"])] for t in items[:8]], False
+    )
+    rows = [pilot_claim(i % 8, decision=f"distinct {i}") for i in range(9)]
+    report = dp.score(None, dp.Proposals(observations=rows), packet, refs)
+    counts = report["decision_coverage"]
+    assert counts["examined_unit"] == "conversations" and counts["examined"] == 8
+    assert counts["proposed"] == counts["accepted"] == counts["insufficient_groups"] == 9
+    assert counts["published"] == 0 and not report["decision_suggestions"]
+
+
+def test_unknown_scope_does_not_suppress_other_repository():
+    from reflect import decision_discovery as dd
+
+    tasks = []
+    for i in range(4):
+        task, packet, claim = sample(i)
+        if i == 3:
+            task["repo"] = "elsewhere"
+            claim["selected"] = "unsupported"
+        batch = dd.validate_observations([claim], {None: [dd.BoundEvent(*r, task) for r in packet]})
+        task["segments"] = [
+            {"observations": [c for _, _, c in batch.accepted], "validation": batch.summary()}
+        ]
+        tasks.append(task)
+    assert len(dd.discover(tasks)["decision_suggestions"]) == 1
+
+
+def test_absent_quote_and_changed_scope_never_gain_support():
+    from reflect import decision_discovery as dd
+
+    task, packet, claim = sample(0)
+    claim.update(decision="   ", check="     ")
+    assert not dd.validate_observations(
+        [claim], {None: [dd.BoundEvent(*r, task) for r in packet]}
+    ).accepted
+    _, packet, claim = sample(0)
+    packet[-1] = ("c0", "user", "Don't retain old records instead of discard")
+    assert not dd.validate_observations(
+        [claim], {None: [dd.BoundEvent(*r, task) for r in packet]}
+    ).accepted
+
+
+def test_revoked_pilot_source_erases_private_copy_without_reopening(pilot, monkeypatch):
+    from reflect import decision_pilot as dp
+
+    run, items = pilot
+    monkeypatch.setattr(
+        ia,
+        "invoke",
+        lambda *a, **k: (dp.Proposals(observations=[pilot_claim(0)]), {"input_tokens": 18}),
+    )
+    run.analyze(run.preview()["preview_id"])
+    run.review("unaided", ["private review"] * 4)
+    items.pop()
+    with pytest.raises(ValueError):
+        run.review()
+    state = run.store.read(run.root, dp.KIND)
+    assert not {"audit", "unaided", "result"}.intersection(state)
+    assert state["usage"]["input_tokens"] == 18 and len(state["roots"]) == 12
+    with pytest.raises(ValueError):
+        run.preview()

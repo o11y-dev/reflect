@@ -164,9 +164,9 @@ def sample(conn, root, period, frozen=None, *, family=None, native=False, db_pat
         captured.update(evidence)
         eligible.append(group)
     eligible.sort(key=lambda group: (ia.event_time(group[0]["started"]), group[0]["root_session"]))
+    by_scope = defaultdict(list)
     if family:
         counts["candidate_roots"] = len(eligible)
-        by_scope = defaultdict(list)
         openings = (
             history_openings(db_path, root, [g[0]["root_session"] for g in eligible])
             if native and db_path
@@ -188,12 +188,10 @@ def sample(conn, root, period, frozen=None, *, family=None, native=False, db_pat
             elif review_family(opening) == family:
                 by_scope[first["workspace"], first["repo"]].append(group)
                 counts["family_matches"] += 1
-        eligible = by_scope[min(by_scope, key=lambda k: (-len(by_scope[k]), k))] if by_scope else []
     else:
-        by_scope = defaultdict(list)
         for group in eligible:
             by_scope[group[0]["workspace"], group[0]["repo"]].append(group)
-        eligible = by_scope[min(by_scope, key=lambda k: (-len(by_scope[k]), k))] if by_scope else []
+    eligible = by_scope[min(by_scope, key=lambda k: (-len(by_scope[k]), k))] if by_scope else []
     counts["eligible_roots"] = len(eligible)
     return eligible[-12:], dict(counts)
 
@@ -380,25 +378,15 @@ class Pilot:
                     revisions.append(
                         [sid, ia.digest([str(path), stat.st_ino, stat.st_size, stat.st_mtime_ns])]
                     )
-        token = ia.digest(
-            [
-                self.root,
-                period,
-                policy.model_dump(),
-                enabled,
-                revisions,
-                packet,
-                omissions,
-                ia.source_hash(bind_packet(packet, bindings)),
-                PROMPT,
-            ]
+        seal = ia.digest(
+            [revisions, packet, omissions, ia.source_hash(bind_packet(packet, bindings))]
         )
-        if family:
-            token = ia.digest([token, family])
+        token = ia.digest([self.root, period, policy.model_dump(), enabled, seal, PROMPT, family])
         return (
             {
                 "family": family,
                 "preview_id": token,
+                "source_seal": seal,
                 "agent": policy.agent,
                 "model": policy.model,
                 "packet": packet,
@@ -431,6 +419,7 @@ class Pilot:
                     "family": family,
                     "period": period,
                     "preview_id": preview["preview_id"],
+                    "source_seal": preview.pop("source_seal"),
                     "roots": [g[0]["root_session"] for g in groups],
                     "preparation_seconds": preview["preparation_seconds"],
                 },
@@ -443,6 +432,17 @@ class Pilot:
             conn, state["period"], policy, enabled, state["roots"][-12:], family=state.get("family")
         )
         if preview.get("preview_id") != state["preview_id"]:
+            if state.get("source_seal") and preview.get("source_seal") != state["source_seal"]:
+                with self.store.open() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    old = self._state(db)
+                    if old.get("preview_id") == state["preview_id"] and old["stage"] in (
+                        "unaided",
+                        "assisted",
+                        "compare",
+                        "complete",
+                    ):
+                        self.store.revoke_pilot(db, self.root)
             raise ValueError("Sources or permissions changed. Preview required.")
         return preview, groups, bindings
 
@@ -602,7 +602,7 @@ class Pilot:
             visible = {
                 k: v
                 for k, v in state.items()
-                if k not in ("roots", "result", "preview_id", "audit")
+                if k not in ("roots", "result", "preview_id", "audit", "source_seal")
             }
             if state["stage"] != "unaided":
                 visible.update(state["result"])

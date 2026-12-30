@@ -119,11 +119,7 @@ class Enrichment:
                         "DELETE FROM reports WHERE root=? AND kind IN ('intent','inferred')",
                         (str(path),),
                     )
-                    db.execute(
-                        """UPDATE reports SET data=json_object('stage','revoked','roots',json_extract(data,'$.roots'))
-                        WHERE root=? AND kind='decision_pilot' AND json_extract(data,'$.stage')!='preview'""",
-                        (str(path),),
-                    )
+                    self.revoke_pilot(db, str(path))
                     db.execute(
                         """DELETE FROM reports WHERE root=? AND kind='decision_pilot'
                         AND json_extract(data,'$.stage')='preview'""",
@@ -138,6 +134,19 @@ class Enrichment:
                 (str(path), policy.model_dump_json(), now()),
             )
         return policy.model_dump()
+
+    @staticmethod
+    def revoke_pilot(db, root):
+        # Keep the consumed sample and cost receipts, never the proposal or review text.
+        db.execute(
+            """UPDATE reports SET data=json_object('stage','revoked',
+                      'roots',json_extract(data,'$.roots'), 'usage',json_extract(data,'$.usage'),
+                      'estimated_usd',json_extract(data,'$.estimated_usd'),
+                      'analysis_seconds',json_extract(data,'$.analysis_seconds'),
+                      'preparation_seconds',json_extract(data,'$.preparation_seconds'))
+                      WHERE root=? AND kind='decision_pilot' AND json_extract(data,'$.stage')!='preview'""",
+            (root,),
+        )
 
     @staticmethod
     def authorized(db, policy, enabled=None, *, reservation=None):
