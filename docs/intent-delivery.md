@@ -2,6 +2,18 @@
 
 Use the Delivery tab with a checkout root. This version uses backend API 18. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect. [Project filters](projects.md) in Sessions and Explore use recorded workspace identities; Delivery keeps its own checkout and evidence window.
 
+## Sensitive workspaces
+
+**If session data must stay on this computer, stop before enabling Intent or
+running the provider pilot below.** A locally installed Codex or Claude CLI can
+send excerpts to a hosted service. Redaction is best effort. `--native` allows
+reading local sources and gives no guarantee about where inference runs.
+An enabled project can also start analysis after refresh.
+
+The offline runner and read-only eligibility check are proposed work. The
+current decision pilot Preview makes zero model calls but can save a sample
+and display sensitive text.
+
 ## Start with local Git
 
 ```bash
@@ -140,6 +152,9 @@ pilot invalidates its private answers on recheck. The reservation stays closed.
 Historical failures with no retained response cannot be reconstructed.
 
 ## Run a single decision pilot
+
+This procedure requires permission to share excerpts with the configured
+provider. For a no-upload project, follow [Sensitive workspaces](#sensitive-workspaces).
 
 1. Select the approved project and period in Delivery. Check **Decision pilot**
    and choose **MR / PR reviews**, **PCR reviews** or **All tasks**. Click
