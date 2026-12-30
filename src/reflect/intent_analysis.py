@@ -106,7 +106,11 @@ def task_revision(generation, item):
     return digest(
         [
             generation,
-            {k: v for k, v in item.items() if k not in {"updated", "source_ref", "source_kind"}},
+            {
+                k: v
+                for k, v in item.items()
+                if not k.startswith("_") and k not in {"updated", "source_ref", "source_kind"}
+            },
         ]
     )
 
@@ -314,18 +318,22 @@ def native_path(conn, item):
 def windows(conn, item, native=False):
     # An outer join to the invocation view materializes every historical tool.
     rows = conn.execute(
-        """SELECT st.id,cf.role,cf.content_preview_redacted,NULL,NULL,NULL,NULL,st.started_at,st.seq,cf.id
+        """SELECT st.id,cf.role,cf.content_preview_redacted,NULL,NULL,NULL,NULL,st.started_at,st.seq,cf.id,cf.content_hash
         FROM execution_unit_steps us JOIN steps st ON st.id=us.step_id
         JOIN conversation_facts cf ON cf.step_id=st.id AND cf.role IN ('user','assistant')
         WHERE us.execution_unit_id=?
         UNION ALL
-        SELECT st.id,NULL,NULL,t.tool_name,t.status,t.input_preview_redacted,t.output_preview_redacted,st.started_at,st.seq,t.id
+        SELECT st.id,NULL,NULL,t.tool_name,t.status,t.input_preview_redacted,t.output_preview_redacted,st.started_at,st.seq,t.id,NULL
         FROM execution_unit_steps us JOIN steps st ON st.id=us.step_id
         JOIN tool_invocations t ON t.step_id=st.id WHERE us.execution_unit_id=? ORDER BY 9,10""",
         (item["unit"], item["unit"]),
     )
     events = []
-    for step, role, text, name, status, args, result, at, seq, identity in rows:
+    # Keep pre-masking revisions local, including changes outside the excerpt.
+    revisions = hashlib.sha256()
+    for row in rows:
+        step, role, text, name, status, args, result, at, seq, identity, _ = row
+        revisions.update(digest(tuple(row)).encode())
         if text:
             events.append((at or "", step, role, redact(text), seq))
         if name:
@@ -347,6 +355,7 @@ def windows(conn, item, native=False):
             (item["unit"],),
         ):
             if text:
+                revisions.update(digest([step, at, seq, text]).encode())
                 events.append((at, step, "user", redact(text), seq))
         # A fallback prompt can share the timestamp of earlier and later tool calls.
         events.sort(
@@ -372,6 +381,7 @@ def windows(conn, item, native=False):
                     and event_time(item["started"]) <= at <= event_time(item["ended"])
                     and e.type in ("prompt", "response", "tool_result")
                 ):
+                    revisions.update(digest([e.timestamp, e.type, e.content, i]).encode())
                     events.append(
                         (
                             e.timestamp,
@@ -387,17 +397,19 @@ def windows(conn, item, native=False):
     opening = next((x[3] for x in events if x[2] == "user"), "")
     if opening and len(opening) < 120:
         context = conn.execute(
-            """SELECT cf.step_id,cf.content_preview_redacted
+            """SELECT cf.step_id,cf.content_preview_redacted,cf.content_hash
             FROM conversation_facts cf JOIN execution_unit_steps us ON us.step_id=cf.step_id
             JOIN execution_units eu ON eu.id=us.execution_unit_id
             WHERE cf.session_id=? AND cf.kind='prompt' AND cf.role='user'
               AND eu.workspace_id=? AND eu.id<>? AND eu.ended_at<=?
-              AND length(cf.content_preview_redacted)>0 ORDER BY cf.created_at DESC LIMIT 2""",
+              AND length(cf.content_preview_redacted)>0 ORDER BY cf.created_at DESC,cf.id DESC LIMIT 2""",
             (item["session"], item["workspace"], item["unit"], item["started"]),
         ).fetchall()
-        prior = [[step, "prior request", redact(text)] for step, text in reversed(context)]
+        revisions.update(digest([tuple(r) for r in context]).encode())
+        prior = [[step, "prior request", redact(text)] for step, text, _ in reversed(context)]
     else:
         prior = []
+    item["_source_revision"] = revisions.hexdigest()
     if not any(x[2] == "user" for x in events):
         return
     # Do not invite a model to assign pre-request actions to a later objective.
@@ -415,7 +427,7 @@ def windows(conn, item, native=False):
         yield packet
 
 
-def reserve(db, policy, day, key, historical=False):
+def reserve(db, policy, day, key, historical=False, *, pilot=False):
     root = policy.project_root
     if not Enrichment.authorized(db, policy):
         return False
@@ -434,25 +446,26 @@ def reserve(db, policy, day, key, historical=False):
     if spent >= policy.daily_budget:
         return False
     return db.execute(
-        "INSERT OR IGNORE INTO calls VALUES(?,?,?,'reserved',NULL)", (root, day, key)
+        "INSERT OR IGNORE INTO calls VALUES(?,?,?,'reserved',?)",
+        (root, day, key, '{"kind":"pilot","usage":null}' if pilot else None),
     ).rowcount
 
 
 def source_hash(bindings):
+    keys = (
+        "unit",
+        "evidence",
+        "later",
+        "session",
+        "parent_session",
+        "workspace",
+        "repo",
+        "decision_repo",
+        "_source_revision",
+        "_followup_revision",
+    )
     return digest(
-        [
-            [
-                e.row()
-                + [
-                    e.task.get("unit"),
-                    e.task.get("evidence"),
-                    e.task.get("later"),
-                    e.task.get("session"),
-                ]
-                for e in rows
-            ]
-            for rows in bindings.values()
-        ]
+        [[e.row() + [e.task.get(k) for k in keys] for e in rows] for rows in bindings.values()]
     )
 
 
@@ -620,7 +633,13 @@ def interpret(
                 else:
                     db.execute(
                         "INSERT INTO chunks VALUES(?,?,?)",
-                        (root, key, json.dumps({"result": result, "audit": audit})),
+                        (
+                            root,
+                            key,
+                            json.dumps(
+                                {"result": result, "audit": audit, "unit": (item or {}).get("unit")}
+                            ),
+                        ),
                     )
             db.execute(
                 "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
@@ -647,11 +666,17 @@ def unsealed(store, root, conn, items):
 def packets_for(conn, item, native, items):
     packets = list(windows(conn, item, native))
     if packets and item.get("later"):
-        following = next(windows(conn, items[item["later"][0]], native), [])
+        later = items[item["later"][0]]
+        following = next(windows(conn, later, native), [])
+        item["_followup_revision"] = later.get("_source_revision")
         opening = next((r for r in following if r[1] == "user"), None)
         if opening:
             packets[-1].append([opening[0], "later user", opening[2]])
     return packets
+
+
+def packet_revision(packets, item):
+    return digest([packets, item.get("_source_revision"), item.get("_followup_revision")])
 
 
 def current_observations(conn, task, native, items):
@@ -659,7 +684,7 @@ def current_observations(conn, task, native, items):
     return bool(
         item
         and independent_session(conn, item["session"]) == task["root_session"]
-        and task.get("packet_hash") == digest(packets_for(conn, item, native, items))
+        and task.get("packet_hash") == packet_revision(packets_for(conn, item, native, items), item)
     )
 
 
@@ -671,6 +696,30 @@ def retire(db, root, task, revision):
             "DELETE FROM chunks WHERE root=? AND digest=?",
             ((root, s["chunk"]) for s in task["segments"] if "chunk" in s),
         )
+
+
+def retire_orphan_chunks(db, root, conn, items, tasks, generation, native):
+    # A task may have been replaced, or a multi-packet launch may have stopped
+    # before publication. Retain only packets that can still be resumed locally.
+    unused = {r[0] for r in db.execute("SELECT digest FROM chunks WHERE root=?", (root,))}
+    for _, _, task in tasks:
+        unused.difference_update(s.get("chunk") for s in task["segments"])
+    if not unused:
+        return
+    owners = db.execute(
+        """SELECT DISTINCT json_extract(result,'$.unit') FROM chunks
+                         WHERE root=? AND digest IN (SELECT value FROM json_each(?))""",
+        (root, json.dumps(sorted(unused))),
+    )
+    for (uid,) in owners:
+        if uid not in items:
+            continue
+        item = items[uid]
+        parent = independent_session(conn, item["session"])
+        for packet in packets_for(conn, item, native, items):
+            key, _ = packet_key(packet, item, generation, parent)
+            unused.discard(key)
+    db.executemany("DELETE FROM chunks WHERE root=? AND digest=?", ((root, key) for key in unused))
 
 
 def bind_followups(items):
@@ -819,12 +868,16 @@ def analyze(
                 break
             continue
         families = {a["family"] for a in answers}
-        task = {k: v for k, v in item.items() if k not in ("source_ref", "source_kind")}
+        task = {
+            k: v
+            for k, v in item.items()
+            if not k.startswith("_") and k not in ("source_ref", "source_kind")
+        }
         task.update(
             generation=generation,
             validator=decisions.VALIDATOR_VERSION,
             root_session=parent,
-            packet_hash=digest(packets),
+            packet_hash=packet_revision(packets, item),
             segments=answers,
             family=next(iter(families))
             if len(families) == 1
@@ -843,8 +896,6 @@ def analyze(
         done += 1
     if store.policy(project_root)[0] != policy:
         raise ValueError("Project settings changed")
-    if not done and period == "new" and not selected and not known:
-        return {"pending": 0, "examined": 0}
     progress("Checking inferred comparisons")
     with app.read() as svc, store.open() as db:
         fresh = list(units(svc.conn, project_root, "all"))
@@ -857,12 +908,15 @@ def analyze(
         if not store.authorized(db, policy, enabled):
             raise IntentFailure()
         stale, tasks = [], []
-        rows = db.execute(
-            "SELECT unit,revision,data FROM tasks WHERE root=? ORDER BY started,unit",
-            (project_root,),
-        ).fetchall()
-        for uid, rev, data in rows:
-            task = json.loads(data)
+        rows = [
+            (uid, rev, json.loads(data))
+            for uid, rev, data in db.execute(
+                "SELECT unit,revision,data FROM tasks WHERE root=? ORDER BY started,unit",
+                (project_root,),
+            )
+        ]
+        retire_orphan_chunks(db, project_root, svc.conn, items, rows, generation, policy.native)
+        for uid, rev, task in rows:
             if current.get(uid) != rev:
                 retire(db, project_root, task, rev)
                 stale.append(uid)
@@ -927,6 +981,10 @@ def analyze(
     return summary
 
 
+def comparable_procedure(ops):
+    return bool(ops) and all(op["target"] != "unknown" for op in ops)
+
+
 def compare(conn, tasks, generation):
     from collections import defaultdict
     from statistics import mean
@@ -954,8 +1012,8 @@ def compare(conn, tasks, generation):
         signatures = ProcedureEvidenceRepository(conn).signatures(batch, signals)
         for task in valid[offset : offset + 200]:
             signature = signatures.get(task["unit"])
-            task["signature"] = signature
             ops = procedure_operations(signals.get(task["unit"], []))
+            task["signature"] = signature if comparable_procedure(ops) else None
             if signature:
                 from reflect.improvements.workflow_roles import workflow_roles
 

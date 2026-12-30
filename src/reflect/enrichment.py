@@ -339,6 +339,7 @@ class Enrichment:
         if db is None:
             with self.open() as conn:
                 return self.decisions(root, report, db=conn)
+        from reflect import decision_discovery
         from reflect.store.snapshots import PublishedSnapshotStore
 
         current = PublishedSnapshotStore(self.db_path).current()
@@ -361,10 +362,18 @@ class Enrichment:
         )
         enabled = bool(policy and policy.agent and not policy.expired(row[1]))
         coverage = dict(report.get("decision_coverage", {})) if same else {}
+        outdated = same and coverage.get("validator") != decision_discovery.VALIDATOR_VERSION
+        latest = db.execute(
+            """SELECT status FROM calls WHERE root=? AND
+                          COALESCE(json_extract(usage,'$.kind'),'intent')='intent'
+                          ORDER BY day DESC,rowid DESC LIMIT 1""",
+            (root,),
+        ).fetchone()
+        last_status = latest[0] if latest else None
         counts = dict(
             db.execute(
                 """SELECT status,count(*) FROM calls WHERE root=? AND day=?
-                    GROUP BY status""",
+                    AND COALESCE(json_extract(usage,'$.kind'),'intent')='intent' GROUP BY status""",
                 (root, now()[:10]),
             )
         )
@@ -376,6 +385,7 @@ class Enrichment:
             and current
             and current.generation == row[3]
             and enabled
+            and not outdated
             and not coverage.get("sealed")
             and row[4]
         ):
@@ -388,7 +398,7 @@ class Enrichment:
                     dismissed += 1
                 else:
                     cards.append(dict(card, useful=bool(vote)))
-        if stale or not enabled or coverage.get("sealed"):
+        if stale or not enabled or coverage.get("sealed") or outdated:
             status = "missing_coverage"
         elif cards:
             status = (
@@ -406,12 +416,15 @@ class Enrichment:
                     )
                 )
                 or failures
+                or last_status in {"failed", "interrupted", "reserved"}
                 else "supported"
             )
+        elif last_status in {"failed", "interrupted"}:
+            status = "failed"
+        elif last_status == "reserved":
+            status = "missing_coverage"
         elif dismissed:
             status = "dismissed"
-        elif failures and not coverage.get("examined"):
-            status = "failed"
         elif (
             not coverage.get("examined")
             or coverage.get("stale_sources")
@@ -429,6 +442,8 @@ class Enrichment:
             status = "no_recurrence"
         coverage.update(
             status=status,
+            validator_outdated=bool(outdated),
+            latest_attempt=last_status,
             examined_unit="executions",
             published=len(cards),
             dismissed=dismissed,

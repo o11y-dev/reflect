@@ -215,8 +215,8 @@ async def reflect_complete(
     arguments = {key: value for key, value in arguments.items() if value not in ('', None)}
     if disposition:
         arguments['disposition'] = disposition
-        if runtime_agent_id:
-            arguments['runtime_agent_id'] = runtime_agent_id
+    if runtime_agent_id:
+        arguments['runtime_agent_id'] = runtime_agent_id
     return await _request('POST', f"/api/task-runs/{quote(task_run_id, safe='')}/completion", arguments)
 
 

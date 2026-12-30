@@ -222,6 +222,24 @@ def test_project_run_preserves_recorded_evidence(store, tmp_path, monkeypatch):
     assert ia.analyze(store, root, "all")["classified"] == 1
     assert ia.analyze(store, root, "all")["unchanged"] == 1
     assert store.read(root, "intent")["calls_today"] == 1
+    policy, _ = store.policy(root)
+    ia.interpret(
+        store,
+        policy,
+        [["s", "user", "Partial source"]],
+        "unused",
+        item={"unit": "removed", "evidence": "partial"},
+    )
+    with closing(connect_sqlite(store.db_path)) as conn:
+        conn.execute("""UPDATE execution_units SET boundary_json=json_set(boundary_json,
+                     '$.assessment.input_digest','changed')""")
+        mark_snapshot(conn, ready=True)
+        conn.commit()
+    PublishedSnapshotStore(store.db_path, reserve_bytes=0).publish(evidence_revision="changed")
+    ia.analyze(store, root, "all")
+    assert store.read(root, "intent")["calls_today"] == 3
+    with store.open() as db:
+        assert db.execute("SELECT count(*) FROM chunks").fetchone()[0] == 1
 
 
 def test_inferred_metrics_refresh_without_reclassifying_tasks(store, tmp_path, monkeypatch):
@@ -534,7 +552,10 @@ def test_delivery_policy_change_during_sync_does_not_publish(store, tmp_path, mo
     assert store.read(root, "delivery") == previous
 
 
-def test_changed_request_with_unmodified_digest_retires_cached_proposals(store, tmp_path, monkeypatch):
+@pytest.mark.parametrize("column", ["content_preview_redacted", "content_hash"])
+def test_changed_request_with_unmodified_digest_retires_cached_proposals(
+    store, tmp_path, monkeypatch, column
+):
     from reflect.backend_runtime import action_store_path
     from reflect.store.snapshots import PublishedSnapshotStore
     from reflect.store.sqlite import mark_snapshot
@@ -560,11 +581,14 @@ def test_changed_request_with_unmodified_digest_retires_cached_proposals(store, 
     assert store.read(root, "inferred")["decision_coverage"]["rejected"] == 1
     monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("refresh should be local"))
     monkeypatch.setattr(ia.decisions, "VALIDATOR_VERSION", ia.decisions.VALIDATOR_VERSION + 1)
-    ia.analyze(store,root,"all")
-    assert store.read(root, "inferred")["decision_coverage"]["validator"] == ia.decisions.VALIDATOR_VERSION
+    ia.analyze(store, root, "all")
+    assert (
+        store.read(root, "inferred")["decision_coverage"]["validator"]
+        == ia.decisions.VALIDATOR_VERSION
+    )
     assert store.read(root, "intent")["calls_today"] == 1
     with closing(connect_sqlite(store.db_path)) as conn:
-        conn.execute("UPDATE conversation_facts SET content_preview_redacted='Edited request'")
+        conn.execute(f"UPDATE conversation_facts SET {column}='Edited request'")
         conn.commit()
     publish("changed")
     ia.analyze(store, root, "all")
@@ -573,3 +597,132 @@ def test_changed_request_with_unmodified_digest_retires_cached_proposals(store, 
     assert not store.read(root, "intent")["tasks"]
     with store.open() as db:
         assert not db.execute("SELECT 1 FROM chunks").fetchone()
+
+
+def seed_decision_sessions(store, root, count, procedure):
+    from test_decision_discovery import sample
+
+    from reflect import decision_pilot as dp
+    from reflect.backend_runtime import action_store_path
+    from reflect.store.snapshots import PublishedSnapshotStore
+    from reflect.store.sqlite import mark_snapshot
+    from reflect.store.user_state import UserStateStore
+    from reflect.store.user_state_migration import UserStateMigration
+
+    with closing(connect_sqlite(store.db_path)) as conn:
+        migrate(conn)
+        conn.execute(
+            "INSERT INTO repos(id,full_name,created_at,updated_at) VALUES('r','org/repo','t','t')"
+        )
+        conn.execute(
+            """INSERT INTO workspaces(id,root_path,path_hash,label,source_key,repo_id,created_at,updated_at)
+                      VALUES('w',?,'h','label','test','r','t','t')""",
+            (root,),
+        )
+        for i in range(count):
+            task, packet, _ = sample(i, correction=i != 2)
+            uid, sid = task["unit"], task["session"]
+            conn.execute(
+                """INSERT INTO sessions(id,workspace_id,started_at,ended_at,status,created_at,updated_at)
+                          VALUES(?,'w','2026-01-01','2026-01-02','completed','t','t')""",
+                (sid,),
+            )
+            conn.execute(
+                """INSERT INTO execution_units(id,session_id,source,workspace_id,started_at,ended_at,
+                          status,boundary_json,created_at,updated_at) VALUES(?,?,'test','w','2026-01-01',
+                          '2026-01-02','completed',?,'t','t')""",
+                (
+                    uid,
+                    sid,
+                    json.dumps(
+                        {"assessment": {"input_digest": task["evidence"], "boundary": "closed"}}
+                    ),
+                ),
+            )
+            for seq, (ref, role, text) in enumerate(packet, 1):
+                conn.execute(
+                    """INSERT INTO steps(id,session_id,seq,type,started_at,status,created_at,updated_at)
+                             VALUES(?,?,?,'prompt','2026-01-01','ok','t','t')""",
+                    (ref, sid, seq),
+                )
+                conn.execute("INSERT INTO execution_unit_steps VALUES(?,?,?,'t')", (uid, ref, sid))
+                conn.execute(
+                    """INSERT INTO conversation_facts(id,step_id,session_id,kind,role,
+                               content_preview_redacted,created_at,updated_at)
+                               VALUES(?,?,?,'prompt',?,?,'t','t')""",
+                    (ref, ref, sid, role, text),
+                )
+            if procedure:
+                conn.execute(
+                    """INSERT INTO tool_calls(id,step_id,session_id,tool_name,status,
+                                input_preview_redacted,created_at,updated_at) VALUES(?,?,?,'Read','ok',?,'t','t')""",
+                    (f"tool{i}", ref, sid, json.dumps({"file_path": "schema.sql"})),
+                )
+        conn.commit()
+        assert bool(dp.signatures(conn, ["u0", "u1", "u2"])) == procedure
+    UserStateMigration(store.db_path, UserStateStore(action_store_path(store.db_path))).run()
+    with closing(connect_sqlite(store.db_path)) as conn:
+        mark_snapshot(conn, ready=True)
+    PublishedSnapshotStore(store.db_path, reserve_bytes=0).publish(evidence_revision="initial")
+    store.configure(ProjectPolicy(project_root=root, agent="codex", model="test", daily_budget=3))
+
+
+@pytest.mark.parametrize("procedure", [False, True])
+def test_ordinary_suggestions_need_observed_procedures(store, tmp_path, monkeypatch, procedure):
+    from test_decision_discovery import sample
+
+    root = str(tmp_path)
+    seed_decision_sessions(store, root, 3, procedure)
+    calls = []
+
+    def fake(policy, packet):
+        calls.append(packet)
+        response = answer([0])
+        i = int(packet[0][2][-1])
+        response.observations = [sample(i, correction=i != 2)[2]]
+        return response, {"input_tokens": 12}
+
+    monkeypatch.setattr(ia, "invoke", fake)
+    for _ in range(2):
+        ia.analyze(store, root, "all")
+        report = store.decisions(root, store.read(root, "inferred"))
+        assert len(calls) == 3
+        assert report["decision_coverage"]["accepted"] == 3
+        assert len(report["decision_suggestions"]) == int(procedure)
+        if procedure:
+            (card,) = report["decision_suggestions"]
+            assert card["roots"] == 3 and card["corrections"] == 2
+        monkeypatch.setattr(ia.decisions, "VALIDATOR_VERSION", ia.decisions.VALIDATOR_VERSION + 1)
+        assert not store.decisions(root, store.read(root, "inferred"))["decision_suggestions"]
+        if procedure:
+            with pytest.raises(ValueError):
+                store.feedback(root, card["id"], card["revision"], "useful")
+
+
+def test_pilot_reopens_publication_before_saving_returned_evidence(store, tmp_path, monkeypatch):
+    from reflect import decision_pilot as dp
+    from reflect.store.snapshots import PublishedSnapshotStore
+    from reflect.store.sqlite import mark_snapshot
+
+    root = str(tmp_path)
+    seed_decision_sessions(store, root, 12, True)
+    run = dp.Pilot(store, root)
+    token = run.preview()["preview_id"]
+
+    def invoke(policy, packet, **kwargs):
+        # Keep the visible excerpt and execution digest unchanged.
+        with closing(connect_sqlite(store.db_path)) as conn:
+            conn.execute("UPDATE conversation_facts SET content_hash='replacement' WHERE id='r0'")
+            conn.commit()
+            mark_snapshot(conn, ready=True)
+        PublishedSnapshotStore(store.db_path, reserve_bytes=0).publish(
+            evidence_revision="replacement"
+        )
+        return dp.Proposals(observations=[]), {"input_tokens": 20}
+
+    monkeypatch.setattr(ia, "invoke", invoke)
+    with pytest.raises(ValueError, match="No retry"):
+        run.analyze(token)
+    assert run.review()["stage"] == "failed"
+    assert store.read(root, "intent")["calls_today"] == 1
+    assert "audit" not in store.read(root, dp.KIND)

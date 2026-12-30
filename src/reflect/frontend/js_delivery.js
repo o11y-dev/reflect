@@ -12,7 +12,19 @@
     '<p>'+source(task.session)+' · Recorded outcome '+escHtml(task.outcome || 'unknown')+'</p></details>';
   let policy={}, offset=0, report={}, version=0;
   let frozen=null;
-  function evidence(card){
+  function citation(session,s,root){
+    const id=s.session||session, ref=s.ref||'';
+    if(ref.startsWith('history:') && s.history_session && root){
+      const [,revision,ordinal]=ref.split(':');
+      const link=new URLSearchParams({tab:'sessions',history_workspace:root,
+        history_session:s.history_session,history_revision:revision,history_ordinal:ordinal});
+      return '<a href="?'+escHtml(link.toString())+'">History message '+escHtml(ordinal)+'</a>';
+    }
+    if(!ref||ref.startsWith('native:')||ref.startsWith('history:')) return source(id);
+    return '<a href="?tab=sessions&amp;range=all&amp;session='+encodeURIComponent(id)+
+      '&amp;evidence='+encodeURIComponent(ref)+'">'+escHtml(ref)+'</a>';
+  }
+  function evidence(card,root){
     const scope=[card.goal,card.artifact,card.constraint].filter(Boolean).join(' · ');
     const exceptions=(card.exceptions||[]).map(escHtml).join(' · ');
     return '<article class="ledger-card"><h4>'+escHtml(card.check)+'</h4>'+
@@ -23,7 +35,7 @@
       '<details><summary>View evidence</summary>'+card.evidence.map(row=>'<p>'+source(row.session)+' · '+escHtml(row.unit)+' · '+escHtml(row.rationale)+
       ' · '+escHtml(row.selected||'')+(row.alternative?' → '+escHtml(row.alternative):' · No explicit correction')+'</p>'+
       Object.entries(row.sources).map(([name,s])=>'<p><strong>'+escHtml(name)+'</strong> '+escHtml(s.text)+
-      ' <a href="?tab=sessions&amp;range=all&amp;session='+encodeURIComponent(s.session||row.session)+'&amp;evidence='+encodeURIComponent(s.ref)+'">'+escHtml(s.ref)+'</a></p>').join('')).join('')+
+      ' '+citation(row.session,s,root)+'</p>').join('')).join('')+
       (card.omitted?'<p>'+Number(card.omitted)+' more roots omitted</p>':'')+'</details></article>';
   }
   function coverageLine(c){
@@ -46,7 +58,7 @@
       partial:'Partial coverage. These checks use only the supported evidence.',
       dismissed:'All current suggestions were dismissed.'
     };
-    const note=notes[coverage.status]||(!cards.length?'No recurring decision has enough visible evidence.':'');
+    const note=coverage.validator_outdated?'Run local analysis in Delivery to recheck earlier evidence.':notes[coverage.status]||(!cards.length?'No recurring decision has enough visible evidence.':'');
     return '<h4>Recurring decisions</h4>'+(note?'<p>'+escHtml(note)+'</p>':'')+coverageLine(coverage)+
       cards.map((card,i)=>'<div>'+evidence(card)+
       '<button class="ledger-button" data-vote="useful" data-card="'+i+'" '+(card.useful?'disabled':'')+'>'+(card.useful?'Marked useful':'Useful')+'</button> '+
@@ -62,9 +74,9 @@
       if(['failed','interrupted','reserved'].includes(data.stage))panel.insertAdjacentHTML('beforeend','<p>One launch reserved. No retry. '+escHtml(JSON.stringify(data))+'</p>');
       return;
     }
-    if(data.decision_suggestions)panel.insertAdjacentHTML('beforeend',coverageLine(data.decision_coverage)+(data.decision_suggestions.map(evidence).join('')||'<p>Discovery abstained.</p>'));
+    if(data.decision_suggestions)panel.insertAdjacentHTML('beforeend',coverageLine(data.decision_coverage)+(data.decision_suggestions.map(card=>evidence(card,project_root)).join('')||'<p>Discovery abstained.</p>'));
     if(data.recheck)panel.insertAdjacentHTML('beforeend','<h4>Local recheck · original result preserved</h4>'+
-      coverageLine(data.recheck.decision_coverage)+data.recheck.decision_suggestions.map(evidence).join(''));
+      coverageLine(data.recheck.decision_coverage)+data.recheck.decision_suggestions.map(card=>evidence(card,project_root)).join(''));
     data.validation.forEach((events,i)=>{
       const text=document.createElement('p');
       text.textContent=(i+1)+'. '+events.map(e=>e.slice(1).join(' · ')).join(' / ')+

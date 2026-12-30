@@ -1036,6 +1036,10 @@ def test_background_agents_round_trip(product_backend, tmp_path, agent, question
                 background_target='org/service'))['task_run_id']
 
         second = start_worker('worker-b')
+        from reflect.backend_client import BackendError
+        with pytest.raises(BackendError):
+            asyncio.run(client.request("POST",f"/api/task-runs/{second}/completion",
+                body={"outcome":"success","disposition":"used","runtime_agent_id":"other"}))
         assert not send('stop', actor='worker-c', **identity)['task_id']
         assert send('stop', actor='worker-b', **identity)['task_id'] == second
         assert not send('stop', actor='worker-b', **identity)['task_id']
