@@ -264,7 +264,7 @@ def test_feedback_staleness_and_revocation(pilot, monkeypatch):
     report = {
         "source_generation": "one",
         "decision_suggestions": [card],
-        "decision_coverage": {"examined": 3},
+        "decision_coverage": {"examined": 3, "validator": ia.decisions.VALIDATOR_VERSION},
     }
     store.save(run.root, "inferred", report)
     monkeypatch.setattr(
@@ -416,7 +416,7 @@ def test_source_text_and_parent_refresh(monkeypatch):
     for source in observation["sources"].values():
         source.update(unit="u0", session="s0", evidence="e0")
     task["segments"] = [{"observations": [observation]}]
-    task["packet_hash"] = ia.digest([packet])
+    task["packet_hash"] = ia.packet_revision([packet], task)
     monkeypatch.setattr(ia, "windows", lambda *a: iter([packet]))
     monkeypatch.setattr(ia, "independent_session", lambda *_: "s0")
     assert ia.current_observations(None, task, False, {"u0": task})
@@ -513,6 +513,11 @@ evidence:[{session:'a&b',unit:'<img>',sources:{request:{text:'<img>',ref:'<i>'}}
 assert(!html.includes('<script>') && !html.includes('<img>'));
 assert(html.includes('session=a%26b') && html.includes('&lt;script&gt;'));
 assert(html.includes('evidence=%3Ci%3E'));
+const nativeLink=citation('local',{ref:'native:2'},'/proj');
+assert(nativeLink.includes('session=local') && !nativeLink.includes('evidence='));
+const histLink=citation('local',{ref:'history:abc:0',history_session:'codex:local'},'/proj');
+assert(histLink.includes('history_revision=abc') && histLink.includes('history_session=codex%3Alocal'));
+assert(histLink.includes('history_ordinal=0') && histLink.includes('history_workspace=%2Fproj'));
 assert(inbox({}).includes('No recurring'));
 assert(inbox({decision_coverage:{status:'failed'}}).includes('failed'));
 assert(inbox({decision_coverage:{status:'missing_coverage'}}).includes('coverage'));
@@ -904,7 +909,13 @@ def test_cannot_gain_support_by_dropping_a_conflict():
 
 
 @pytest.mark.parametrize(
-    "changes", [{"selected": "absent"}, {"conversation": 99}, {"goal": "wrong", "conversation": 0}]
+    "changes",
+    [
+        {"selected": "absent"},
+        {"conversation": 99},
+        {"goal": "wrong", "conversation": 0},
+        {"decision": "x", "conversation": 0},
+    ],
 )
 def test_rejected_counterexample_withholds_affected_decision(pilot, changes):
     from reflect import decision_pilot as dp
@@ -1093,6 +1104,7 @@ def test_inbox_coverage_states(pilot, monkeypatch, examined, missing, groups, re
         "source_generation": "one",
         "decision_suggestions": [],
         "decision_coverage": {
+            "validator": ia.decisions.VALIDATOR_VERSION,
             "examined": examined,
             "missing": missing,
             "insufficient_groups": groups,
@@ -1121,7 +1133,7 @@ def test_failed_missing_and_wrong_project_are_distinct(pilot, monkeypatch, tmp_p
     report = {
         "source_generation": "one",
         "decision_suggestions": [card],
-        "decision_coverage": {"examined": 3},
+        "decision_coverage": {"examined": 3, "validator": ia.decisions.VALIDATOR_VERSION},
     }
     run.store.save(run.root, "inferred", report)
     other = tmp_path / "other"
@@ -1215,3 +1227,57 @@ def test_unchanged_source_without_cache_does_not_charge_again(pilot, monkeypatch
         db.execute("insert into calls values(?,?,?,'complete',NULL)", (run.root, "2000-01-01", key))
     monkeypatch.setattr(ia, "invoke", lambda *_: pytest.fail("charged again after cache loss"))
     assert ia.interpret(run.store, policy, sample(0)[1], "gen") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Do not switch from discard to retain for old records",
+        "Should we switch from discard to retain for old records?",
+        "If we switch from discard to retain for old records, we may need more space.",
+    ],
+)
+def test_discussing_a_switch_is_not_directing_a_reversal(text):
+    task, packet, claim = sample(0)
+    packet[2] = ("c0", "user", text)
+    with pytest.raises(ValueError):
+        discover((task, packet, claim))
+
+
+@pytest.mark.parametrize(
+    "attempt,status",
+    [("reserved", "missing_coverage"), ("failed", "failed"), ("interrupted", "failed")],
+)
+def test_later_attempt_cannot_look_like_no_recurrence(pilot, monkeypatch, attempt, status):
+    from types import SimpleNamespace
+
+    from reflect.store.snapshots import PublishedSnapshotStore
+
+    run, _ = pilot
+    monkeypatch.setattr(
+        PublishedSnapshotStore, "current", lambda self: SimpleNamespace(generation="one")
+    )
+    run.store.save(
+        run.root,
+        "inferred",
+        {
+            "source_generation": "one",
+            "decision_suggestions": [],
+            "decision_coverage": {"examined": 4, "validator": ia.decisions.VALIDATOR_VERSION},
+        },
+    )
+    with run.store.open() as db:
+        db.execute(
+            "INSERT INTO calls VALUES(?,?,?,?,NULL)", (run.root, ia.now()[:10], "x", attempt)
+        )
+    seen = run.store.decisions(run.root, run.store.read(run.root, "inferred"))
+    assert seen["decision_coverage"]["status"] == status
+
+
+def test_packet_identity_includes_direct_parent_and_repository():
+    task, packet, _ = sample(0)
+
+    def key(**changes):
+        return ia.packet_key(packet, dict(task, **changes), "gen", "root")[0]
+
+    assert len({key(), key(parent_session="new"), key(repo="new"), key(workspace="new")}) == 4

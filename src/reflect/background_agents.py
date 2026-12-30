@@ -189,6 +189,14 @@ class BackgroundAgents:
                     db.execute('UPDATE review_offers SET task_id=? WHERE id=?', (task_id, offer_id))
             return {'name': name, 'procedure': AGENTS[name].procedure, 'decision': dict(hit)}
 
+    def actor_matches(self, task_id: str, actor: str) -> bool:
+        """Ordinary tasks have no Review receipt and keep their existing completion flow."""
+        if not self.store.path.exists():
+            return True
+        with self.store.open() as db:
+            row = db.execute("SELECT session_id, actor FROM agent_receipts WHERE task_id=?", (task_id,)).fetchone()
+            return not row or row["actor"] == _actor_key(row["session_id"], actor)
+
     def report(self, task_id: str, disposition: str, *, actor: str = '') -> None:
         with self.store.open() as db:
             row = db.execute("SELECT session_id FROM agent_receipts WHERE task_id=?", (task_id,)).fetchone()

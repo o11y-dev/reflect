@@ -248,6 +248,8 @@ def install_product_resources(app, runner):
             disposition = arguments.pop('disposition')
             actor = arguments.pop('runtime_agent_id')
             arguments['summary_redacted'] = arguments.pop('summary')
+            if not resources.background_agents.actor_matches(task_id, actor):
+                raise HTTPException(409, "Review worker does not match the task")
             result = resources.inbox.accept(task_id, 'complete', arguments)
             if disposition:
                 resources.background_agents.report(task_id, disposition, actor=actor)

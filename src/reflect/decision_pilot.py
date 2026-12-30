@@ -20,7 +20,11 @@ from reflect.decision_discovery import (
     discover,
     validate_observations,
 )
-from reflect.improvements.procedures import ProcedureEvidenceRepository, independent_session
+from reflect.improvements.procedures import (
+    ProcedureEvidenceRepository,
+    independent_session,
+    procedure_operations,
+)
 from reflect.improvements.workflow_roles import WorkflowEvidenceRepository
 
 KIND = "decision_pilot"
@@ -59,7 +63,10 @@ def signatures(conn, ids):
     signals = WorkflowEvidenceRepository(conn).signals_for_execution_units(
         ids, limit_per_execution=81
     )
-    return ProcedureEvidenceRepository(conn).signatures(ids, signals)
+    comparable = [
+        uid for uid in ids if ia.comparable_procedure(procedure_operations(signals.get(uid, [])))
+    ]
+    return ProcedureEvidenceRepository(conn).signatures(comparable, signals)
 
 
 def review_family(text):
@@ -335,13 +342,14 @@ class Pilot:
                 [],
             )
         packet, bindings, omissions = packet_for(conn, groups[:8], policy.native)
-        revisions = [[ia.digest(t) for t in group] for group in groups]
-        # Holdouts never enter discovery. Only seal hashes of their source rows locally.
-        for group in groups[8:]:
-            for item in group:
-                revisions.append(
-                    [ia.digest(chunk) for chunk in ia.windows(conn, item, policy.native)]
-                )
+        # Hash omitted source rows and holdouts locally, without adding them to discovery.
+        unseen = [group[6:-6] for group in groups[:8] if len(group) > 12] + groups[8:]
+        revisions = [
+            [ia.digest(chunk) for chunk in ia.windows(conn, item, policy.native)]
+            for group in unseen
+            for item in group
+        ]
+        revisions.extend([ia.digest(t) for t in group] for group in groups)
         if policy.native:
             for sid, item in sorted({t["session"]: t for group in groups for t in group}.items()):
                 path = ia.native_path(conn, item)
@@ -428,84 +436,81 @@ class Pilot:
             preview, _, bindings = self._check(svc.conn, state, policy, enabled)
             if preview["paused"] or preview["omissions"].get("empty_conversations"):
                 raise ValueError("Paused or incomplete pilot")
+        with self.store.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self._state(db).get("preview_id") != token or self._state(db)["stage"] != "preview":
+                raise ValueError("Preview already consumed")
+            day = ia.now()[:10]
+            if not self.store.authorized(db, policy, enabled) or not ia.reserve(
+                db, policy, day, token, pilot=True
+            ):
+                raise ValueError("Budget or permission unavailable")
+            state.update(stage="reserved", day=day)
+            self._save(db, state)
+        start = monotonic()
+        usage = metrics = None
+        try:
+            try:
+                proposals, usage = ia.invoke(
+                    policy, preview["packet"], prompt=PROMPT, schema=Proposals
+                )
+            except ia.IntentFailure:
+                raise
+            except (ValueError, OSError):
+                raise ia.IntentFailure() from None
+            events = bind_packet(preview["packet"], bindings)
+            batch = validate_observations(proposals.observations, events)
+            metrics = ia.attempt_metrics(self.store, policy, usage, monotonic() - start)
+            state["audit"] = ia.audit_record(
+                policy, proposals.observations, events, batch, token, metrics
+            )
+            with ia.ReflectApplication(self.store.db_path).read() as latest:
+                try:
+                    self._check(latest.conn, state, policy, enabled)
+                except (ValueError, OSError):
+                    raise ia.IntentFailure(usage) from None
+                result = score(latest.conn, proposals, preview["packet"], bindings, batch=batch)
+            result["decision_coverage"].update(preview["coverage"])
+            result["decision_coverage"]["discovery_omissions"] = preview["omissions"]
+            if self.store.policy(self.root) != (policy, enabled):
+                raise ia.IntentFailure(usage)
+            state.update(stage="unaided", result=result, review_started=ia.now())
+        except ia.IntentFailure as exc:
+            usage = exc.usage
+            state.update(stage="failed")
+            raise ValueError("Pilot failed. No retry.") from None
+        finally:
+            if state["stage"] == "reserved":
+                state.update(stage="interrupted")
+            if state["stage"] != "unaided":
+                state.pop("audit", None)
+            elapsed = monotonic() - start
+            metrics = metrics or ia.attempt_metrics(self.store, policy, usage, elapsed)
+            state.update(
+                analysis_seconds=round(elapsed, 3),
+                usage=usage,
+                estimated_usd=metrics["estimated_usd"],
+            )
             with self.store.open() as db:
                 db.execute("BEGIN IMMEDIATE")
-                if (
-                    self._state(db).get("preview_id") != token
-                    or self._state(db)["stage"] != "preview"
+                if state["stage"] == "unaided" and not self.store.authorized(
+                    db, policy, enabled, reservation=(day, token)
                 ):
-                    raise ValueError("Preview already consumed")
-                day = ia.now()[:10]
-                if not self.store.authorized(db, policy, enabled) or not ia.reserve(
-                    db, policy, day, token
-                ):
-                    raise ValueError("Budget or permission unavailable")
-                state.update(stage="reserved", day=day)
-                self._save(db, state)
-            start = monotonic()
-            usage = metrics = None
-            try:
-                try:
-                    proposals, usage = ia.invoke(
-                        policy, preview["packet"], prompt=PROMPT, schema=Proposals
-                    )
-                except ia.IntentFailure:
-                    raise
-                except (ValueError, OSError):
-                    raise ia.IntentFailure() from None
-                events = bind_packet(preview["packet"], bindings)
-                batch = validate_observations(proposals.observations, events)
-                metrics = ia.attempt_metrics(self.store, policy, usage, monotonic() - start)
-                state["audit"] = ia.audit_record(
-                    policy, proposals.observations, events, batch, token, metrics
-                )
-                with ia.ReflectApplication(self.store.db_path).read() as latest:
-                    try:
-                        self._check(latest.conn, state, policy, enabled)
-                    except (ValueError, OSError):
-                        raise ia.IntentFailure(usage) from None
-                    result = score(latest.conn, proposals, preview["packet"], bindings, batch=batch)
-                result["decision_coverage"].update(preview["coverage"])
-                result["decision_coverage"]["discovery_omissions"] = preview["omissions"]
-                if self.store.policy(self.root) != (policy, enabled):
-                    raise ia.IntentFailure(usage)
-                state.update(stage="unaided", result=result, review_started=ia.now())
-            except ia.IntentFailure as exc:
-                usage = exc.usage
-                state.update(stage="failed")
-                raise ValueError("Pilot failed. No retry.") from None
-            finally:
-                if state["stage"] == "reserved":
-                    state.update(stage="interrupted")
-                if state["stage"] != "unaided":
+                    state.update(stage="failed")
                     state.pop("audit", None)
-                elapsed = monotonic() - start
-                metrics = metrics or ia.attempt_metrics(self.store, policy, usage, elapsed)
-                state.update(
-                    analysis_seconds=round(elapsed, 3),
-                    usage=usage,
-                    estimated_usd=metrics["estimated_usd"],
+                    state.pop("result", None)
+                db.execute(
+                    "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
+                    (
+                        "complete" if state["stage"] == "unaided" else state["stage"],
+                        json.dumps(dict(metrics, kind="pilot")),
+                        self.root,
+                        day,
+                        token,
+                    ),
                 )
-                with self.store.open() as db:
-                    db.execute("BEGIN IMMEDIATE")
-                    if state["stage"] == "unaided" and not self.store.authorized(
-                        db, policy, enabled, reservation=(day, token)
-                    ):
-                        state.update(stage="failed")
-                        state.pop("audit", None)
-                        state.pop("result", None)
-                    db.execute(
-                        "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
-                        (
-                            "complete" if state["stage"] == "unaided" else state["stage"],
-                            json.dumps(metrics),
-                            self.root,
-                            day,
-                            token,
-                        ),
-                    )
-                    if self._state(db).get("preview_id") == token:
-                        self._save(db, state)
+                if self._state(db).get("preview_id") == token:
+                    self._save(db, state)
         if state["stage"] != "unaided":
             raise ValueError("Pilot failed. No retry.")
         return {

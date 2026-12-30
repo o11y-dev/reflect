@@ -158,7 +158,7 @@
 
 - Keep the Review procedure unambiguous when included in a review prompt, so slash-separated checklist wording cannot suppress its repository offer.
 
-- Preserve the repository target from review hooks through MCP as a separate validated field, so shortened task questions retain cited review guidance. Backend API 17 requires restarting older backends; review context calls require both `background_agent` and `background_target`.
+- Preserve the repository target from review hooks through MCP as a separate validated field, so shortened task questions retain cited review guidance. Review context calls require both `background_agent` and `background_target`.
 
 - Align the token-usage skill's harness display name with `reflect-usage`, matching the other bundled skill names.
 

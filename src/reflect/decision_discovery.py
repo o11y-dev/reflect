@@ -40,7 +40,7 @@ class Decision(BaseModel):
     abstain_reason: Literal["ambiguous", "conflict", "missing_source"] | None = None
 
 
-VALIDATOR_VERSION = 2
+VALIDATOR_VERSION = 3
 
 
 class Observation(Decision):
@@ -238,9 +238,17 @@ def validate(claim: Decision, packet: list) -> dict:
                 - set((before + " " + after).split())
             )
 
-        if any(
-            phrase + after in normalize(correction)
-            for phrase in ("don't ", "do not ", "not ", "never ")
+        wording = normalize(correction)
+        if (
+            "?" in wording
+            or {"if", "unless", "whether", "suppose", "might", "could"}.intersection(
+                wording.split()
+            )
+            or any(
+                prefix + target in wording
+                for prefix in ("don't ", "do not ", "not ", "never ")
+                for target in (after, "switch ", "change ", "move ", "go ")
+            )
         ):
             raise Unsupported("ambiguous_correction")
         if not re.search(directed, normalize(correction)) or not subjects(correction) & subjects(
@@ -266,7 +274,7 @@ def unresolved_scope(fields, events):
         and type(index) is int
         and 0 <= index < len(events)
         and isinstance(name, str)
-        and name.strip()
+        and 3 <= len(name.strip()) <= 200
     ):
         request = events[index]
         if request.role == "user":
@@ -276,7 +284,9 @@ def unresolved_scope(fields, events):
                 for k in ("goal", "artifact"):
                     v = fields.get(k)
                     quote, _ = excerpt(
-                        request.text, v if isinstance(v, str) else Span.model_validate(v)
+                        request.text,
+                        v if isinstance(v, str) else Span.model_validate(v),
+                        3 if k == "goal" else 2,
                     )
                     parts.append(normalize(quote))
                 scope["decision"] = fingerprint([*parts, normalize(name)])
@@ -320,6 +330,8 @@ def validate_observations(raw, bindings: dict[int | None, list[BoundEvent]]) -> 
                 ):
                     raise Unsupported("unrelated_event")
                 if item:
+                    if source["ref"].startswith("history:") and item.get("agent"):
+                        source["history_session"] = f"{item['agent']}:{item['session']}"
                     source.update(
                         unit=item["unit"], session=item["session"], evidence=item["evidence"]
                     )
