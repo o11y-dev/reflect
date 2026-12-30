@@ -16,6 +16,10 @@
 
 ### Added
 
+- Surface cited recurring decisions in Inbox with local feedback and an optional, preview-bound eight-conversation Intent pilot with optional MR/PR or PCR review sampling, anonymous session and execution labels, and four sealed review cases.
+
+- Match Review Agent guidance to repository shorthand and tickets using workspace-local decisions and recent delivery records. Ignore subagent notifications and ambiguous references.
+
 - Introduce Reflect Agents with an opt-in Review Agent for Codex, Claude Code and Cursor, one-shot agent reminders, session assistance reports and a fresh stdio probe via `reflect doctor mcp`.
 
 - Add a local review-history diagnostic for comparing reference reuse and checking current repository knowledge without model calls.

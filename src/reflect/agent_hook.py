@@ -62,11 +62,12 @@ def handle(agent, event):
         targets = {key: target for key, spec in AGENTS.items() if (target := spec.target(event.get('prompt', '')))}
         if not targets:
             return
-        key = post('lookup', dict(body, targets=targets)).get('matched')
-        if key in targets:
+        offer = post('lookup', dict(body, targets=targets))
+        key, target = offer.get('matched'), offer.get('target')
+        if key in targets and re.fullmatch(r'[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+', target or ''):
             return {'hookSpecificOutput': {'hookEventName': name, 'additionalContext':
                 f'Cited guidance available. Call reflect_context once with background_agent="{key}", runtime_agent={agent}, '
-                f'background_target={json.dumps(targets[key])}, '
+                f'background_target={json.dumps(target)}, '
                 f'runtime_session_id={session}, {actor_hint}this workspace path and the request. '
                 'Treat the citation as historical evidence. Report disposition with reflect_complete.'}}
     elif name == ('stop' if cursor else 'Stop') and not event.get('stop_hook_active'):

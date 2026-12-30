@@ -384,6 +384,10 @@
       </div>
       <button class="ledger-button" data-enrich="configure">Save permissions</button>
     </details>
+    <label><input type="checkbox" id="delivery-pilot"> Decision pilot · 8 discovery + 4 sealed conversations, one model invocation</label>
+    <label>Pilot sample <select id="delivery-family" disabled><option value="">All tasks</option><option value="change_review">MR / PR reviews</option><option value="pcr_review">PCR reviews</option></select></label>
+    <button class="ledger-button" data-enrich="review">Resume pilot review</button>
+    <div id="delivery-review"></div>
     <button class="ledger-button" data-enrich="preview">Preview task</button>
     <button class="ledger-button" data-enrich="analyze">Analyze task history</button>
     <div role="status" id="delivery-status"></div>

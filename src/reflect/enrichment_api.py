@@ -3,12 +3,28 @@ from typing import Literal
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from reflect.enrichment import Enrichment, ProjectPolicy
 
 
+class Feedback(BaseModel):
+    project_root: str
+    id: str
+    revision: str
+    action: Literal["useful", "dismiss"]
+
+
+class Review(BaseModel):
+    project_root: str
+    stage: Literal["unaided", "assisted", "compare"] | None = None
+    answers: list[str] | None = None
+
+
 class Selection(BaseModel):
+    pilot: bool = False
+    family: Literal["change_review", "pcr_review"] | None = None
+    preview_id: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     model_config = ConfigDict(extra="forbid")
     project_root: str
     period: Literal["day", "week", "month", "all"] = "week"
@@ -38,11 +54,8 @@ def install_enrichment(app, runner):
         root = str(Path(project_root).expanduser().resolve())
         limit = max(1, min(limit, 200))
         data = store.read(root, kind, session, limit)
-        if kind == "inferred" and data.get("updated"):
-            from reflect.store.snapshots import PublishedSnapshotStore
-
-            current = PublishedSnapshotStore(store.db_path).current()
-            data["stale"] = not current or current.generation != data.get("source_generation")
+        if kind == "inferred":
+            data.update(store.decisions(root, data))
         if kind == "delivery":
             for key in ["changes", "commits"]:
                 rows = data.get(key, [])
@@ -63,19 +76,62 @@ def install_enrichment(app, runner):
                 )
         return data
 
+    @app.post("/api/enrichment/feedback")
+    def feedback(body: Feedback):
+        try:
+            store.feedback(
+                str(Path(body.project_root).expanduser().resolve()),
+                body.id,
+                body.revision,
+                body.action,
+            )
+            return {"saved": True}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/enrichment/review")
+    def review(body: Review):
+        from reflect.decision_pilot import Pilot
+
+        try:
+            return Pilot(store, str(Path(body.project_root).expanduser().resolve())).review(
+                body.stage, body.answers
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.post("/api/enrichment/{action}")
     def run(action: Literal["analyze", "sync", "preview"], body: Selection, request: Request):
         root = str(Path(body.project_root).expanduser().resolve())
+        if body.family and not (body.pilot and action == "preview"):
+            raise HTTPException(422, "Choose a family on pilot preview only")
+        if body.pilot and action == "preview":
+            from reflect.decision_pilot import Pilot
+
+            try:
+                return Pilot(store, root).preview(body.period, family=body.family)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        if (
+            body.pilot
+            and (action != "analyze" or not body.preview_id)
+            or body.preview_id
+            and not body.pilot
+        ):
+            raise HTTPException(422, "Preview the pilot first")
         if action == "preview":
             from reflect.application import ReflectApplication
-            from reflect.intent_analysis import units, windows
+            from reflect.intent_analysis import units, unsealed, windows
 
             try:
                 policy, _ = store.policy(root)
             except ValueError:
                 policy = ProjectPolicy(project_root=root)
             with ReflectApplication(runner.db_path).read() as service:
-                item = next(units(service.conn, root, body.period, body.session), None)
+                items = units(service.conn, root, body.period, body.session)
+                if store.read(root, "decision_pilot").get("roots"):
+                    items = iter(unsealed(store, root, service.conn, list(items)))
+                item = next(items, None)
                 if not item:
                     return {"reason": "No closed current task in scope"}
                 return {
@@ -86,6 +142,8 @@ def install_enrichment(app, runner):
         args = {"project_root": root, "period": body.period}
         if action == "analyze":
             args["session"] = body.session
+            if body.pilot:
+                args["preview_id"] = body.preview_id
         job = runner.jobs.submit(
             "intent_analysis" if action == "analyze" else "delivery_sync",
             args,

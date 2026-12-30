@@ -11,6 +11,56 @@
     task.segments.map(s=>'<p>'+escHtml([s.target,...s.constraints,...s.decisions,...s.corrections,...s.success_criteria].filter(Boolean).join(' · '))+'</p><small>'+escHtml(s.citations.join(', '))+'</small>').join('')+
     '<p>'+source(task.session)+' · Recorded outcome '+escHtml(task.outcome || 'unknown')+'</p></details>';
   let policy={}, offset=0, report={}, version=0;
+  let frozen=null;
+  function evidence(card){
+    return '<article class="ledger-card"><h4>'+escHtml(card.check)+'</h4><p>'+
+      escHtml([card.goal,card.artifact,card.decision,card.constraint].filter(Boolean).join(' · '))+
+      '</p><p>'+Number(card.corrections)+' explicit corrections in '+Number(card.roots)+' independent conversations. Verify against current requirements.</p>'+
+      '<details><summary>View evidence</summary>'+card.evidence.map(row=>'<p>'+source(row.session)+' · '+escHtml(row.unit)+' · '+escHtml(row.rationale)+
+      (row.alternative?' · Corrected':' · No explicit correction')+'</p>'+
+      Object.entries(row.sources).map(([name,s])=>'<p><strong>'+escHtml(name)+'</strong> '+escHtml(s.text)+' <small>'+escHtml(s.ref)+'</small></p>').join('')).join('')+
+      (card.omitted?'<p>'+Number(card.omitted)+' more roots omitted</p>':'')+'</details></article>';
+  }
+  function inbox(result){
+    const cards=result.decision_suggestions||[], coverage=result.decision_coverage||{};
+    return '<h4>Recurring decisions</h4>'+(cards.length?cards.map((card,i)=>'<div>'+evidence(card)+
+      '<button class="ledger-button" data-vote="useful" data-card="'+i+'" '+(card.useful?'disabled':'')+'>'+(card.useful?'Marked useful':'Useful')+'</button> '+
+      '<button class="ledger-button" data-vote="dismiss" data-card="'+i+'">Dismiss</button></div>').join(''):'<p>No recurring decision has enough visible evidence.</p>')+
+      '<small>'+escHtml(Object.entries(coverage).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · '))+'</small>';
+  }
+  async function review(project_root,stage,answers){
+    const data=await ledgerRequest('/api/enrichment/review',{method:'POST',body:{project_root,stage,answers}});
+    if(project_root!==field('root').value.trim())return;
+    const panel=field('review');
+    const ask={unaided:'Record initial checks and constraints before viewing suggestions.',assisted:'Verify each pattern. Record additional checks or why it does not apply.',compare:'Compare with later turns. Record actual corrections, valid alternatives, misses, false alarms and abstentions.'};
+    panel.innerHTML='<h4>'+escHtml(ask[data.stage]||data.stage||'Preview the pilot first')+'</h4>';
+    if(!data.validation){
+      if(data.stage==='failed'||data.stage==='reserved')panel.insertAdjacentHTML('beforeend','<p>One launch reserved. No retry. '+escHtml(JSON.stringify(data))+'</p>');
+      return;
+    }
+    if(data.decision_suggestions)panel.insertAdjacentHTML('beforeend',data.decision_suggestions.map(evidence).join('')||'<p>Discovery abstained.</p>');
+    data.validation.forEach((events,i)=>{
+      const text=document.createElement('p');
+      text.textContent=(i+1)+'. '+events.map(e=>e.slice(1).join(' · ')).join(' / ')+
+        ['unaided','assisted','compare'].map(k=>data[k]?' · '+k+' · '+data[k][i]:'').join('');
+      panel.append(text);
+      if(ask[data.stage]){
+        const input=document.createElement('textarea');
+        input.setAttribute('aria-label','Review answer '+(i+1));
+        panel.append(input);
+      }
+    });
+    const info=document.createElement('p');
+    info.textContent=JSON.stringify({omissions:data.omissions,coverage:data.decision_coverage,usage:data.usage,estimated_usd:data.estimated_usd??'unknown',preparation_seconds:data.preparation_seconds,analysis_seconds:data.analysis_seconds,review_seconds:data.review_seconds});
+    panel.append(info);
+    if(ask[data.stage]){
+      const lock=document.createElement('button');
+      lock.className='ledger-button';
+      lock.textContent='Lock all four answers';
+      lock.onclick=()=>review(project_root,data.stage,Array.from(panel.querySelectorAll('textarea'),i=>i.value)).catch(fail);
+      panel.append(lock);
+    }
+  }
   function render(){
     const query=field('filter').value.trim().toLowerCase();
     const rows=[...(report.changes||[]),...(report.commits||[])].filter(r=>JSON.stringify(r).toLowerCase().includes(query));
@@ -50,27 +100,39 @@
   }
   const fail=e=>{field('status').textContent=e.message;};
   field('filter').oninput=render;
+  function resetPreview(){frozen=null;field('preview').textContent='';field('review').textContent='';}
+  field('pilot').onchange=()=>{field('family').disabled=!field('pilot').checked;resetPreview();};
+  field('family').onchange=field('period').onchange=resetPreview;
+  field('root').oninput=resetPreview;
   field('root').onchange=()=>{offset=0; load().catch(fail);};
   document.getElementById('tab-delivery').addEventListener('click',async e=>{
     const action=e.target.dataset.enrich;
     if(!action)return;
     const project_root=field('root').value.trim();
     if(!project_root){field('status').textContent='Enter a project folder.';return;}
-    field('preview').textContent='';
+    if(action==='configure'||action==='preview')resetPreview();
     field('status').textContent='Loading…';
     try{
-      if(action==='configure'){
+      if(action==='review'){
+        await review(project_root);
+      }else if(action==='configure'){
         await ledgerRequest('/api/enrichment/project',{method:'PUT',body:{...(policy.project_root===project_root?policy:{}),project_root,agent:field('agent').value||null,
           model:field('model').value,native:field('native').checked,daily_budget:Number(field('budget').value),
           provider:field('provider').value||null,repository:field('repo').value}});
       }else if(['sync','analyze','preview'].includes(action)){
-        let job=await ledgerRequest('/api/enrichment/'+action,{method:'POST',body:{project_root,period:field('period').value}});
+        const pilot=field('pilot').checked && action!=='sync';
+        if(pilot && action==='analyze' && (!frozen || frozen.paused || frozen.root!==project_root || !frozen.preview_id))throw new Error('Preview an enabled pilot first.');
+        const family=pilot&&action==='preview'?field('family').value||undefined:undefined;
+        let job=await ledgerRequest('/api/enrichment/'+action,{method:'POST',body:{project_root,period:field('period').value,pilot,family,preview_id:pilot&&action==='analyze'?frozen.preview_id:undefined}});
+        if(pilot && action==='preview' && project_root===field('root').value.trim())frozen={...job,root:project_root};
+        if(project_root!==field('root').value.trim())return;
         if(action==='preview') field('preview').textContent=JSON.stringify(job,null,2);
         while(['queued','running'].includes(job.state)){
           field('status').textContent=job.progress?.stage||job.state;
           await new Promise(resolve=>setTimeout(resolve,1500));
           job=await ledgerRequest(job.status_url);
         }
+        if(pilot && action==='analyze' && job.state==='succeeded'){frozen=null;await review(project_root);}
         if(job.state && job.state!=='succeeded') throw new Error(job.error||job.state);
       }
       offset=action==='prev'?Math.max(0,offset-100):action==='next'?offset+100:0;
@@ -97,6 +159,7 @@
     if(!root || (tab==='sessions'&&!sid))return;
     try{
       const result=await ledgerRequest('/api/enrichment/'+(tab==='sessions'?'intent':'inferred')+'?project_root='+encodeURIComponent(root)+(sid?'&session='+encodeURIComponent(sid):''));
+      if(field('root').value.trim()!==root)return;
       if(result.stale){
         panel.textContent='Inferred comparisons use an older report. Run analysis in Delivery to recheck evidence.';
         panel.hidden=false;
@@ -105,9 +168,22 @@
       const rows=tab==='sessions'?result.tasks.map(taskRow):tab==='impact'?(result.comparisons||[]).map(c=>'<p>'+escHtml(c.family+' · '+c.metric+' · '+c.state+' · '+[c.before,c.after].map(v=>(v.mean??'Unavailable')+' ('+v.measured+'/'+v.selected+')').join(' → '))+'</p>'):
         (result.opportunities||[]).map(o=>'<details><summary>Draft opportunity · '+escHtml(o.family)+' · '+o.checked+' independently checked sessions</summary><p>'+escHtml(o.proposal)+'</p>'+o.sessions.map(source).join(' · ')+'</details>');
       if(tab==='workflows' && result.patterns?.length) rows.push('<h4>Observed patterns · unverified</h4>',...result.patterns.map(p=>'<p>'+escHtml(p.family+' · '+p.steps.join(' → ')+' · '+p.breadth+' independent sessions')+'<br>'+p.sessions.map(source).join(' · ')+'</p>'));
+      if(tab==='inbox'){
+        rows.push(inbox(result));
+        panel.onclick=async event=>{
+          const button=event.target.closest('[data-vote]');
+          if(!button)return;
+          const card=result.decision_suggestions[Number(button.dataset.card)];
+          try{
+            await ledgerRequest('/api/enrichment/feedback',{method:'POST',body:{project_root:root,id:card.id,revision:card.revision,action:button.dataset.vote}});
+            if(button.dataset.vote==='dismiss')button.parentElement.remove();
+            else {button.disabled=true;button.textContent='Marked useful';}
+          }catch{button.textContent='Refresh Inbox';}
+        };
+      }
       if(tab==='inbox') for(const c of result.coaching||[]) rows.push('<p>Draft opportunity · '+escHtml(c.dimension)+' · '+escHtml(c.summary)+' '+(c.session?source(c.session):'')+'</p>');
       panel.innerHTML='<h3 class="product-section-title">Inferred · '+escHtml(root)+'</h3>'+rows.join('');
-      if(tab==='inbox' && rows.length) panel.insertAdjacentHTML('beforeend','<small>Sample of '+Number(result.sample)+' classified tasks. Benefits unmeasured.</small>');
+      if(tab==='inbox' && rows.length) panel.insertAdjacentHTML('beforeend','<small>Sample of '+Number(result.sample||0)+' classified tasks. Benefits unmeasured.</small>');
       panel.hidden=!rows.length;
     }catch{panel.hidden=true;}
   });

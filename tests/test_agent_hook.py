@@ -9,7 +9,7 @@ def test_agent_hook_avoids_repeat_or_cancel(monkeypatch, agent):
 
     def post(action, body):
         calls.append(action)
-        return {'matched': 'review', 'task_id': 'mcp_task_test'}
+        return {'matched': 'review', 'target': 'org/service', 'task_id': 'mcp_task_test'}
 
     monkeypatch.setattr(agent_hook, 'post', post)
     event = {'session_id': 'one', 'conversation_id': 'one', 'cwd': '/example', 'prompt': 'Review MR org/service!42',
@@ -93,12 +93,12 @@ def test_replacement_staleness_and_revocation(tmp_path, monkeypatch):
     service.review(root, source.id, revision, 0, 'org/repo', 'First')
     monkeypatch.setitem(agent_hook.AGENTS, 'second', agent_hook.AGENTS['review'])
     candidates = {'review': 'org/repo', 'second': 'org/repo'}
-    assert service.match(root, 'codex', 'new', candidates) == 'review'
+    assert service.match(root, 'codex', 'new', candidates) == ('review', 'org/repo')
     service.configure(root, True, name='second')
     service.review(root, source.id, revision, 0, 'org/repo', 'Independent', name='second')
     assert service.match(root, 'codex', 'new', candidates) is None
     service.configure(root, False, name='second')
-    assert service.match(root, 'codex', 'new', candidates) == 'review'
+    assert service.match(root, 'codex', 'new', candidates) == ('review', 'org/repo')
     assert not service.lookup(root, 'claude', 'prior', 'org/repo')
     assert not service.lookup(tmp_path / 'other', 'claude', 'new', 'org/repo')
     service.review(root, source.id, revision, 0, 'org/repo', 'Second')
@@ -164,3 +164,72 @@ def test_mcp_session_report_requires_exact_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp, '_request', request)
     monkeypatch.chdir(tmp_path)
     asyncio.run(mcp.reflect_agents('one'))
+
+
+@pytest.mark.parametrize(('question', 'expected'), [
+    ('[Inbox #42 / abc]\nReview OPS-123 and MR !10. Context · service!10', 'short:service'),
+    ('Review https://git.example/team/service/-/merge_requests/2/diffs and check src/config.yaml', 'team/service'),
+    ('Review PR service#12', 'short:service'),
+    ('Review OPS-123', 'ticket:OPS-123'),
+    ('Assess PCR https://example.org/browse/OPS-123', 'ticket:OPS-123'),
+    ('Review OPS-123 and OPS-456', None),
+    ('Review MR !10', None),
+    ('Review service!10 and another!10', None),
+    ('<subagent_notification>Review OPS-123 and service!10</subagent_notification>', None),
+    ('Check OPS-123', None),
+])
+def test_review_references(question, expected):
+    assert agent_hook.AGENTS['review'].target(question) == expected
+
+
+def test_review_resolution_is_scoped_and_rechecked(tmp_path):
+    from reflect.background_agents import BackgroundAgents
+    from reflect.enrichment import Enrichment
+    from reflect.history.models import HistoryMessage, HistorySource
+    from reflect.history.store import HistoryStore
+
+    root = str(tmp_path)
+    store = HistoryStore(tmp_path / 'review.db')
+    policy = store.configure(root, include_content=True)
+    source = HistorySource('codex', 'previous', tmp_path / 'previous.jsonl', root)
+    store.publish(source, [HistoryMessage(0, 'assistant', 'Prior review')], epoch=policy.epoch, checkpoint={})
+    service = BackgroundAgents(store)
+    service.configure(root, True)
+    revision = store.messages(root, source.id)['revision']
+    service.review(root, source.id, revision, 0, 'team/service', 'Check rollout')
+    delivery = Enrichment(store.db_path)
+
+    def resolves(ref):
+        match = service.match(root, 'codex', 'new', {'review': ref})
+        offer = service.lookup(root, 'codex', 'new', ref)
+        assert bool(match) == bool(offer)
+        return offer and offer['decision']['target']
+
+    assert resolves('short:service') == 'team/service'
+    assert not resolves('ticket:OPS-123')
+    assert not delivery.path.exists()
+    change = {'repository': 'git.example.org/team/service', 'branch': 'fix/OPS-123-rollout'}
+    delivery.save('other', 'delivery', {'changes': [change]})
+    assert not resolves('ticket:OPS-123')
+    delivery.save(root, 'delivery', {'provider': 'discovered', 'changes': [change]})
+    assert resolves('ticket:OPS-123') == 'team/service'
+    assert not resolves('ticket:OPS-12')
+    service.review(root, source.id, revision, 0, 'other/service', 'Other decision')
+    assert not resolves('short:service')
+    assert resolves('team/service') == 'team/service'
+    delivery.save(root, 'delivery', {'provider': 'discovered', 'changes': [
+        change, {'repository': 'git.example.org/other/service', 'title': 'OPS-123'}]})
+    assert not resolves('ticket:OPS-123')
+    delivery.save(root, 'delivery', {'repository': 'team/service', 'changes': [{'title':'OPS-123'}]})
+    assert resolves('ticket:OPS-123') == 'team/service'
+    with delivery.open() as db:
+        db.execute("UPDATE reports SET updated='2000-01-01'")
+    assert not resolves('ticket:OPS-123')
+
+
+@pytest.mark.parametrize('question', ['Review MR service!42', 'Review OPS-123'])
+def test_hook_passes_resolved_target_to_mcp(monkeypatch, question):
+    monkeypatch.setattr(agent_hook, 'post', lambda *_: {'matched': 'review', 'target': 'team/service'})
+    result = agent_hook.handle('codex', {'session_id': 'one', 'cwd': '/example',
+                                         'hook_event_name': 'UserPromptSubmit', 'prompt': question})
+    assert 'background_target="team/service"' in result['hookSpecificOutput']['additionalContext']

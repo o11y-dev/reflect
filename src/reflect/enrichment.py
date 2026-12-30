@@ -113,6 +113,16 @@ class Enrichment:
                         "DELETE FROM reports WHERE root=? AND kind IN ('intent','inferred')",
                         (str(path),),
                     )
+                    db.execute(
+                        """UPDATE reports SET data=json_object('stage','revoked','roots',json_extract(data,'$.roots'))
+                        WHERE root=? AND kind='decision_pilot' AND json_extract(data,'$.stage')!='preview'""",
+                        (str(path),),
+                    )
+                    db.execute(
+                        """DELETE FROM reports WHERE root=? AND kind='decision_pilot'
+                        AND json_extract(data,'$.stage')='preview'""",
+                        (str(path),),
+                    )
                     db.execute("DELETE FROM tasks WHERE root=?", (str(path),))
                     db.execute("DELETE FROM chunks WHERE root=?", (str(path),))
             db.execute(
@@ -132,24 +142,61 @@ class Enrichment:
             raise ValueError("Configure the project first")
         return ProjectPolicy.model_validate_json(row[0]), row[1]
 
+    def ticket_repository(self, root: str, ticket: str) -> str | None:
+        """Resolve a review ticket from recent, workspace-local delivery evidence only."""
+        import re
+        from contextlib import closing
+
+        if not self.path.exists():
+            return None
+        try:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.05)) as db:
+                row = db.execute("""SELECT data FROM reports WHERE root=? AND kind='delivery'
+                    AND unixepoch(updated) BETWEEN unixepoch()-86400 AND unixepoch()
+                    AND length(data)<=2000000""", (root,)).fetchone()
+            if not row:
+                return None
+            report = json.loads(row[0])
+            key = re.compile(r'(?<![\w])' + re.escape(ticket) + r'(?![\w])', re.I)
+            matches = set()
+            for change in report.get('changes', []):
+                if not any(key.search(str(change.get(field) or '')) for field in ('title', 'branch')):
+                    continue
+                repo = change.get('repository') if report.get('provider') == 'discovered' else report.get('repository')
+                if not repo:
+                    return None
+                matches.add(repo.lower())
+            if len(matches) != 1:
+                return None
+            repo = matches.pop()
+            return repo.partition('/')[2] if report.get('provider') == 'discovered' else repo
+        except (sqlite3.Error, ValueError, AttributeError, TypeError):
+            return None
+
     def intent_status(self, root: str) -> dict:
         """Read only this project's scheduling policy and daily reservations."""
         if not self.path.exists():
             return {"enabled": False}
         with self.open() as db:
-            row = db.execute("SELECT policy,enabled_at FROM projects WHERE root=?", (root,)).fetchone()
+            row = db.execute(
+                "SELECT policy,enabled_at FROM projects WHERE root=?", (root,)
+            ).fetchone()
             if not row:
                 return {"enabled": False}
             policy = ProjectPolicy.model_validate_json(row[0])
-            counts = dict(db.execute(
-                "SELECT status,count(*) FROM calls WHERE root=? AND day=? GROUP BY status",
-                (root, now()[:10]),
-            ))
+            counts = dict(
+                db.execute(
+                    "SELECT status,count(*) FROM calls WHERE root=? AND day=? GROUP BY status",
+                    (root, now()[:10]),
+                )
+            )
         enabled = bool(policy.agent and policy.daily_budget and not policy.expired(row[1]))
         return {
             "enabled": enabled,
-            "runner": policy.agent, "stop_utc": policy.deadline(row[1]),
-            "daily_budget": policy.daily_budget, "calls_today": sum(counts.values()),
+            "runner": policy.agent,
+            "stop_utc": policy.deadline(row[1]),
+            "daily_budget": policy.daily_budget,
+            "calls_today": sum(counts.values()),
             "remaining_today": max(0, policy.daily_budget - sum(counts.values())) if enabled else 0,
             "attempts_by_status": counts,
         }
@@ -190,13 +237,30 @@ class Enrichment:
                 "SELECT updated,data FROM reports WHERE root=? AND kind=?", (root, kind)
             ).fetchone()
             out = {"updated": row[0], **json.loads(row[1])} if row else {"updated": None}
+            if kind in ("intent", "inferred"):
+                pilot = db.execute(
+                    "SELECT data FROM reports WHERE root=? AND kind='decision_pilot'", (root,)
+                ).fetchone()
+                sealed = set(json.loads(pilot[0])["roots"]) if pilot else set()
+                if kind == "inferred" and sealed and out.get("seal") != sorted(sealed):
+                    out = {
+                        k: v
+                        for k, v in out.items()
+                        if k in {"updated", "source_generation", "generation", "comparisons"}
+                    }
+                    out["decision_coverage"] = {"sealed": len(sealed)}
+                out.pop("seal", None)
             if kind == "intent":
                 rows = db.execute(
                     """SELECT data FROM tasks WHERE root=? AND
                     (? IS NULL OR json_extract(data,'$.session')=?) ORDER BY started DESC LIMIT ?""",
                     (root, session, session, limit),
                 )
-                out["tasks"] = [json.loads(item[0]) for item in rows]
+                out["tasks"] = [
+                    t
+                    for (data,) in rows
+                    if (t := json.loads(data)).get("root_session") not in sealed
+                ]
                 out["calls_today"] = db.execute(
                     "SELECT count(*) FROM calls WHERE root=? AND day=?", (root, now()[:10])
                 ).fetchone()[0]
@@ -221,3 +285,37 @@ class Enrichment:
                     json.loads(item[0]) for item in db.execute("SELECT policy FROM projects")
                 ]
             return out
+
+    def decisions(self, root, report):
+        from reflect.store.snapshots import PublishedSnapshotStore
+
+        current = PublishedSnapshotStore(self.db_path).current()
+        stale = not current or current.generation != report.get("source_generation")
+        coverage = dict(report.get("decision_coverage", {}))
+        cards = []
+        with self.open() as db:
+            row = db.execute("SELECT policy FROM projects WHERE root=?", (root,)).fetchone()
+            if not stale and row and ProjectPolicy.model_validate_json(row[0]).agent:
+                for card in report.get("decision_suggestions", []):
+                    vote = db.execute(
+                        "SELECT data FROM reports WHERE root=? AND kind=?",
+                        (root, "decision:" + card["id"] + ":" + card["revision"]),
+                    ).fetchone()
+                    if vote and json.loads(vote[0])["action"] == "dismiss":
+                        coverage["dismissed"] = coverage.get("dismissed", 0) + 1
+                    else:
+                        cards.append(dict(card, useful=bool(vote)))
+        return {
+            "decision_suggestions": cards,
+            "decision_coverage": coverage,
+            "stale": bool(report.get("updated") and stale),
+        }
+
+    def feedback(self, root, identity, revision, action):
+        report = self.read(root, "inferred")
+        cards = self.decisions(root, report)["decision_suggestions"]
+        if action not in {"dismiss", "useful"} or not any(
+            c["id"] == identity and c["revision"] == revision for c in cards
+        ):
+            raise ValueError("Suggestion unavailable or changed")
+        self.save(root, "decision:" + identity + ":" + revision, {"action": action})
