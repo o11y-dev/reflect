@@ -36,10 +36,11 @@ evidence, workflow reviews, and SQLite state remain on your machine.
 
 ## Put earlier work to use
 
-You ask “Can we finish OPS-42?” in a new session. You investigated that
-ticket last week. In **Sessions**, choose the workspace, open the new conversation
-and look for **Earlier work**. Follow **Open earlier response** to the
-original message and check whether anyone corrected the answer.
+Imagine a ticket called `OPS-42`. Last week you asked “Why did OPS-42
+fail after the rollout?” Today you ask “Can we finish OPS-42?” in another
+conversation. In **Sessions**, choose the same workspace and open today's
+conversation. Under **Earlier work**, select **Open earlier response** to
+read last week's answer and check for corrections.
 
 From the repository root, use the History ID and revision returned by the
 first command. This [ticket lookup](docs/history.md#continue-work-on-a-ticket)
@@ -58,9 +59,30 @@ reflect history earlier SESSION_ID --revision REVISION
 | Reuse a procedure | [Skills and Workflows](#workflow-and-impact-lifecycle) | Review the exact version and its prerequisites. |
 | Measure whether it helped | [Impact](docs/evaluation.md) | Compare correctness, time and cost on similar tasks, including setup. |
 
-A previous answer shows what was available. An agent can report using it.
-A passing check shows what was tested. Establishing that the guidance
-improved the result takes a separate comparison.
+## What our tests show
+
+**Ticket lookup respects the order of events.** A [synthetic regression test](tests/history/test_earlier.py)
+finds an earlier answer and its correction across Claude and Codex sessions.
+It excludes replies written after the new request, similar ticket numbers
+and conversations in another workspace.
+
+**An agent can find and cite a previous fix.** In an
+[OpenTelemetry review](docs/otel-history-evaluation.md), Codex used History
+to retrieve an earlier HTTPX investigation. It cited the exact message and
+reported applying the lesson that metrics must retain their attributes even
+when a span isn't recording. Codex correctly approved a valid fix. The fix
+passed all 96 independent checks and 182 upstream tests, with two optional
+tests skipped.
+
+**Reported use can still lead to a wrong decision.** In a separate
+[proxy compatibility test](docs/proxy-compatibility-use-case.md#matched-cited-context-replication--29-december-2026),
+all four Reflect Review runs reported using the guidance. They caught the
+broken change twice and incorrectly rejected the valid change twice.
+Giving Codex the same facts directly yielded two correct decisions, one
+false alarm and one incomplete run.
+
+The two Codex studies used earlier builds. [The evaluations](docs/evaluation-results.md)
+have yet to establish reliable time or cost savings.
 
 ## Try guidance on engineering tasks
 
