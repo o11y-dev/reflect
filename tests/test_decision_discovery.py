@@ -1357,3 +1357,45 @@ def test_procedure_changed_even_when_new_procedure_still_matches(pilot, monkeypa
     with pytest.raises(ValueError):
         run.analyze(preview["preview_id"])
     assert run.store.read(run.root, "intent")["calls_today"] == 0
+
+
+@pytest.mark.parametrize("race", [False, True])
+def test_second_preview_cannot_reauthorize_a_stale_procedure(pilot, monkeypatch, race):
+    from reflect import decision_pilot as dp
+
+    run, _ = pilot
+    old = run.preview()
+    check = run._check
+    fresh = {}
+
+    def replace_preview():
+        monkeypatch.setattr(
+            dp,
+            "signatures",
+            lambda conn, ids, reasons: {
+                uid: "other" if i < 3 else "sig" for i, uid in enumerate(ids)
+            },
+        )
+        fresh.update(run.preview())
+
+    def race_after_check(*args):
+        result = check(*args)
+        replace_preview()
+        return result
+
+    if race:
+        monkeypatch.setattr(run, "_check", race_after_check)
+    else:
+        replace_preview()
+    monkeypatch.setattr(ia, "invoke", lambda *a, **kw: (dp.Proposals(observations=[]), {}))
+    with pytest.raises(ValueError, match="[Pp]review"):
+        run.analyze(old["preview_id"])
+    monkeypatch.setattr(run, "_check", check)
+    assert old["packet"] == fresh["packet"]
+    assert old["coverage"]["max_procedure_roots"] == 8
+    assert fresh["coverage"]["max_procedure_roots"] == 5
+    assert old["preview_id"] != fresh["preview_id"]
+    assert run.store.read(run.root, "intent")["calls_today"] == 0
+    assert run.analyze(fresh["preview_id"])["stage"] == "complete"
+    assert run.review()["abstained"]
+    assert run.store.read(run.root, "intent")["calls_today"] == 1

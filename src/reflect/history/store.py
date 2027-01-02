@@ -5,7 +5,7 @@ import hashlib
 import re
 import sqlite3
 import threading
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
@@ -102,6 +102,23 @@ class HistoryStore:
     def policy(self, workspace: str) -> HistoryPolicy:
         with self.open() as db:
             return self._policy(db, workspace_path(workspace))
+
+    @contextmanager
+    def read_snapshot(self, workspace: str):
+        """Keep long ticket searches off the writer lock. Reject revoked reads."""
+        if not self._initialized:
+            with self.open():
+                pass
+        root = workspace_path(workspace)
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            epoch = self._policy(db, root).epoch
+            yield db
+            # Release the WAL snapshot before checking the current consent epoch.
+            db.rollback()
+            if self._policy(db, root).epoch != epoch:
+                raise PolicyChanged("History settings changed. Reload the workspace.")
 
     def configure(self, workspace: str, *, include_content=False, include_tools=False,
                   retention_days=90, expected_epoch: str | None = None) -> HistoryPolicy:

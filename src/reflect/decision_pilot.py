@@ -374,6 +374,12 @@ class Pilot:
             (self.root, KIND, ia.now(), json.dumps(state)),
         )
 
+    @staticmethod
+    def _launch_id(state):
+        # Keep the packet identity stable for the cost ledger and saved reviews.
+        # Approval also covers the procedure evidence shown to this caller.
+        return ia.digest([state["preview_id"], state["procedure_seal"]])
+
     def _prepare(self, conn, period, policy, enabled, frozen=None, family=None, *, reviewing=False):
         groups, coverage = sample(
             conn,
@@ -451,6 +457,7 @@ class Pilot:
         preview["preparation_seconds"] = round(monotonic() - start, 3)
         if not groups:
             return preview
+        launch_id = self._launch_id(preview)
         with self.store.open() as db:
             db.execute("BEGIN IMMEDIATE")
             old = self._state(db)
@@ -469,7 +476,7 @@ class Pilot:
                     "preparation_seconds": preview["preparation_seconds"],
                 },
             )
-        return preview
+        return dict(preview, preview_id=launch_id)
 
     def _check(self, conn, state, policy, enabled):
         # Older samples remain sealed. Only the latest twelve belong to this preview.
@@ -506,7 +513,11 @@ class Pilot:
         policy, enabled = self.store.policy(self.root)
         state = self.store.read(self.root, KIND)
         state.pop("updated", None)
-        if state.get("stage") != "preview" or token != state["preview_id"]:
+        if (
+            state.get("stage") != "preview"
+            or not state.get("procedure_seal")
+            or token != self._launch_id(state)
+        ):
             raise ValueError("Missing or consumed preview")
         with ia.ReflectApplication(self.store.db_path).read() as svc:
             preview, _, bindings = self._check(svc.conn, state, policy, enabled)
@@ -514,11 +525,17 @@ class Pilot:
                 raise ValueError("Paused or incomplete pilot")
         with self.store.open() as db:
             db.execute("BEGIN IMMEDIATE")
-            if self._state(db).get("preview_id") != token or self._state(db)["stage"] != "preview":
+            current = self._state(db)
+            if (
+                current.get("stage") != "preview"
+                or current.get("preview_id") != state["preview_id"]
+                or current.get("procedure_seal") != state["procedure_seal"]
+            ):
                 raise ValueError("Preview already consumed")
+            packet_id = state["preview_id"]
             day = ia.now()[:10]
             if not self.store.authorized(db, policy, enabled) or not ia.reserve(
-                db, policy, day, token, pilot=True
+                db, policy, day, packet_id, pilot=True
             ):
                 raise ValueError("Budget or permission unavailable")
             state.update(stage="reserved", day=day)
@@ -538,7 +555,7 @@ class Pilot:
             batch = validate_observations(proposals.observations, events)
             metrics = ia.attempt_metrics(self.store, policy, usage, monotonic() - start)
             state["audit"] = ia.audit_record(
-                policy, proposals.observations, events, batch, token, metrics
+                policy, proposals.observations, events, batch, packet_id, metrics
             )
             with ia.ReflectApplication(self.store.db_path).read() as latest:
                 try:
@@ -573,7 +590,7 @@ class Pilot:
             with self.store.open() as db:
                 db.execute("BEGIN IMMEDIATE")
                 if state["stage"] in ("unaided", "complete") and not self.store.authorized(
-                    db, policy, enabled, reservation=(day, token)
+                    db, policy, enabled, reservation=(day, packet_id)
                 ):
                     state.update(stage="failed")
                     state.pop("audit", None)
@@ -585,10 +602,10 @@ class Pilot:
                         json.dumps(dict(metrics, kind="pilot")),
                         self.root,
                         day,
-                        token,
+                        packet_id,
                     ),
                 )
-                if self._state(db).get("preview_id") == token:
+                if self._state(db).get("preview_id") == packet_id:
                     self._save(db, state)
         if state["stage"] not in ("unaided", "complete"):
             raise ValueError("Pilot failed. No retry.")

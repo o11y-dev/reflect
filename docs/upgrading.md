@@ -61,9 +61,10 @@ reflect history sessions --period week
 ## What changes on the first refresh
 
 For older stores, Reflect applies the pending migrations through analysis
-schema 76 and History schema 6. The refresh can repair saved project assignments
-and revisit sessions with missing task links. The History migration preserves
-existing review receipts and leaves historical offers unknown. Allow the
+schema 76 and History schema 7. The refresh can repair saved project assignments
+and revisit sessions with missing task links. History adds an index for recent
+review receipts without reindexing conversations. It preserves prior receipts
+and leaves historical offers unknown. Allow the
 refresh to publish before comparing counts. You can inspect progress with
 `reflect jobs list` for queued work.
 

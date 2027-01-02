@@ -3,8 +3,9 @@
 These are synthetic engineering checks, not evidence of improved agent productivity
 or lower model costs. The [later workspace pilot](reflect-history-plan.md)
 is tracked separately. No new paid agent/model trial or learned-skill deployment was performed.
-The final measurements use product commit `db59c75`, History schema 4 and backend
-API 14. Subsequent test/documentation changes do not alter that runtime.
+The original measurements use product commit `db59c75`, History schema 4 and
+backend API 14. The [recent review checks](#recent-review-lookup-and-upgrade)
+use History schema 7 and backend API 19.
 
 ## Workload and method
 
@@ -164,3 +165,57 @@ The active-event lookup uses the source prefix of `idx_raw_events_source_hash`.
 The pending queue uses `idx_raw_events_pending_order`. A separate 25,000-step
 full-session test avoided 125,000 redundant phase rows. Scoped phases still
 record step ownership using the primary key on phase and session.
+
+## Recent review lookup and upgrade
+
+January 2027, local macOS with Python 3.13, History 6 to 7, API 19. The
+following measurements use synthetic data. They exercise the Python read
+path and SQLite directly. They exclude HTTP and browser rendering.
+
+| Three runs with 5,000 earlier conversations and 20 recent reviews | Before | After |
+| --- | ---: | ---: |
+| Traced History SELECT statements for one report | 3,964 | 106 |
+| Recent review report | 354–368 ms | 111–114 ms |
+| Concurrent review match | 354–369 ms | 0.6 ms |
+
+Each conversation had six messages with the same three ticket keys.
+The competing lookup started as the report opened its History read.
+The new read uses a separate WAL snapshot, batches the candidate reply
+windows and stops once it can confirm availability. The detailed ticket
+view still ranks eligible replies and includes later corrections.
+SQLite uses the session, edition and ordinal index to fetch at most 67
+dialogue rows per candidate. Ordering that bounded batch still uses a
+temporary sort. The full-text query can examine many matching ticket
+mentions before selecting its 65 candidates.
+
+A deterministic replay compared the optimized reader with `a0c1b04` on
+168 synthetic Codex, Claude and Cursor conversations. Each had three
+requests, plus a whole-session lookup. All 672 detailed responses and
+availability statuses agreed. This covered ambiguous keys, corrections,
+child sessions, expired rows, missing timestamps and replies on either
+side of the 64-message limit. The replay tests already indexed messages.
+It does not measure native adapter coverage.
+
+A separate upgrade used 50,000 review receipts in one workspace and one
+10,000-message conversation. Opening the populated store and building the
+index took 44 ms. The database grew by 4,460,544 bytes. The first unchanged
+source refresh took 2.3 ms and the next took 1.9 ms. Each read zero input
+bytes and processed zero records. Source checkpoints and message count
+were unchanged.
+
+The newest-21 receipt query averaged 15.46 ms before and 0.018 ms after
+over 20 reads. SQLite switched from a workspace scan and a temporary sort
+to a backward scan of `recent_agent_receipts` by workspace and agent name.
+Three batches of 5,000 additional inserts took 9.2–9.7 ms each before
+and 14.0–14.6 ms after, excluding commit time. Each batch was rolled back.
+The index trades storage and write time for bounded recent reads. Absolute
+times vary by machine. Regression tests check query shape, ordering,
+concurrent access and revocation independently of these timings.
+
+A separate loopback check used the installed Python 3.12 wheel and the
+same synthetic conversation counts. HTTP, CLI and MCP returned identical
+results for three tickets. Three concurrent calls through the hook's HTTP
+client took 3.9, 3.7 and 4.6 ms with simulated Codex and Claude identities.
+All three matched before the reports finished in 133–141 ms. With consent
+withdrawn, the same requests returned metadata only and no recent review
+items. These timings exclude native agent startup and model execution.

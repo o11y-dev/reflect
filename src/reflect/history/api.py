@@ -98,9 +98,9 @@ def install_history(app, runner, *, project_root: Path | None = None):
         from reflect.history.earlier import earlier_work
 
         try:
-            with service.store.open() as db:
-                db.execute("BEGIN")
-                return earlier_work(db, str(Path(scope(workspace)).expanduser().resolve()), session_id, revision=revision, ordinal=ordinal)
+            root = str(Path(scope(workspace)).expanduser().resolve())
+            with service.store.read_snapshot(root) as db:
+                return earlier_work(db, root, session_id, revision=revision, ordinal=ordinal)
         except KeyError as exc:
             raise HTTPException(404, "History session not found in selected workspace") from exc
 

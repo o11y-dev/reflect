@@ -168,6 +168,9 @@ Pick up a ticket from an earlier session and see what your agent used in a revie
 
 ### Fixed
 
+- Keep ticket lookups off the History writer lock, batch earlier replies and index recent review receipts in History schema 7. Concurrent hook lookups can proceed while the dashboard reads review evidence.
+- Require a fresh decision pilot preview when the supporting procedure evidence changes. Preserve existing analysis charges and completed reviews.
+
 - Keep overlapping work out of decision pilots, verify procedure support before a paid start, explain exclusions and close empty pilots without a questionnaire.
 
 - Isolate invalid decision proposals so unrelated checks survive. Withhold findings with ambiguous counterexamples and withdraw stale evidence after a source or consent change.

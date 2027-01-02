@@ -1,11 +1,13 @@
 """Bounded ticket lookup in the current History edition. No analytics or model calls."""
 
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
 from sqlite3 import Connection, Row
 from urllib.parse import urlencode
 
 from reflect.history.models import TICKET, StaleRevision
 from reflect.telemetry_facts import event_time
+from reflect.utils import _json_dumps
 
 
 def _ticket(text: str) -> str | None:
@@ -25,7 +27,31 @@ def _excerpt(row: Row) -> dict:
     }
 
 
-def _previous(db, root, current, key, request, cutoff):
+def _dialogues(db: Connection, sources: list[Row]):
+    """Read one bounded, ordinal-ordered window per candidate in one statement."""
+    if not sources:
+        return
+    keys = [[s["id"], s["edition"], s["ordinal"]] for s in sources]
+    rows = db.execute(
+        """
+        SELECT c.key, m.ordinal, m.role, m.timestamp, m.indexed_at, m.truncated,
+               substr(m.content,1,801) AS content
+        FROM json_each(?) c CROSS JOIN messages m
+        WHERE m.id IN (
+            SELECT id FROM messages
+            WHERE session_id=json_extract(c.value,'$[0]') AND edition=json_extract(c.value,'$[1]')
+              AND ordinal>json_extract(c.value,'$[2]') AND role IN ('user','assistant')
+            ORDER BY ordinal LIMIT 67
+        )
+        ORDER BY c.key,m.ordinal
+        """,
+        (_json_dumps(keys),),
+    )
+    for index, window in groupby(rows, key=lambda row: row["key"]):
+        yield sources[index], list(window)
+
+
+def _previous(db, root, current, key, request, cutoff, *, first_match):
     # FTS narrows the candidates. Verify the exact key, not just its tokens.
     candidates = db.execute(
         """
@@ -39,21 +65,13 @@ def _previous(db, root, current, key, request, cutoff):
         """,
         (f'"{key}"', root, current, cutoff, cutoff, request["timestamp"]),
     ).fetchall()
+    current_text = request["content"].strip().casefold()
+    sources = [
+        s for s in candidates[:64]
+        if _ticket(s["content"]) == key and s["content"].strip().casefold() != current_text
+    ]
     best = None
-    for source in candidates[:64]:
-        if (
-            _ticket(source["content"]) != key
-            or source["content"].strip().casefold() == request["content"].strip().casefold()
-        ):
-            continue
-        rows = db.execute(
-            """
-            SELECT ordinal,role,timestamp,indexed_at,truncated,substr(content,1,801) content
-            FROM messages WHERE session_id=? AND edition=? AND ordinal>? AND role IN ('user','assistant')
-            ORDER BY ordinal LIMIT 67
-            """,
-            (source["id"], source["edition"], source["ordinal"]),
-        ).fetchall()
+    for source, rows in _dialogues(db, sources):
         stop = next((i for i, r in enumerate(rows) if r["role"] == "user"), len(rows))
         if not 1 <= stop <= 64:
             continue
@@ -68,6 +86,9 @@ def _previous(db, root, current, key, request, cutoff):
             continue
         if best and best["reply"]["timestamp"] >= reply["timestamp"]:
             continue
+        if first_match:
+            # Availability needs no excerpts, follow-ups or latest-answer ranking.
+            return True, len(candidates) > 64
         followups = []
         last = reply["timestamp"]
         for r in rows[stop : stop + 2]:
@@ -111,6 +132,7 @@ def earlier_work(
     *,
     revision: str | None = None,
     ordinal: int | None = None,
+    status_only: bool = False,
 ) -> dict:
     """Read under one SQLite snapshot. All timestamps in History are normalized UTC."""
     result = {
@@ -155,9 +177,13 @@ def earlier_work(
             result["limited"] = True
             break
         seen.add(key)
-        match, limited = _previous(db, workspace, session_id, key, request, cutoff)
+        match, limited = _previous(
+            db, workspace, session_id, key, request, cutoff, first_match=status_only
+        )
         result["limited"] |= limited
         if match:
+            if status_only:
+                return dict(result, status="found")
             result["matches"].append(match)
     if seen:
         result["status"] = "found" if result["matches"] else "no_match"
