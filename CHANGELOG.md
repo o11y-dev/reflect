@@ -156,6 +156,8 @@
 
 ### Fixed
 
+- Keep overlapping work out of decision pilots, verify procedure support before a paid start, explain exclusions and close empty pilots without a questionnaire.
+
 - Isolate invalid decision proposals so unrelated checks survive. Withhold findings with ambiguous counterexamples and withdraw stale evidence after a source or consent change.
 - Keep returned usage on failed Intent runs and prevent another reservation of the same packet after a crash or cache loss.
 

@@ -620,20 +620,21 @@ def seed_decision_sessions(store, root, count, procedure):
             (root,),
         )
         for i in range(count):
+            start = f"2026-01-{i + 1:02d}"
             task, packet, _ = sample(i, correction=i != 2)
             uid, sid = task["unit"], task["session"]
             conn.execute(
                 """INSERT INTO sessions(id,workspace_id,started_at,ended_at,status,created_at,updated_at)
-                          VALUES(?,'w','2026-01-01','2026-01-02','completed','t','t')""",
-                (sid,),
+                          VALUES(?,'w',?,?,'completed','t','t')""",
+                (sid, start, start),
             )
             conn.execute(
                 """INSERT INTO execution_units(id,session_id,source,workspace_id,started_at,ended_at,
-                          status,boundary_json,created_at,updated_at) VALUES(?,?,'test','w','2026-01-01',
-                          '2026-01-02','completed',?,'t','t')""",
+                          status,boundary_json,created_at,updated_at) VALUES(?,?,'test','w',?,?,'completed',?,'t','t')""",
                 (
                     uid,
                     sid,
+                    start, start,
                     json.dumps(
                         {"assessment": {"input_digest": task["evidence"], "boundary": "closed"}}
                     ),
