@@ -28,6 +28,8 @@ Pick up a ticket from an earlier session and see what your agent used in a revie
 
 ### Added
 
+- Validate a local review dataset with `reflect schema validate-dataset`. Check time boundaries, repeated inputs and shared groups, and count unverified examples separately. `reflect schema export --kind decisions` writes the schema only.
+
 - Find earlier ticket exchanges directly in Sessions, `reflect history earlier` and the read-only `reflect_earlier_work` MCP tool. Links bind the workspace, conversation revision and message.
 - Inspect review offers, reported use, observed checks and missing evidence in Sessions and `reflect agents recent`.
 
