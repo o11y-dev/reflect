@@ -1474,6 +1474,16 @@ body:has(.ledger-dialog[open]){overflow:hidden}
 .history-analysis-grid dd{margin:8px 0 0;font-size:17px;overflow-wrap:anywhere}
 .history-analysis-item{padding:10px 0;border-bottom:1px solid var(--glass-border);overflow-wrap:anywhere}
 @media(max-width:600px){.history-controls{gap:10px}.history-controls details{margin-inline-start:0}.history-controls select{max-width:200px}.history-list-row{padding-inline:4px}.history-availability{white-space:normal;max-width:90px}.history-message pre{font-size:12px}}
+
+.history-impact,.history-assist{grid-column:1/-1;padding:12px 15px;background:var(--surface2);border:1px solid var(--glass-border);border-radius:7px;margin:0 0 14px;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.history-assist{border-inline-start:3px solid var(--signal-2)}
+.history-impact summary,.history-assist summary{cursor:pointer}
+.history-impact summary small{color:var(--text-2);margin-inline-start:6px}
+.history-impact a,.history-assist a,.history-assist>strong{color:var(--signal-2)}
+.history-assist p,.history-impact p{margin:7px 0;white-space:pre-wrap}
+.history-assist details{padding-bottom:8px}
+.history-receipts{max-height:340px;overflow:auto}
+.history-earlier{color:var(--text-2);font-size:12px}
 /* ── Chat-style conversation thread ── */
 .chat-thread{display:flex;flex-direction:column;gap:6px;padding:4px 0 2px}
 .chat-turn{
@@ -3659,7 +3669,7 @@ function reportReadResponse(url, options = {}){
   if (isStaticDemo()) return staticReportSource.read(url, options);
   const address = String(url);
   if (address.startsWith('/api/') || address.startsWith(window.location.origin + '/api/')) {
-    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'18'}};
+    options = {...options, headers:{...options.headers, 'X-Reflect-API-Version':'19'}};
   }
   return fetch(url, options);
 }
@@ -3999,7 +4009,7 @@ async function pollPreparationStatus(){
   preparationStatusPollTimer = null;
   try {
     const response = await fetch('/api/status', {
-      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'18'},
+      headers: {Accept: 'application/json', 'X-Reflect-API-Version':'19'},
       cache: 'no-store',
     });
     if (!response.ok) throw new Error('status-unavailable');
@@ -4082,7 +4092,7 @@ async function loadDashboardData(){
       if (isLocalDashboard() && (params.get('tab') || 'sessions') === 'sessions'
           && (!params.has('session') || params.has('history_session'))) {
         const historyScope = params.get('history_workspace') || '';
-        const headers = {Accept:'application/json', 'X-Reflect-API-Version':'18'};
+        const headers = {Accept:'application/json', 'X-Reflect-API-Version':'19'};
         try {
           const readStatus = workspace => fetch('/api/history/status?' + new URLSearchParams({workspace}),
             {headers, cache:'no-store', signal:AbortSignal.timeout(3000)});
@@ -4115,7 +4125,7 @@ async function loadDashboardData(){
         const controller = new AbortController();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'18'}, signal: controller.signal, cache: 'no-store'};
+          const options = {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'19'}, signal: controller.signal, cache: 'no-store'};
           const response = await fetch(reportUrlWithCurrentFilters(), options);
           if (response.ok) return await response.json();
           const pending = response.status === 503 ? await response.json() : null;
@@ -7007,7 +7017,7 @@ class HistoryBrowser {
     const controller = new AbortController();
     this.flights.set(slot, controller);
     const response = await fetch('/api/history/' + resource + (method === 'GET' ? '?' + new URLSearchParams({workspace:this.workspace, ...params}) : ''), {
-      method, headers:{'X-Reflect-API-Version':'18', Accept:'application/json', ...(body ? {'Content-Type':'application/json'} : {})},
+      method, headers:{'X-Reflect-API-Version':'19', Accept:'application/json', ...(body ? {'Content-Type':'application/json'} : {})},
       body:body ? JSON.stringify(body) : null, cache:'no-store', signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
     });
     const data = await response.json();
@@ -7038,6 +7048,15 @@ class HistoryBrowser {
       <details><summary>History settings</summary><form id="history-settings"><label><input name="content" type="checkbox" ${this.status.policy.include_content ? 'checked' : ''}>Index redacted conversation text</label><label><input name="tools" type="checkbox" ${this.status.policy.include_tools ? 'checked' : ''}>Include redacted tool excerpts</label><label>Keep content for <input name="retention" type="number" min="1" max="3650" value="${this.status.policy.retention_days}" style="width:70px"> days</label><p class="history-meta">Content stays on this machine. Turning content off removes its History index.</p><button class="ledger-button" type="submit">Save History settings</button></form></details>`;
     document.getElementById('tab-sessions').prepend(controls);
     this.controls = controls;
+    const recent = document.createElement('details');
+    recent.className = 'history-impact';
+    recent.innerHTML = '<summary>Did Reflect help? <small>Recent reviews in this workspace</small></summary><div aria-live="polite"></div>';
+    controls.after(recent);
+    this.recent = recent;
+    recent.ontoggle = () => {
+      if (recent.open) this.showRecent(recent.lastElementChild);
+      else recent.lastElementChild.replaceChildren();
+    };
     this.mode = controls.querySelector('#history-match');
     this.mode.value = currentParams().get('history_match') || 'lexical';
     this.mode.addEventListener('change', () => {
@@ -7047,6 +7066,8 @@ class HistoryBrowser {
     this.syncSettings();
     controls.querySelector('#history-workspace').addEventListener('change', async event => {
       this.workspace = event.target.value;
+      this.recent.open = false;
+      this.recent.lastElementChild.replaceChildren();
       this.selected = '';
       this.page = null;
       this.rows = []; this.nextOffset = null; this.generation++;
@@ -7284,6 +7305,70 @@ class HistoryBrowser {
     const tabs = ['conversation','summary','execution','changes','evidence'];
     this.detail.innerHTML = `<h2 class="sb-detail-title">${escHtml(this.title(page))}</h2><p class="history-meta">${escHtml(formatAgentLabel(page.agent))} · ${escHtml(page.availability)} · Revision ${escHtml(page.revision.slice(0, 8))}</p>${page.parent_id ? `<button type="button" class="ledger-button" data-history-parent="${escHtml(page.parent_id)}">Parent session</button>` : ''}<div class="history-tabs" role="tablist" aria-label="Session details">${tabs.map(tab => `<button class="ledger-button" type="button" role="tab" aria-selected="${tab === this.pane}" data-history-pane="${tab}">${tab[0].toUpperCase() + tab.slice(1)}</button>`).join('')}</div><section id="history-conversation" ${this.pane !== 'conversation' ? 'hidden' : ''}>${!this.status.policy.include_content ? '<p class="review-warning">Conversation indexing is off for this workspace. Enable redacted content in History settings to read it.</p>' : ''}${(page.messages || []).map(message => `<article class="history-message${Number(currentParams().get('history_ordinal')) === message.ordinal && currentParams().has('history_ordinal') ? ' is-match' : ''}" data-history-ordinal="${message.ordinal}"><header><strong>${escHtml(message.role === 'tool' ? message.tool_name || 'Tool' : message.role)}</strong><span>Message ${message.ordinal}</span><time>${escHtml(message.timestamp || 'Time not captured')}</time></header><pre>${this.highlight(message.content)}</pre>${message.truncated ? '<p class="history-meta">This message was truncated to the retrieval budget.</p>' : ''}</article>`).join('') || '<p class="history-meta">No indexed messages are available in this window.</p>'}<div class="history-paging"><button type="button" class="ledger-button" data-history-previous ${this.pageStarts.length ? '' : 'disabled'}>Previous messages</button><button type="button" class="ledger-button" data-history-next ${page.next_ordinal === null ? 'disabled' : ''}>Next messages</button><span class="history-meta">${page.messages.length} messages in this page</span></div></section><section id="history-analysis" ${this.pane === 'conversation' ? 'hidden' : ''}></section>`;
     if (this.pane !== 'conversation') this.renderAnalysis();
+    if (['conversation', 'summary'].includes(this.pane) && this.status.policy.include_content) {
+      const earlier = document.createElement('div');
+      earlier.className = 'history-earlier';
+      this.detail.querySelector('.history-tabs').after(earlier);
+      this.showEarlier(earlier, page);
+    }
+  }
+  historyLink(id, revision, ordinal) {
+    const params = new URLSearchParams({tab:'sessions', history_workspace:this.workspace, history_session:id});
+    if (revision) params.set('history_revision', revision);
+    if (ordinal !== undefined) params.set('history_ordinal', ordinal);
+    return '?' + escHtml(params.toString());
+  }
+  async showEarlier(panel, page) {
+    try {
+      const result = await this.api('earlier', {session_id:page.session_id, revision:page.revision});
+      if (!panel.isConnected || this.page !== page) return;
+      panel.innerHTML = result.matches.map(m => {
+        const link = ordinal => this.historyLink(m.session_id, m.revision, ordinal);
+        const excerpt = row => escHtml(row.content)+(row.shortened?'…':'');
+        const followups = m.followups.map(row => '<p><a href="'+link(row.ordinal)+'">'+
+          escHtml(row.role)+'</a> · '+excerpt(row)+'</p>').join('');
+        return '<article class="history-assist"><strong>Earlier work · '+escHtml(m.ticket)+'</strong>'+
+          '<span class="history-meta">'+escHtml(formatAgentLabel(m.agent))+' · '+escHtml(m.reply.timestamp)+
+          ' · Historical response, unverified</span><p>'+excerpt(m.reply)+'</p>'+
+          (followups?'<details><summary>Check later messages for corrections</summary>'+followups+'</details>':'')+
+          '<a href="'+link(m.reply.ordinal)+'">Open earlier response</a> · <a href="'+
+          this.historyLink(page.session_id,page.revision,m.request_ordinal)+'">Current request</a></article>';
+      }).join('');
+      if (result.limited) panel.insertAdjacentHTML('beforeend','<small>Partial search. Use History search for older requests.</small>');
+      if (this.pane === 'summary' && !result.matches.length) {
+        const reasons = {no_ticket:'No single ticket key in the retained requests.',no_match:'No matching earlier exchange in the search window.',
+          ineligible_session:'Earlier work needs a complete root conversation.'};
+        panel.textContent = reasons[result.status] || 'Earlier work unavailable.';
+      }
+    } catch (e) {
+      if (panel.isConnected && e.name !== 'AbortError') panel.textContent = 'Earlier work unavailable. Reopen the session to check.';
+    }
+  }
+  async showRecent(panel) {
+    const root = this.workspace;
+    panel.textContent = 'Checking recent review tasks…';
+    try {
+      const data = await this.api('agents/recent');
+      if (root !== this.workspace || !this.recent.open) return;
+      const rows = data.items;
+      const counts = [
+        ['Earlier ticket match', r => r.earlier==='found'], ['Offer linked', r => r.offered],
+        ['Context prepared', r => r.context_prepared], ['Reported used', r => r.disposition==='used'],
+        ['Checks passed', r => r.observed_check==='passed'], ['Checks failed', r => r.observed_check==='failed']
+      ];
+      panel.innerHTML = (rows.length ? '<p>Latest '+rows.length+' linked review tasks · Independent benefit unverified</p>'+
+        '<dl class="history-analysis-grid">'+counts.map(([label,test])=>'<div><dt>'+label+'</dt><dd>'+rows.filter(test).length+'</dd></div>').join('')+
+        '</dl><p class="history-meta">Ticket matches are available history for the session. They do not establish use.</p>'+
+        rows.map(r=>{
+          const label=escHtml(formatAgentLabel(r.agent))+' · task '+escHtml(r.task_run_id.slice(-8));
+          return '<article class="history-analysis-item">'+(r.history_id?'<a href="'+this.historyLink(r.history_id)+'">'+label+'</a>':label+' · History unavailable')+
+            '<p>'+escHtml(r.disposition)+' · '+escHtml(r.gap)+'</p></article>';
+        }).join('') : '<p>No linked review tasks. Check Review Agent enrollment and the selected repository.</p>')+
+        '<small>'+Number(data.unlinked_tasks)+' unlinked tasks · '+Number(data.unclaimed_offers)+' pending offers'+
+        (data.truncated?' · Showing the latest 20 receipts':'')+'</small>';
+    } catch (e) {
+      if (root===this.workspace && this.recent.open && e.name!=='AbortError') panel.textContent='Review data unavailable. Check that the report is ready.';
+    }
   }
   async showBackgroundAgents(panel, sessionId) {
     panel.textContent = 'Checking task receipts…';
@@ -7301,7 +7386,7 @@ class HistoryBrowser {
         const missing=(item.missing_receipts||[]).map(k=>k.replaceAll('_',' ')).join(', ');
         return `<article class="history-analysis-item"><strong>${escHtml(label)}</strong>${citation}
           <p>${item.offered?'Offer linked':'No linked offer'} · ${item.context_prepared?'Context prepared':'No context recorded'}</p>
-          <p>Agent reported · ${escHtml(item.disposition)} · ${escHtml(item.reported_outcome)}</p><p>Observed check · ${escHtml(item.observed_check)}</p><p>Missing evidence · ${escHtml(missing)}</p></article>`;
+          <p>Agent reported · ${escHtml(item.disposition)} · ${escHtml(item.reported_outcome)}</p><p>Observed check · ${escHtml(item.observed_check)}</p><p>${escHtml(item.gap)}</p><small>Missing evidence · ${escHtml(missing)}</small></article>`;
       }).join('') || 'No published Reflect task receipts for this session.';
       if (result.unclaimed_offers) panel.append(' Offers without linked context · '+Number(result.unclaimed_offers)+'. ');
       if (result.truncated) panel.append('Showing the latest 50 tasks.');
@@ -7318,10 +7403,8 @@ class HistoryBrowser {
     if (this.pane === 'summary') {
       const labels = {session_count:'Sessions', tool_call_count:'Tool calls', llm_call_count:'Model calls', input_tokens:'Input tokens', output_tokens:'Output tokens', failure_count:'Failures', estimated_cost_usd:'Estimated cost (USD)'};
       target.innerHTML = '<dl class="history-analysis-grid">' + Object.entries(labels).filter(([key]) => data[key] !== undefined && data[key] !== null).map(([key, label]) => `<div><dt>${label}</dt><dd>${escHtml(String(data[key]))}</dd></div>`).join('') + '</dl>';
-      target.insertAdjacentHTML('beforeend', '<details><summary>Reflect Agents</summary><div class="history-meta"></div></details>');
-      const details = target.querySelector('details');
-      const sessionId = this.page.canonical_session_id;
-      details.ontoggle = () => {if (details.open) this.showBackgroundAgents(details.lastElementChild, sessionId);};
+      target.insertAdjacentHTML('afterbegin', '<section class="history-assist"><strong>Did Reflect help?</strong><span class="history-meta">Independent benefit unverified</span><div class="history-receipts"></div></section>');
+      this.showBackgroundAgents(target.querySelector('.history-receipts'), this.page.canonical_session_id);
     } else {
       const rows = this.pane === 'execution' ? data.invocations || [] : this.pane === 'changes' ? data.items || [] : data.events || [];
       target.innerHTML = rows.map(row => `<div class="history-analysis-item"><strong>${escHtml(row.tool_name || row.operation || row.type || 'Captured evidence')}</strong><span class="history-meta">${escHtml(row.path || row.status || row.state || '')}</span>${row.content || row.input || row.result ? `<p class="history-search-preview">${escHtml(String(row.content || row.input || row.result).slice(0, 2000))}</p>` : ''}</div>`).join('') || '<p class="history-meta">No captured evidence in this section.</p>';
@@ -7376,6 +7459,8 @@ class HistoryBrowser {
     if (this.settingsScope?.workspace !== workspace || this.settingsScope?.epoch !== status.policy.epoch) this.syncSettings();
     this.renderStatus();
     if (previous !== this.status.policy.epoch) {
+      this.recent.open = false;
+      this.recent.lastElementChild.replaceChildren();
       this.page = null;
       this.flights.get('detail')?.abort();
       this.detail.innerHTML = '';
@@ -12569,7 +12654,7 @@ function initGraphs() {
     try {
       const url = new URL('/api/explore/graph', window.location.href);
       url.searchParams.set('session', selectedSession);
-      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'18'}});
+      const response = await fetch(url.toString(), {headers: {Accept: 'application/json', 'X-Reflect-API-Version':'19'}});
       if (!response.ok) throw new Error('workspace-graph-fetch-failed');
       const payload = await response.json();
       if (disposed || requestId !== workspaceRequest) return;

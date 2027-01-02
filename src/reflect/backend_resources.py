@@ -224,6 +224,11 @@ def install_product_resources(app, runner):
         result['agents']['intent'] = Enrichment(runner.db_path).intent_status(root)
         return result
 
+    @app.get('/api/history/agents/recent')
+    def recent_review_tasks(workspace: str):
+        with application.read() as service:
+            return resources.background_agents.recent(service.conn, workspace)
+
     @app.get('/api/history/agents/session')
     def session_background_agents(session_id: str, workspace: str):
         with application.read() as service:

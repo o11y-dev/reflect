@@ -7,6 +7,7 @@ current, and measure whether using it helps the next task.
 | Your question | Start here | Check before acting |
 |---|---|---|
 | Where did we discuss or fix this? | Sessions and workspace History search | Open the source citation and read later corrections. |
+| What did the agent use in a review? | Sessions → Did Reflect help? | Follow a task to its source, reported use and observed check. |
 | Where is this implementation now? | Explore → Context & system → Memory | Check the repository, source lineage and current file hash. |
 | How did we handle this procedure? | Skills and Workflows | Inspect the exact version, prerequisites, evidence and review state. |
 | Does this procedure save useful work? | Impact | Check independent outcomes and comparable time/cost, including setup. |
@@ -27,6 +28,10 @@ days and tool excerpts remain excluded. In Sessions, select the workspace, open
 the result and follow its source citation. Read later messages before treating a
 proposal as an accepted decision or a successful fix. The read-only History MCP
 tools expose the same workspace-scoped records; see [History](history.md).
+
+For a conversation that names a ticket, open [Earlier work](history.md#continue-work-on-a-ticket)
+to see a prior answer from another session. This works independently of Review
+Agent enrollment.
 
 To revoke the indexed content:
 
@@ -253,8 +258,37 @@ since enrollment. Check hook support for the installed
 [Claude Code](https://code.claude.com/docs/en/hooks) or
 [Cursor](https://cursor.com/docs/agent/hooks) version.
 
-Open **Sessions → Summary → Reflect Agents**, run
-`reflect agents session "$CANONICAL_SESSION_ID"` or call `reflect_agents`
-after publication. An offer means the backend prepared a response. Only a
-reported disposition identifies use. An observed check belongs to the linked
-execution unit and cannot establish that the guidance caused success or saved time.
+## Did Reflect help?
+
+Open **Sessions** in workspace History and expand **Did Reflect help?**.
+Reflect looks at the latest 20 Review Agent receipts for that workspace.
+Follow a linked conversation and open **Summary** to inspect the task,
+source decision and any missing evidence. The list counts pending offers
+from the past day and tasks without a matching publication separately.
+
+From the repository root, use the first two commands for workspace coverage.
+The third takes the published session ID, which can differ from a History ID.
+
+```sh
+reflect agents status
+reflect agents recent
+reflect agents session "$CANONICAL_SESSION_ID"
+```
+
+| Evidence | What it establishes |
+|---|---|
+| Earlier ticket match | The conversation has an earlier exchange available. The agent may never have read it. |
+| Offer linked | A hook offer is linked to this task and worker. A direct MCP request can skip the offer. |
+| Context prepared | Reflect recorded the context request. Check that the cited decision is still available. |
+| Reported used | The agent said it used the decision. Open the citation to see what it received. |
+| Observed check | A linked execution recorded a pass or failure. A missing check leaves the outcome unknown. |
+
+For example, if the agent reported using a rollback check and tests passed,
+inspect whether those tests covered rollback. The pass alone cannot show
+whether guidance changed the result or saved time. Use [Impact](../README.md#workflow-and-impact-lifecycle)
+for comparisons across tasks.
+
+API clients can read `GET /api/history/agents/recent` with `workspace`, or
+`GET /api/history/agents/session` with `workspace` and `session_id`. The
+read-only MCP tool `reflect_agents` exposes the session view. Both views
+require published analytics. History lookup works while analytics is unavailable.

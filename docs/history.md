@@ -12,6 +12,47 @@ When the launch directory has no sessions and exactly one workspace has content
 enabled, opening Sessions without a workspace or query selects that workspace.
 Explicit workspace links and existing session links retain their scope.
 
+## Continue work on a ticket
+
+Suppose a previous conversation started with “Investigate OPS-42” and you
+now ask “Can we finish OPS-42?” in another session. Open the newer
+conversation in **Sessions**. **Earlier work** shows a previous answer
+from the same workspace. Select **Check later messages for corrections**
+when available, then **Open earlier response** to read the original exchange.
+Only a retained reply that predates the new request qualifies. A ticket match
+does not establish that the answer is correct or that the agent used it.
+
+From the repository root, copy the newer conversation's `session_id` and
+`revision` from the first command. The last command targets one user message.
+
+```sh
+reflect history sessions --period week
+reflect history earlier SESSION_ID --revision REVISION
+reflect history earlier SESSION_ID --ordinal 12 --revision REVISION
+```
+
+Pass `--workspace /path/to/repository` to each command if you run it elsewhere.
+On explicit request, the read-only MCP tool `reflect_earlier_work` accepts the
+same inputs. The lookup itself uses no model. A calling agent can send
+returned excerpts to its model. For local-only work, use the CLI.
+
+The lookup considers the latest 256 retained user requests, up to six different
+unambiguous uppercase ticket keys and 64 prior candidates per key. It shows up
+to three matches. Each includes a cited answer and up to two later messages
+before the new request. Check the source for the full discussion. An exact
+copy of the same request, child sessions and untimed exchanges do not qualify.
+
+| Result | What to do |
+|---|---|
+| `found` | Read the cited reply and later discussion. A shortened preview shows at most 800 characters. |
+| `no_ticket` | Check that the user message names one distinct ticket, such as `OPS-42`. For free text, use `reflect history search`. |
+| `no_match` | The lookup found a ticket without a qualifying earlier exchange. Try a broader History search. |
+| `metadata_only` or `ineligible_session` | Check workspace consent and choose a native root conversation. |
+| Stale revision | Reload the conversation and use the new revision before relying on message positions. |
+
+When `limited` is true, only part of the history was searched. Target an
+older request by ordinal or search the workspace directly.
+
 ## Start with one workspace
 
 ```sh
@@ -127,9 +168,10 @@ telemetry-only reports and illustrative samples retain their reader.
 ## Agent access
 
 The read-only MCP tools are `reflect_history_status`, `reflect_search`,
-`reflect_messages` and `reflect_history`. Lookups do not start a task, schedule
-analytics or invoke a model. The API is `/api/history/status`, `/sessions`,
-`/search`, `/messages`, `/link` and `/context`, with explicit POST `/configure` and `/sync`.
+`reflect_messages`, `reflect_history` and `reflect_earlier_work`. Lookups do
+not start a task, schedule analytics or invoke a model. Under `/api/history`,
+GET routes include `/status`, `/sessions`, `/search`, `/messages`, `/earlier`,
+`/link` and `/context`. Configuration and sync use POST `/configure` and `/sync`.
 All routes use the authenticated local backend and `Cache-Control: no-store`.
 
 `reflect_search` defaults to `mode="lexical", match_mode="any_terms"`: any query word can match, with lexical
@@ -170,5 +212,5 @@ The [OpenTelemetry native audit](otel-history-evaluation.md) verifies exact sour
 retrieval and reported use with passing independent checks. It does not establish
 engineering savings; its earlier negative and incomplete comparisons remain recorded.
 
-Backend API 15 updates the bundled UI, CLI and MCP together. Restart an older
-daemon after upgrading.
+The dashboard, CLI and MCP share backend API 19. After upgrading, restart
+any older backend, reload the browser and reconnect existing MCP clients.

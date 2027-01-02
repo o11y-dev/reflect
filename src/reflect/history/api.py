@@ -93,6 +93,17 @@ def install_history(app, runner, *, project_root: Path | None = None):
         # Reconcile independent analytics without rereading the visible conversation.
         return {'canonical_session_id': service.canonical_session(scope(workspace), session_id)}
 
+    @app.get("/api/history/earlier")
+    def earlier(session_id: str, workspace: str = "", revision: str | None = None, ordinal: int | None = None):
+        from reflect.history.earlier import earlier_work
+
+        try:
+            with service.store.open() as db:
+                db.execute("BEGIN")
+                return earlier_work(db, str(Path(scope(workspace)).expanduser().resolve()), session_id, revision=revision, ordinal=ordinal)
+        except KeyError as exc:
+            raise HTTPException(404, "History session not found in selected workspace") from exc
+
     @app.get("/api/history/context")
     def context(query: str, workspace: str = "", max_bytes: int = 64 * 1024):
         return service.context(scope(workspace), query, max_bytes=max_bytes)
