@@ -5,6 +5,10 @@ describes the facts accepted at normalization boundaries and the guarantees of
 the canonical SQLite model. Capture configuration belongs to agents, hooks, and
 collectors; interpretation belongs here.
 
+For an offline review benchmark, see the separate [review dataset contract](review-dataset.md).
+Its examples have distinct decision inputs and later verification. Telemetry
+capture and History consent grant no permission to train on a workspace.
+
 ## Ownership and data flow
 
 ```text

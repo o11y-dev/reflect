@@ -794,12 +794,14 @@ Before a release:
 ```bash
 poetry run ruff check .
 poetry run pytest -q --no-cov
-poetry run python scripts/release_workflow.py release-notes 0.9.7
+poetry run python scripts/release_workflow.py release-notes 0.9.8
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture, development, and review
 conventions, and [the analysis schema](docs/ai-observability-schema.md) for
-canonical telemetry fields.
+canonical telemetry fields. The [review dataset guide](docs/review-dataset.md)
+walks through an offline evaluation with synthetic data. Its validator reads
+only the file you supply and reports counts by split and check outcome.
 
 ## License
 

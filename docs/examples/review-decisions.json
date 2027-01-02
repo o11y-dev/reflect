@@ -1,0 +1,57 @@
+{
+  "version": "review-checks/v1",
+  "as_of": "2026-04-01T00:00:00Z",
+  "validation_start": "2026-02-01T00:00:00Z",
+  "test_start": "2026-03-01T00:00:00Z",
+  "examples": [
+    {
+      "id": "ex-01", "group_id": "group-01", "change_id": "change-01",
+      "split": "train", "decision_at": "2026-01-10T10:00:00Z",
+      "input": {
+        "available_at": "2026-01-10T09:59:00Z",
+        "request": "Does this change preserve a zero retry limit?",
+        "context": "Zero disables retries. The new fallback replaces any falsy limit with three."
+      },
+      "verification": {
+        "receipt_id": "proof-01", "checked_at": "2026-01-10T10:15:00Z",
+        "base": "pass", "candidate": "fail"
+      }
+    },
+    {
+      "id": "ex-02", "group_id": "group-02", "change_id": "change-02",
+      "split": "validation", "decision_at": "2026-02-10T10:00:00Z",
+      "input": {
+        "available_at": "2026-02-10T09:54:00Z",
+        "request": "Will the old timeout setting still be accepted?",
+        "context": "The parser reads the new key first and falls back to the old key when absent."
+      },
+      "verification": {
+        "receipt_id": "proof-02", "checked_at": "2026-02-10T10:20:00Z",
+        "base": "pass", "candidate": "pass"
+      }
+    },
+    {
+      "id": "ex-03", "group_id": "group-03", "change_id": "change-03",
+      "split": "test", "decision_at": "2026-03-12T10:00:00Z",
+      "input": {
+        "available_at": "2026-03-11T09:30:00Z",
+        "request": "Does the new scheduler preserve the daily reset?",
+        "context": "The scheduler now reads the reset time from a configuration file."
+      },
+      "verification": null
+    },
+    {
+      "id": "ex-04", "group_id": "group-04", "change_id": "change-04",
+      "split": "test", "decision_at": "2026-03-14T10:00:00Z",
+      "input": {
+        "available_at": "2026-03-14T09:58:00Z",
+        "request": "Will an empty page terminate the pagination loop?",
+        "context": "The exit condition changed from an empty page to a null page. This API returns an empty list at the end."
+      },
+      "verification": {
+        "receipt_id": "proof-04", "checked_at": "2026-03-14T10:21:00Z",
+        "base": "pass", "candidate": "fail"
+      }
+    }
+  ]
+}
