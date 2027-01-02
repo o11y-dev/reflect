@@ -345,6 +345,29 @@ def validate_observations(raw, bindings: dict[int | None, list[BoundEvent]]) -> 
     return batch
 
 
+def _exclusion(task):
+    if not task.get("root_session"):
+        return "missing_root"
+    if not task.get("evidence"):
+        return "missing_revision"
+    workspace = task.get("workspace")
+    if (
+        not workspace
+        or not task.get("repo")
+        or task.get("session_workspace", workspace) != workspace
+    ):
+        return "missing_or_mixed_scope"
+    if task.get("retry") or task.get("replay"):
+        return "retry_or_replay"
+    if task.get("unresolved"):
+        return "unresolved"
+    if task["family"] in {"mixed", "unknown"}:
+        return "mixed_or_unknown_family"
+    if not task.get("signature"):
+        return task.get("procedure_gap") or "missing_procedure"
+    return None
+
+
 def discover(tasks, *, validation=None):
     """Group exact scopes first. Never add support across distinct requirements."""
     coverage = Counter(
@@ -370,21 +393,14 @@ def discover(tasks, *, validation=None):
     groups = defaultdict(dict)
     seen = {}
     conflicts = set()
+    exclusions = Counter()
+    group_gaps = Counter()
     dependencies = defaultdict(set)
     for t in sorted(tasks, key=lambda x: (x.get("started", ""), x["unit"])):
         root = t.get("root_session")
-        if (
-            not root
-            or not t.get("evidence")
-            or not t.get("workspace")
-            or not t.get("repo")
-            or t.get("session_workspace", t["workspace"]) != t["workspace"]
-            or not t.get("signature")
-            or t["family"] in {"mixed", "unknown"}
-            or t.get("retry")
-            or t.get("replay")
-            or t.get("unresolved")
-        ):
+        gap = _exclusion(t)
+        if gap:
+            exclusions[gap] += 1
             coverage["excluded"] += 1
             continue
         observations = [o for s in t["segments"] for o in s.get("observations", [])]
@@ -424,6 +440,13 @@ def discover(tasks, *, validation=None):
         count = sum(bool(r["alternative"]) for r in rows)
         options = {normalize(r[k]) for r in rows for k in ("selected", "alternative") if r[k]}
         if len(rows) < 3 or count < 2 or len(options) < 2:
+            group_gaps[
+                "too_few_roots"
+                if len(rows) < 3
+                else "too_few_corrections"
+                if count < 2
+                else "too_few_choices"
+            ] += 1
             coverage["insufficient_groups"] += 1
             continue
         affected = fingerprint([*key[0][:2], *key[0][3:], key[2]])
@@ -436,6 +459,7 @@ def discover(tasks, *, validation=None):
             )
             for scope in unresolved
         ):
+            group_gaps["conflicting_evidence" if key in conflicts else "unresolved_evidence"] += 1
             coverage["withheld_groups"] += 1
             continue
         identity = fingerprint(key)
@@ -473,6 +497,8 @@ def discover(tasks, *, validation=None):
         "decision_suggestions": cards[:20],
         "decision_coverage": {
             **coverage,
+            "execution_exclusions": dict(exclusions),
+            "group_exclusions": dict(group_gaps),
             "examined_unit": "executions",
             "rejection_reasons": dict(sorted(reasons.items())),
         },

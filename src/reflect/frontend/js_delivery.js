@@ -38,6 +38,26 @@
       ' '+citation(row.session,s,root)+'</p>').join('')).join('')+
       (card.omitted?'<p>'+Number(card.omitted)+' more roots omitted</p>':'')+'</details></article>';
   }
+  function exclusions(c){
+    return [['Procedure evidence',c.procedure_exclusions],['Excluded executions',c.execution_exclusions],
+      ['Groups without a suggestion',c.group_exclusions]].map(([label,counts])=>{
+        const entries=Object.entries(counts||{}).map(([k,n])=>Number(n)+' '+escHtml(k.replaceAll('_',' ')));
+        return entries.length?'<p>'+label+' · '+entries.join(' · ')+'</p>':'';
+      }).join('');
+  }
+  function previewResult(job){
+    const c=job.coverage||{};
+    const panel=field('preview');
+    panel.innerHTML='<strong>'+escHtml(job.reason||(job.paused?'Pilot paused.':'Ready for input review.'))+'</strong>'+
+      '<p>'+Number(c.eligible_roots||0)+' eligible conversations · '+Number(c.overlap||0)+' overlapping conversations excluded · No model calls</p>'+
+      (c.max_procedure_roots!==undefined?'<p>Largest shared procedure · '+Number(c.max_procedure_roots)+' of 8 discovery conversations</p>':'')+exclusions(c);
+    if(job.packet){
+      const packet=document.createElement('pre');
+      packet.style.whiteSpace='pre-wrap';
+      packet.textContent=JSON.stringify({agent:job.agent,model:job.model,instructions:job.instructions,omissions:job.omissions,packet:job.packet},null,2);
+      panel.append(packet);
+    }
+  }
   function coverageLine(c){
     const counts=['accepted','rejected','unresolved'].map(k=>Number(c[k]||0)+' '+k).join(' · ');
     const reasons=Object.entries(c.rejection_reasons||{}).map(([k,n])=>Number(n)+' '+escHtml(k.replaceAll('_',' ')));
@@ -46,7 +66,7 @@
     return '<p><small>'+Number(c.examined||0)+' '+(c.examined_unit==='conversations'?'conversations':'executions')+' examined · '+
       Number(c.proposed||0)+' proposals · '+counts+' · '+Number(c.published||0)+' checks shown · '+Number(c.omitted||0)+' evidence rows omitted</small></p>'+
       (reasons.length?'<p>Rejected proposals · '+reasons.join(' · ')+'</p>':'')+
-      (gaps.length?'<p>Coverage limits · '+gaps.join(' · ')+'</p>':'');
+      exclusions(c)+(gaps.length?'<p>Coverage limits · '+gaps.join(' · ')+'</p>':'');
   }
   function inbox(result){
     const cards=result.decision_suggestions||[], coverage=result.decision_coverage||{};
@@ -70,6 +90,15 @@
     const panel=field('review');
     const ask={unaided:'Record initial checks and constraints before viewing suggestions.',assisted:'Verify each pattern. Record additional checks or why it does not apply.',compare:'Compare with later turns. Record actual corrections, valid alternatives, misses, false alarms and abstentions.'};
     panel.innerHTML='<h4>'+escHtml(ask[data.stage]||data.stage||'Preview the pilot first')+'</h4>';
+    if(data.stage==='inconclusive'){
+      panel.textContent=data.reason;
+      return;
+    }
+    if(data.abstained){
+      panel.innerHTML='<h4>No supported check. Review closed.</h4>'+coverageLine(data.decision_coverage)+
+        '<p>No answers required. The comparison remains inconclusive.</p>';
+      return;
+    }
     if(!data.validation){
       if(['failed','interrupted','reserved'].includes(data.stage))panel.insertAdjacentHTML('beforeend','<p>One launch reserved. No retry. '+escHtml(JSON.stringify(data))+'</p>');
       return;
@@ -164,7 +193,10 @@
         let job=await ledgerRequest('/api/enrichment/'+action,{method:'POST',body:{project_root,period:field('period').value,pilot,family,preview_id:pilot&&action==='analyze'?frozen.preview_id:undefined}});
         if(pilot && action==='preview' && project_root===field('root').value.trim())frozen={...job,root:project_root};
         if(project_root!==field('root').value.trim())return;
-        if(action==='preview') field('preview').textContent=JSON.stringify(job,null,2);
+        if(action==='preview'){
+          if(pilot)previewResult(job);
+          else field('preview').textContent=JSON.stringify(job,null,2);
+        }
         while(['queued','running'].includes(job.state)){
           field('status').textContent=job.progress?.stage||job.state;
           await new Promise(resolve=>setTimeout(resolve,1500));

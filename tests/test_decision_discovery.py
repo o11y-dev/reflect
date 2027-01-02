@@ -171,7 +171,7 @@ def pilot(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(ia, "units", lambda *args: iter(items))
     monkeypatch.setattr(dp, "lineage", lambda conn, item: item["session"])
-    monkeypatch.setattr(dp, "signatures", lambda conn, ids: dict.fromkeys(ids, "sig"))
+    monkeypatch.setattr(dp, "signatures", lambda conn, ids, reasons=None: dict.fromkeys(ids, "sig"))
 
     def windows(conn, t, native):
         i = int(t["unit"][1:])
@@ -189,7 +189,7 @@ def test_sealed_and_once(pilot, monkeypatch):
 
     def invoke(policy, packet, **kwargs):
         calls.append(packet)
-        return dp.Proposals(observations=[]), {"input_tokens": 55}
+        return dp.Proposals(observations=[pilot_claim(i) for i in range(3)]), {"input_tokens": 55}
 
     monkeypatch.setattr(ia, "invoke", invoke)
     preview = run.preview()
@@ -349,7 +349,11 @@ def test_frozen_result_survives_new_unrelated_session(pilot, monkeypatch):
     monkeypatch.setattr(ia, "invoke", lambda *args, **kwargs: (dp.Proposals(observations=[]), {}))
     run.analyze(run.preview()["preview_id"])
     items.append(dict(items[-1], unit="u13", session="s13", started="2026-01-14", evidence="e13"))
-    assert run.review()["stage"] == "unaided"
+    report = run.review()
+    assert report["stage"] == "complete" and report["abstained"]
+    assert not report["validation"]
+    with pytest.raises(ValueError):
+        run.review("unaided", ["skip"] * 4)
 
 
 @pytest.mark.parametrize(
@@ -650,7 +654,7 @@ def test_fresh_pilot_retains_previous_seal_without_resampling(pilot, monkeypatch
         run._save(db, state)
     assert not ia.unsealed(run.store, run.root, None, items)
     monkeypatch.setattr(ia, "invoke", lambda *a, **kw: (dp.Proposals(observations=[]), {}))
-    assert run.analyze(token)["stage"] == "unaided"
+    assert run.analyze(token)["stage"] == "complete"
 
 
 @pytest.mark.parametrize(
@@ -1011,7 +1015,7 @@ def test_duplicate_pilot_launch_is_reserved_once(pilot, monkeypatch):
                 run.analyze(token)
         finally:
             resume.set()
-        assert future.result()["stage"] == "unaided"
+        assert future.result()["stage"] == "complete"
     assert run.store.read(run.root, "intent")["calls_today"] == 1
 
 
@@ -1164,6 +1168,7 @@ def test_nine_supported_but_unrelated_proposals_do_not_make_a_finding(pilot):
     assert counts["examined_unit"] == "conversations" and counts["examined"] == 8
     assert counts["proposed"] == counts["accepted"] == counts["insufficient_groups"] == 9
     assert counts["published"] == 0 and not report["decision_suggestions"]
+    assert counts["group_exclusions"] == {"too_few_roots": 9}
 
 
 def test_unknown_scope_does_not_suppress_other_repository():
@@ -1205,7 +1210,10 @@ def test_revoked_pilot_source_erases_private_copy_without_reopening(pilot, monke
     monkeypatch.setattr(
         ia,
         "invoke",
-        lambda *a, **k: (dp.Proposals(observations=[pilot_claim(0)]), {"input_tokens": 18}),
+        lambda *a, **k: (
+            dp.Proposals(observations=[pilot_claim(i) for i in range(3)]),
+            {"input_tokens": 18},
+        ),
     )
     run.analyze(run.preview()["preview_id"])
     run.review("unaided", ["private review"] * 4)
@@ -1281,3 +1289,71 @@ def test_packet_identity_includes_direct_parent_and_repository():
         return ia.packet_key(packet, dict(task, **changes), "gen", "root")[0]
 
     assert len({key(), key(parent_session="new"), key(repo="new"), key(workspace="new")}) == 4
+
+
+def test_pilot_excludes_overlap_before_cut_and_honors_children(pilot, monkeypatch):
+    from reflect import decision_pilot as dp
+
+    run, items = pilot
+    items.append(
+        dict(items[8], unit="u13", session="child", evidence="child", ended=items[9]["started"])
+    )
+    monkeypatch.setattr(
+        dp, "lineage", lambda _, t: "s8" if t["session"] == "child" else t["session"]
+    )
+    preview = run.preview()
+    assert preview["coverage"]["overlap"] == 1
+    assert "module 0" in str(preview["packet"]) and "module 8" not in str(preview["packet"])
+    assert run.store.read(run.root, dp.KIND)["roots"][-4:] == ["s9", "s10", "s11", "s12"]
+    items[0]["ended"] = items[10]["started"]
+    blocked = run.preview()
+    assert "preview_id" not in blocked and "packet" not in blocked
+    assert blocked["coverage"]["shortfall"] == 1
+    with pytest.raises(ValueError):
+        run.analyze(preview["preview_id"])
+    assert run.store.read(run.root, "intent")["calls_today"] == 0
+
+
+def test_pilot_procedure_check_before_budget(pilot, monkeypatch):
+    from reflect import decision_pilot as dp
+
+    run, items = pilot
+    token = run.preview()["preview_id"]
+    monkeypatch.setattr(ia, "invoke", lambda *a, **kw: pytest.fail("unnecessary invocation"))
+    monkeypatch.setattr(dp, "signatures", lambda conn, ids, reasons: {uid: uid for uid in ids})
+    with pytest.raises(ValueError):
+        run.analyze(token)
+    blocked = run.preview()
+    assert "packet" not in blocked and "preview_id" not in blocked
+    assert blocked["coverage"]["max_procedure_roots"] == 1
+    assert run.store.read(run.root, "intent")["calls_today"] == 0
+
+
+@pytest.mark.parametrize(
+    "signals, ops, expected",
+    [
+        ([], [], "missing_signals"),
+        ([False] * 81, [], "signal_limit"),
+        ([True], [], "parallel_steps"),
+        ([False], [], "no_recognized_operation"),
+        ([False], [{"target": "unknown"}], "unknown_target"),
+    ],
+)
+def test_explain_missing_procedure(signals, ops, expected):
+    from types import SimpleNamespace
+
+    assert ia.procedure_gap([SimpleNamespace(parallel=s) for s in signals], ops, None) == expected
+
+
+def test_procedure_changed_even_when_new_procedure_still_matches(pilot, monkeypatch):
+    from reflect import decision_pilot as dp
+
+    run, _ = pilot
+    preview = run.preview()
+    monkeypatch.setattr(
+        dp, "signatures", lambda conn, ids, reasons: dict.fromkeys(ids, "different")
+    )
+    monkeypatch.setattr(ia, "invoke", lambda *a, **kw: pytest.fail("changed procedure invoked"))
+    with pytest.raises(ValueError):
+        run.analyze(preview["preview_id"])
+    assert run.store.read(run.root, "intent")["calls_today"] == 0

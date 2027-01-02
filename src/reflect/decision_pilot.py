@@ -21,6 +21,7 @@ from reflect.decision_discovery import (
     validate_observations,
 )
 from reflect.improvements.procedures import (
+    SIGNAL_LIMIT,
     ProcedureEvidenceRepository,
     independent_session,
     procedure_operations,
@@ -59,14 +60,39 @@ def lineage(conn, item):
         return root
 
 
-def signatures(conn, ids):
+def signatures(conn, ids, reasons=None):
     signals = WorkflowEvidenceRepository(conn).signals_for_execution_units(
-        ids, limit_per_execution=81
+        ids, limit_per_execution=SIGNAL_LIMIT + 1
     )
-    comparable = [
-        uid for uid in ids if ia.comparable_procedure(procedure_operations(signals.get(uid, [])))
-    ]
-    return ProcedureEvidenceRepository(conn).signatures(comparable, signals)
+    candidates = ProcedureEvidenceRepository(conn).signatures(ids, signals)
+    for uid in ids:
+        rows = signals.get(uid, [])
+        reason = ia.procedure_gap(rows, procedure_operations(rows), candidates.get(uid))
+        if reason:
+            candidates.pop(uid, None)
+            if reasons is not None:
+                reasons[uid] = reason
+    return candidates
+
+
+def procedure_coverage(conn, packet, bindings):
+    # Only a user event still visible in the packet can anchor a proposal.
+    roots = {
+        item["unit"]: item["root_session"]
+        for events, refs in zip(packet, bindings, strict=True)
+        for event, (item, _) in zip(events, refs, strict=True)
+        if event[1] == "user"
+    }
+    reasons = {}
+    sigs = signatures(conn, sorted(roots), reasons)
+    support = defaultdict(set)
+    for uid, sig in sigs.items():
+        support[sig].add(roots[uid])
+    return {
+        "max_procedure_roots": max(map(len, support.values()), default=0),
+        "procedure_exclusions": dict(Counter(reasons.values())),
+        "request_units": len(roots),
+    }, ia.digest([sigs, reasons])
 
 
 def review_family(text):
@@ -146,7 +172,7 @@ def sample(conn, root, period, frozen=None, *, family=None, native=False, db_pat
             counts["replay_or_retry"] += 1
             continue
         parent = lineage(conn, t)
-        if frozen and parent not in frozen:
+        if frozen is not None and parent not in frozen:
             continue
         if not parent:
             counts["unresolved"] += 1
@@ -160,7 +186,15 @@ def sample(conn, root, period, frozen=None, *, family=None, native=False, db_pat
         if len({(t["workspace"], t["repo"]) for t in group}) != 1:
             counts["mixed_scope"] += 1
             continue
-        group.sort(key=lambda t: (t["started"], t["unit"]))
+        if any(
+            not ia.event_time(t["started"])
+            or not ia.event_time(t["ended"])
+            or ia.event_time(t["ended"]) < ia.event_time(t["started"])
+            for t in group
+        ):
+            counts["invalid_time"] += 1
+            continue
+        group.sort(key=lambda t: (ia.event_time(t["started"]), t["unit"]))
         if not any(t["session"] == parent for t in group):
             counts["missing_parent"] += 1
             continue
@@ -200,7 +234,17 @@ def sample(conn, root, period, frozen=None, *, family=None, native=False, db_pat
             by_scope[group[0]["workspace"], group[0]["repo"]].append(group)
     eligible = by_scope[min(by_scope, key=lambda k: (-len(by_scope[k]), k))] if by_scope else []
     counts["eligible_roots"] = len(eligible)
-    return eligible[-12:], dict(counts)
+    held = eligible[-4:]
+    earlier = eligible[:-4]
+    if earlier:
+        cutoff = ia.event_time(held[0][0]["started"])
+        earlier = [g for g in earlier if all(ia.event_time(t["ended"]) < cutoff for t in g)]
+    counts["overlap"] = max(0, len(eligible) - len(held) - len(earlier))
+    # Frozen scopes must never be refilled. The caller rejects an overlapping
+    # launch, while old review records retain their original evidence.
+    chosen = eligible if frozen is not None else earlier[-8:] + held
+    counts["shortfall"] = 12 - len(chosen)
+    return chosen, dict(counts)
 
 
 def packet_for(conn, groups, native, opening=False):
@@ -286,11 +330,19 @@ def score(conn, proposals, packet, bindings, *, batch=None):
         batch = validate_observations(proposals.observations, bind_packet(packet, bindings))
     tasks = {}
     ids = sorted({item["unit"] for item, _, _ in batch.accepted})
-    sigs = signatures(conn, ids)
+    reasons = {}
+    sigs = signatures(conn, ids, reasons)
     for item, family, claim in batch.accepted:
         uid = item["unit"]
         task = tasks.setdefault(
-            uid, dict(item, family=family, signature=sigs.get(uid), segments=[])
+            uid,
+            dict(
+                item,
+                family=family,
+                signature=sigs.get(uid),
+                procedure_gap=reasons.get(uid),
+                segments=[],
+            ),
         )
         if task["family"] != family:
             task["family"] = "mixed"
@@ -322,7 +374,7 @@ class Pilot:
             (self.root, KIND, ia.now(), json.dumps(state)),
         )
 
-    def _prepare(self, conn, period, policy, enabled, frozen=None, family=None):
+    def _prepare(self, conn, period, policy, enabled, frozen=None, family=None, *, reviewing=False):
         groups, coverage = sample(
             conn,
             self.root,
@@ -332,16 +384,27 @@ class Pilot:
             native=policy.native,
             db_path=self.store.db_path,
         )
-        if len(groups) < 12:
+        if len(groups) != 12 or (coverage["overlap"] and frozen is not None and not reviewing):
             return (
                 {
                     "coverage": coverage,
-                    "reason": "Fewer than 12 eligible independent conversations",
+                    "reason": f"Need {coverage['shortfall']} more independent conversations for a non-overlapping split.",
                 },
                 [],
                 [],
             )
         packet, bindings, omissions = packet_for(conn, groups[:8], policy.native)
+        readiness, procedure_seal = procedure_coverage(conn, packet, bindings)
+        coverage.update(readiness)
+        if not reviewing and (
+            omissions.get("empty_conversations") or readiness["max_procedure_roots"] < 3
+        ):
+            reason = (
+                "Some conversations have no retained evidence."
+                if omissions.get("empty_conversations")
+                else "No procedure is shared by three independent conversations."
+            )
+            return {"coverage": coverage, "reason": reason}, [], []
         # Hash omitted source rows and holdouts locally, without adding them to discovery.
         unseen = [group[6:-6] for group in groups[:8] if len(group) > 12] + groups[8:]
         revisions = [
@@ -367,6 +430,7 @@ class Pilot:
                 "family": family,
                 "preview_id": token,
                 "source_seal": seal,
+                "procedure_seal": procedure_seal,
                 "agent": policy.agent,
                 "model": policy.model,
                 "packet": packet,
@@ -400,6 +464,7 @@ class Pilot:
                     "period": period,
                     "preview_id": preview["preview_id"],
                     "source_seal": preview.pop("source_seal"),
+                    "procedure_seal": preview.pop("procedure_seal"),
                     "roots": [g[0]["root_session"] for g in groups],
                     "preparation_seconds": preview["preparation_seconds"],
                 },
@@ -409,10 +474,21 @@ class Pilot:
     def _check(self, conn, state, policy, enabled):
         # Older samples remain sealed. Only the latest twelve belong to this preview.
         preview, groups, bindings = self._prepare(
-            conn, state["period"], policy, enabled, state["roots"][-12:], family=state.get("family")
+            conn,
+            state["period"],
+            policy,
+            enabled,
+            state["roots"][-12:],
+            family=state.get("family"),
+            reviewing=state["stage"] not in ("preview", "reserved"),
         )
-        if preview.get("preview_id") != state["preview_id"]:
-            if state.get("source_seal") and preview.get("source_seal") != state["source_seal"]:
+        procedure_changed = preview.get("procedure_seal") != state.get("procedure_seal") and (
+            "procedure_seal" in state or state["stage"] == "preview"
+        )
+        if preview.get("preview_id") != state["preview_id"] or procedure_changed:
+            if state.get("source_seal") and (
+                preview.get("source_seal") != state["source_seal"] or procedure_changed
+            ):
                 with self.store.open() as db:
                     db.execute("BEGIN IMMEDIATE")
                     old = self._state(db)
@@ -474,7 +550,10 @@ class Pilot:
             result["decision_coverage"]["discovery_omissions"] = preview["omissions"]
             if self.store.policy(self.root) != (policy, enabled):
                 raise ia.IntentFailure(usage)
-            state.update(stage="unaided", result=result, review_started=ia.now())
+            if result["decision_suggestions"]:
+                state.update(stage="unaided", result=result, review_started=ia.now())
+            else:
+                state.update(stage="complete", result=result, abstained=True)
         except ia.IntentFailure as exc:
             usage = exc.usage
             state.update(stage="failed")
@@ -482,7 +561,7 @@ class Pilot:
         finally:
             if state["stage"] == "reserved":
                 state.update(stage="interrupted")
-            if state["stage"] != "unaided":
+            if state["stage"] not in ("unaided", "complete"):
                 state.pop("audit", None)
             elapsed = monotonic() - start
             metrics = metrics or ia.attempt_metrics(self.store, policy, usage, elapsed)
@@ -493,7 +572,7 @@ class Pilot:
             )
             with self.store.open() as db:
                 db.execute("BEGIN IMMEDIATE")
-                if state["stage"] == "unaided" and not self.store.authorized(
+                if state["stage"] in ("unaided", "complete") and not self.store.authorized(
                     db, policy, enabled, reservation=(day, token)
                 ):
                     state.update(stage="failed")
@@ -502,7 +581,7 @@ class Pilot:
                 db.execute(
                     "UPDATE calls SET status=?,usage=? WHERE root=? AND day=? AND digest=?",
                     (
-                        "complete" if state["stage"] == "unaided" else state["stage"],
+                        "complete" if state["stage"] in ("unaided", "complete") else state["stage"],
                         json.dumps(dict(metrics, kind="pilot")),
                         self.root,
                         day,
@@ -511,7 +590,7 @@ class Pilot:
                 )
                 if self._state(db).get("preview_id") == token:
                     self._save(db, state)
-        if state["stage"] != "unaided":
+        if state["stage"] not in ("unaided", "complete"):
             raise ValueError("Pilot failed. No retry.")
         return {
             "stage": state["stage"],
@@ -539,6 +618,11 @@ class Pilot:
             raise ValueError("Pilot permissions expired")
         with ia.ReflectApplication(self.store.db_path).read() as svc:
             preview, groups, bindings = self._check(svc.conn, state, policy, enabled)
+            if preview["coverage"]["overlap"]:
+                return {
+                    "stage": "inconclusive",
+                    "reason": "Discovery overlapped the evaluation period.",
+                }
             if stage:
                 if (
                     stage != state["stage"]
@@ -570,8 +654,11 @@ class Pilot:
             visible = {
                 k: v
                 for k, v in state.items()
-                if k not in ("roots", "result", "preview_id", "audit", "source_seal")
+                if k
+                not in ("roots", "result", "preview_id", "audit", "source_seal", "procedure_seal")
             }
+            if state.get("abstained"):
+                return dict(visible, **state["result"], validation=[])
             if state["stage"] != "unaided":
                 visible.update(state["result"])
                 audit = state.get("audit")

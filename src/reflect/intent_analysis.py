@@ -981,8 +981,20 @@ def analyze(
     return summary
 
 
-def comparable_procedure(ops):
-    return bool(ops) and all(op["target"] != "unknown" for op in ops)
+def procedure_gap(signals, ops, signature):
+    from reflect.improvements.procedures import SIGNAL_LIMIT
+
+    if not signals:
+        return "missing_signals"
+    if len(signals) > SIGNAL_LIMIT:
+        return "signal_limit"
+    if any(signal.parallel for signal in signals):
+        return "parallel_steps"
+    if not ops:
+        return "no_recognized_operation"
+    if any(op["target"] == "unknown" for op in ops):
+        return "unknown_target"
+    return None if signature else "missing_procedure"
 
 
 def compare(conn, tasks, generation):
@@ -1013,7 +1025,8 @@ def compare(conn, tasks, generation):
         for task in valid[offset : offset + 200]:
             signature = signatures.get(task["unit"])
             ops = procedure_operations(signals.get(task["unit"], []))
-            task["signature"] = signature if comparable_procedure(ops) else None
+            task["procedure_gap"] = procedure_gap(signals.get(task["unit"], []), ops, signature)
+            task["signature"] = None if task["procedure_gap"] else signature
             if signature:
                 from reflect.improvements.workflow_roles import workflow_roles
 

@@ -1,6 +1,6 @@
 # Task interpretation and delivery
 
-Use the Delivery tab with a checkout root. This version uses backend API 18. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect. [Project filters](projects.md) in Sessions and Explore use recorded workspace identities; Delivery keeps its own checkout and evidence window.
+Use the Delivery tab with a checkout root. This version uses backend API 19. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect. [Project filters](projects.md) in Sessions and Explore use recorded workspace identities; Delivery keeps its own checkout and evidence window.
 
 ## Sensitive workspaces
 
@@ -167,9 +167,15 @@ provider. For a no-upload project, follow [Sensitive workspaces](#sensitive-work
    before the chronological split. Smaller groups cannot add support. The
    selection is bound to Preview and rechecked before launch. The period selects conversations. Eligible closed
    turns and children stay with the root. Fewer than twelve eligible roots
-   produces coverage only. Otherwise Preview freezes the latest twelve, ordered
-   by start time. The oldest eight supply discovery examples. The newest four
-   stay out of discovery, including cached summaries and ordinary task analysis.
+   produces coverage only. Preview holds out the four newest roots by start time. It takes
+   the eight most recent earlier roots whose eligible work, including child
+   executions, ended strictly before the first holdout began. Missing cases
+   stop the trial. Holdouts stay out of discovery, cached summaries and
+   ordinary task analysis. The discovery packet must have a common procedure
+   in at least three independent roots with a visible request. Preview explains
+   overlap, missing operations, unknown targets, parallel steps and signal
+   limits. A blocked preview reserves no budget. Shared procedures alone
+   cannot establish a recurring decision.
 2. Inspect the model, instructions, all eight redacted inputs and omissions
    before continuing. Each packet keeps up to 36 events per root, favoring dialogue and both ends of the conversation. Long roots contribute the first and last six units. Masking is
    best effort. Anonymous session and execution labels distinguish child work and later turns.
@@ -181,7 +187,9 @@ provider. For a no-upload project, follow [Sensitive workspaces](#sensitive-work
    or failure. It never retries or falls back to another model. One CLI launch
    can make multiple provider requests. Usage and a local price estimate are
    shown where available. Unpriced work remains unknown.
-4. Use **Resume pilot review** to return to the review. Record all four unaided
+4. A run with no supported suggestion closes automatically. It retains its
+   usage and exclusion counts. No questionnaire is needed and benefit remains
+   unverified. With a suggestion, use **Resume pilot review** to return to the review. Record all four unaided
    checks before locking them. Verify the proposed patterns and record added
    checks or reasons to abstain. Lock those answers before inspecting subsequent
    turns. Record missed corrections, valid alternatives, false alarms and gaps
