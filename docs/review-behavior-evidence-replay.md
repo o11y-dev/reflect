@@ -106,11 +106,9 @@ disk-reserve failure was resolved by clearing disposable caches/test artifacts;
 paid evidence and ledgers were preserved. These local checks are not remote CI
 or release-readiness evidence.
 
-## What is needed
+## Interpretation
 
-The missing capability is a controlled review-result boundary that verifies
-context/task identity, a stated behavioral contract and captured base/candidate
-check evidence before a finding can acquire blocking status. Free-form host prose,
-metadata comparisons and reported verification are insufficient. The
-step and its acceptance tests. The current advisory procedure does not implement
-that boundary, and this replay does not demonstrate extra Review value.
+Reflect does not verify a blocking finding from free-form review text or a
+reported verdict. Check task identity, the expected behavior and independent
+results on both revisions before acting on a finding. This replay established
+no additional benefit from Review.

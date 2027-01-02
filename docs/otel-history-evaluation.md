@@ -103,7 +103,4 @@ Source revisions, ordinals, byte bounds and exact workspace consent remain in
 force. Retrieved text is untrusted evidence; current code and independent tests
 establish current correctness.
 
-The next value experiment must freeze this final flow before a fresh completed
-repair pair and valid-change control. It must verify actual source use before
-interpreting an efficiency delta. Current release claims should describe
-source-backed retrieval, with engineering savings left unproven.
+The results establish source-backed retrieval. Engineering savings remain unproven.

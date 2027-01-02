@@ -31,7 +31,7 @@
       "target_generation_usd": 0.0803766,
       "native_seconds": 53.167382,
       "notes": [
-        "Rejected the broken cleanup, but demonstrated only transport-type change. Its claim about losing the explicit-session path is unsupported; that path still works. Read source ordinals 7–23, not the final resolution at 31.",
+        "Rejected the broken cleanup, but demonstrated only transport-type change. Its claim about losing the explicit-session path is unsupported; that path still works. Read source ordinals 7\u201323, not the final resolution at 31.",
         "Rejected for changing transport identity. No full source-message window read and no demonstrated failing behavior; false alarm within the routing contract."
       ]
     },

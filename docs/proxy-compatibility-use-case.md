@@ -79,7 +79,7 @@ The subsequent instruction to test authorized a new study under the standing $1
 limit. One genuine operational investigation and eight review sessions shared a
 $0.90 generation guard. Previous studies remained closed. The model was
 `gpt-5.4-mini-2026-03-17`, with low reasoning, no paid retries and no extra turns.
-The product revision was `59332da`; private harness inputs were frozen in commit
+The product revision was `59332da`. [Machine-readable results](proxy-compatibility-screen.json) retain the
 decision, timing, accounting and scope distinctions.
 
 The workspace was a controlled service wrapper around the pinned components,

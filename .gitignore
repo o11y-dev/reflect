@@ -43,6 +43,11 @@ docs/reports/*
 /product.md
 /docs/current-architecture.md
 /docs/plan/
+/docs/plans/
+/docs/superpowers/
+/docs/*-plan.md
+/docs/images/explore-graph/
+/docs/images/explore-tools/
 
 # Secrets and local credentials
 .env

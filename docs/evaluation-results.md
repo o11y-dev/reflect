@@ -161,9 +161,7 @@ event lookup used the existing source-hash index; no model was called.
 
 This checkpoint establishes native coding, capture and reporting feasibility.
 It provides no positive evidence for generic guidance or the full learning/reuse
-goal. The next test must first establish an actual additional intervention from
-covered source work, then freeze fresh representative targets and account for all
-learning and setup costs.
+goal.
 
 One subsequent text-only diagnosis used a frozen packet of four selected
 executions from these new recordings. It returned one cited hypothesis and an

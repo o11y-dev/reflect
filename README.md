@@ -108,8 +108,10 @@ Use [bounded AI diagnosis](docs/diagnostics.md) to propose evidence-cited explan
 
 ## Quick Start
 
-Reflect requires Python 3.12+. The supported operating systems are macOS and
-Linux. Review the public [install script](https://reflect.o11y.dev/install.sh),
+This guide covers Reflect **0.9.8** on macOS and Linux with Python 3.12+.
+Check the [published version](https://pypi.org/project/o11y-reflect/) before
+installing. Earlier releases lack the History commands in this guide.
+Review the public [install script](https://reflect.o11y.dev/install.sh),
 then install and configure Reflect with one command:
 
 ```bash
@@ -701,6 +703,25 @@ ledger and Impact comparison for that lifecycle. The graph helps trace what
 happened; it does not replace the before/after measurement. There is currently
 no dedicated `reflect graph` CLI command; use the browser graph and the CLI/MCP
 evidence inspection commands above.
+
+#### Explore the graph and tools
+
+Open the [synthetic dashboard](https://reflect.o11y.dev/report.html?report=reports/showcase.json)
+or run `reflect --demo` to explore fictional sessions.
+
+| View | What to check |
+| --- | --- |
+| Behavioral Memory Graph | Narrow the graph to one workspace or session and follow the relationships. |
+| Tool Sequence Flow | Look for repeated transitions, then inspect the original tool results. |
+| Agent Tool Network | Trace a call from the agent through the tool to the MCP server. |
+| Session Timelines | Open a session to inspect the events around a long gap. |
+| Tool Co-occurrence Matrix | Each cell counts sessions containing both tools. Check the timeline for order. |
+
+### Tools and MCP
+
+Under **Explore → Tools**, compare call counts with recorded outcomes and
+latency percentiles. A missing outcome is unknown. Tool duration can include
+waiting, so it cannot establish how much human time a workflow saved.
 
 ## Reflect MCP
 

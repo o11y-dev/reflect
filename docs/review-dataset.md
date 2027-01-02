@@ -66,28 +66,18 @@ as missing pairs. Agent statements, merges and approvals alone cannot provide
 these labels. The validator cannot verify the underlying receipt, detect all
 sensitive content, confirm time provenance or grant consent.
 
-## Before considering company training
+## Data handling and interpretation
 
-1. Get separate, revocable approval for the purpose, workspaces and retention.
-   Existing History or inference consent is insufficient. Keep an access-controlled
-   local mapping from opaque IDs to source revisions, permissions and deletion
-   requests. Exclude credentials, personal data, raw transcripts, local paths,
-   unrelated tool results and private reasoning. Validate redaction separately.
-2. Freeze an evaluation set first. Track eligible, excluded, unknown and scored
-   decisions by workflow and provider. Keep unknowns in coverage counts and
-   exclude them from supervised targets and binary accuracy. Record abstentions
-   from the model separately. Decline a comparison with missing classes or
-   too few independent groups for a useful interval.
-3. Compare the same model unaided and with permitted earlier context on the
-   same decisions. Restrict retrieval to information available before each
-   decision and keep held-out answers out of the index. Tune thresholds on
-   validation only. Compare paired regression recall, precision, false alarms,
-   abstentions and latency. Resample whole groups for uncertainty estimates.
-4. Consider fine-tuning only after measuring a persistent gap. Use only
-   separately authorized, verified training rows, projecting the two input
-   fields and derived target. Freeze the checkpoint before testing. Keep test
-   data out of prompts, model selection and training. Track deletion through
-   derived files and checkpoints before introducing any training pipeline.
+Keep a local mapping from opaque IDs to source revisions and permissions.
+Exclude credentials, personal data, raw transcripts, local paths, unrelated tool
+results and private reasoning. Check redaction separately. History consent
+does not authorize training or sharing.
+
+Report eligible, excluded, unknown and scored cases by workflow. Keep unknowns
+in coverage counts and exclude them from binary accuracy. Record model
+abstentions separately. Compare regression recall, precision, false alarms
+and latency on the same cases. Estimate uncertainty across independent groups.
+Use validation for threshold selection and reserve test examples for the
+final comparison.
 
 For the review procedure, see [Project Knowledge](project-knowledge.md).
-is independent of that research decision.

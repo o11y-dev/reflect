@@ -1,7 +1,8 @@
 # History validation
 
-These are synthetic engineering checks, not evidence of improved agent productivity
-is tracked separately. No new paid agent/model trial or learned-skill deployment was performed.
+These synthetic checks measure retrieval and upgrade behavior. They do
+not establish improvements in productivity or model costs.
+
 The original measurements use product commit `dbaf6da`, History schema 4 and
 backend API 14. The [recent review checks](#recent-review-lookup-and-upgrade)
 use History schema 7 and backend API 19.

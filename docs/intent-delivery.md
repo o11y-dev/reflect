@@ -13,9 +13,9 @@ send excerpts to a hosted service. Redaction is best effort. `--native` allows
 reading local sources and gives no guarantee about where inference runs.
 An enabled project can also start analysis after refresh.
 
-The offline runner and read-only eligibility check are proposed work. The
-current decision pilot Preview makes zero model calls but can save a sample
-and display sensitive text.
+For a local-only workspace, leave Intent analysis disabled. The decision
+pilot preview makes zero model calls, but can save a sample and display
+sensitive text. Use [History](history.md) from the CLI for local retrieval.
 
 ## Start with local Git
 
