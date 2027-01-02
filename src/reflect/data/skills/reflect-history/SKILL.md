@@ -13,6 +13,13 @@ For repository repairs, check whether an earlier investigation can save repeated
 work. Skip retrieval when the current conversation already supplies that evidence.
 Current repository files establish current behavior; history explains prior work.
 
+For an explicit request to find earlier ticket work from a specific session,
+check workspace consent and use `reflect_earlier_work` with the History session
+ID and revision. Pass the user message ordinal to narrow the lookup. Follow the
+cited reply with `reflect_messages` to check for later corrections. A matching
+ticket can refer to a different question. Keep private excerpts on the device
+when the user requires local-only work.
+
 1. Call `reflect_history_status` with the current workspace. If content is not
    enabled or coverage is incomplete, state the gap. Content consent belongs to
    the user; do not enable it, broaden scope, or run setup on their behalf.
@@ -53,6 +60,9 @@ reflect history status --workspace /path/to/repository
 reflect history search "parser regression" --match-mode any_terms --workspace /path/to/repository
 reflect history messages SESSION_ID --revision REVISION --around 42 --before 8 --after 8 --workspace /path/to/repository
 ```
+
+For an explicitly requested ticket lookup, run
+`reflect history earlier SESSION_ID --revision REVISION --workspace /path/to/repository`.
 
 CLI responses are JSON. Pagination uses `next_offset` for search and `next_ordinal`
 for messages. Respect byte limits and truncation flags. Search permission in one

@@ -142,9 +142,14 @@ def test_cli_and_read_only_mcp_share_history_service(tmp_path, monkeypatch):
     status = asyncio.run(mcp_tools.reflect_history_status(workspace=root))
     assert not status["analytics_required"]
     assert asyncio.run(mcp_tools.reflect_history("parser", workspace=root))["sessions"]
+    result = cli.invoke(main, ["history", "earlier", src.id, *flags])
+    assert result.exit_code == 0, result.output
+    earlier = asyncio.run(mcp_tools.reflect_earlier_work(src.id, workspace=root))
+    assert earlier == json.loads(result.output)
+    assert earlier["status"] == "no_ticket"
     tools = asyncio.run(mcp_tools.mcp.list_tools())
     for tool in tools:
-        if tool.name in {"reflect_history_status", "reflect_search", "reflect_messages", "reflect_history"}:
+        if tool.name in {"reflect_history_status", "reflect_earlier_work", "reflect_search", "reflect_messages", "reflect_history"}:
             assert tool.annotations.readOnlyHint and not tool.annotations.openWorldHint
     assert not runner.jobs.list()
     assert not db.exists()

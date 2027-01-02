@@ -1,10 +1,13 @@
 """Source-bound History contracts. Retrieved text never grants instruction authority."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
+
+TICKET = re.compile(r'(?<![\w-])[A-Z][A-Z0-9_]{1,15}-[1-9]\d{0,9}(?![\w-])')
 
 
 class StaleRevision(ValueError):

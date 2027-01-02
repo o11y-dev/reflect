@@ -1064,6 +1064,12 @@ def test_background_agents_round_trip(product_backend, tmp_path, agent, question
         data = records(root)
         return next(item for item in data['items'] if item['task_run_id'] == task)
 
+    recent = asyncio.run(client.request("GET", "/api/history/agents/recent", params={"workspace":root}))
+    assert recent["unclaimed_offers"] == 1 and recent["independent_benefit"] is None
+    latest = next(item for item in recent["items"] if item["task_run_id"] == task)
+    assert latest["context_prepared"] and latest["offered"] and latest["disposition"] == "used"
+    assert latest["earlier"] == "unavailable" and "check" in latest["gap"]
+    assert historical_instruction not in str(recent)
     assert records(root)["unclaimed_offers"] == 1
     assert report()["offered"] and report()["context_prepared"]
     assert report()["missing_receipts"] == ["independent_outcome"]

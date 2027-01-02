@@ -16,6 +16,9 @@
 
 ### Added
 
+- Find earlier ticket exchanges directly in Sessions, `reflect history earlier` and the read-only `reflect_earlier_work` MCP tool. Links bind the workspace, conversation revision and message.
+- Inspect review offers, reported use, observed checks and missing evidence in Sessions and `reflect agents recent`. Restart the backend and reconnect MCP clients for API 19.
+
 - Surface cited recurring decisions in Inbox with local feedback and an optional, preview-bound eight-conversation Intent pilot with optional MR/PR or PCR review sampling, anonymous session and execution labels, and four sealed review cases.
 
 - Match Review Agent guidance to repository shorthand and tickets using workspace-local decisions and recent delivery records. Ignore subagent notifications and ambiguous references.

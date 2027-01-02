@@ -28,6 +28,13 @@ def status(db_path, workspace):
 
 @agents.command()
 @scope_options
+def recent(db_path, workspace):
+    """Inspect the latest 20 review tasks and their evidence gaps."""
+    echo_json(send(db_path, workspace, 'agents/recent'))
+
+
+@agents.command()
+@scope_options
 @click.option('--enable/--disable', required=True, default=None)
 @click.argument('name', type=click.Choice(tuple(AGENTS)))
 def configure(db_path, workspace, enable, name):

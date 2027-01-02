@@ -100,6 +100,16 @@ def search(db_path, workspace, query, **options):
 @scope_options
 @click.argument("session_id")
 @click.option("--revision")
+@click.option("--ordinal", type=click.IntRange(min=0))
+def earlier(db_path, workspace, session_id, revision, ordinal):
+    """Find earlier exchanges for tickets mentioned in a session or one user message."""
+    echo_json(send(db_path, workspace, "earlier", session_id=session_id, revision=revision, ordinal=ordinal))
+
+
+@history.command()
+@scope_options
+@click.argument("session_id")
+@click.option("--revision")
 @click.option("--around", type=click.IntRange(min=0))
 @click.option("--before", type=click.IntRange(0, 100), default=8)
 @click.option("--after", type=click.IntRange(0, 100), default=8)
