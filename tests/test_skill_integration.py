@@ -129,7 +129,7 @@ class TestSkillMd:
 
     def test_reflect_usage_openai_metadata_explains_token_analysis(self):
         content = REFLECT_USAGE_OPENAI_YAML.read_text(encoding="utf-8")
-        assert 'display_name: "Reflect Token Usage"' in content
+        assert 'display_name: "reflect-usage"' in content
         assert "where this session’s tokens went" in content
 
 

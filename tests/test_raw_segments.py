@@ -112,3 +112,28 @@ def test_storage_guard_serializes_combined_trace_and_log_capacity(tmp_path):
 
     assert sum(accepted) == 10
     assert traces.stat().st_size + logs.stat().st_size == 10 * len(encoded)
+
+
+def test_replaced_closed_segment_survives_cleanup(tmp_path):
+    from contextlib import closing
+
+    from reflect.store.ingest import _ingest_segment_batch, finalize_processed_segments
+
+    active = tmp_path / "otel-traces.active.jsonl"
+    closed = tmp_path / "otel-traces.00000000000000000001.jsonl"
+    closed.write_bytes(b"old")
+    from reflect.store.migrate import migrate
+    from reflect.store.sqlite import connect_sqlite
+
+    with closing(connect_sqlite(tmp_path / "test.db")) as conn:
+        migrate(conn)
+        batch = _ingest_segment_batch(
+            conn, active_path=active, source_type="trace",
+            ingest_file=lambda path: {"processed_offset_bytes": path.stat().st_size},
+        )
+        assert tuple(batch.processed_closed_paths) == (closed,)
+        active.write_bytes(b"new")
+        active.replace(closed)
+        result = finalize_processed_segments(conn, [batch], keep_processed_raw=False)
+        assert result["retained_segments"] == 1
+        assert closed.read_bytes() == b"new"

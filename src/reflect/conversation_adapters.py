@@ -10,18 +10,36 @@ from __future__ import annotations
 import sqlite3
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from reflect.agent_capabilities import normalize_agent_key
 from reflect.opencode_store import OpenCodeSessionStore, opencode_tool_success
-from reflect.utils import _flatten_text_content, _json_dumps, _json_loads, _load_json_lines
+from reflect.store.mcp import qualify_mcp_tool_name
+from reflect.tool_outcomes import tool_failure
+from reflect.utils import (
+    _json_dumps,
+    _json_loads,
+    _load_json_lines,
+    jsonl_source_path,
+)
 
 MAX_CONTENT_CHARS = 20_000
 
+
+class _PreviewText(str):
+    """Carry clipping provenance until the event boundary normalizes plain text."""
+
+    def __new__(cls, value, *, truncated=False):
+        instance = super().__new__(cls, value)
+        instance.truncated = truncated
+        return instance
+
+
 def _bounded(value: object, limit: int = MAX_CONTENT_CHARS) -> str:
-    return str(value or "").strip()[:limit]
+    text = str(value or "").strip()
+    return _PreviewText(text[:limit], truncated=bool(getattr(value, 'truncated', False)) or len(text) > limit)
 
 
 def _content_text(content: object) -> str:
@@ -47,23 +65,14 @@ def _content_text(content: object) -> str:
     return _bounded("\n".join(part for part in parts if part))
 
 
-def _timestamp(record: dict[str, Any], fallback: str = "") -> str:
+def _timestamp(record: dict[str, Any]) -> str | None:
     payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
     return _bounded(
         record.get("timestamp")
         or payload.get("timestamp")
-        or payload.get("created_at")
-        or fallback,
+        or payload.get("created_at"),
         100,
-    )
-
-
-def _file_fallback_timestamp(path: Path, index: int) -> str:
-    try:
-        base = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
-    except OSError:
-        base = datetime(2000, 1, 1, tzinfo=UTC)
-    return (base + timedelta(milliseconds=index)).isoformat()
+    ) or None
 
 
 def _millisecond_timestamp(value: object) -> str:
@@ -79,7 +88,7 @@ def _millisecond_timestamp(value: object) -> str:
 @dataclass(slots=True)
 class ConversationEvent:
     type: str
-    timestamp: str = ""
+    timestamp: str | None = None
     content: str = ""
     tool_name: str = ""
     tool_use_id: str = ""
@@ -87,10 +96,25 @@ class ConversationEvent:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
-    duration_ms: int = 0
+    duration_ms: int | None = None
     success: bool = True
     server: str = ""
     subagent_type: str = ""
+    time_provenance: Literal['observed', 'inferred', 'unavailable'] | None = None
+    truncated: bool = False
+
+    def __post_init__(self) -> None:
+        self.truncated = self.truncated or bool(getattr(self.content, 'truncated', False))
+        self.content = str(self.content)
+        try:
+            if not self.timestamp:
+                raise ValueError('missing timestamp')
+            datetime.fromisoformat(self.timestamp)
+        except (TypeError, ValueError):
+            self.timestamp = None
+            self.time_provenance = 'unavailable'
+        else:
+            self.time_provenance = self.time_provenance or 'observed'
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -103,6 +127,10 @@ class ConversationTranscript:
     events: list[ConversationEvent] = field(default_factory=list)
     source: str = "native"
     warnings: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if any(event.time_provenance != 'observed' for event in self.events):
+            self.warnings.append('Some event times were not captured; conversation sequence is retained.')
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -124,101 +152,120 @@ class SessionConversationAdapter(ABC):
         raise NotImplementedError
 
 
-class ClaudeConversationAdapter(SessionConversationAdapter):
-    agent = "claude"
+def _ordered_blocks(content):
+    """Combine adjacent text without moving it across a call or result."""
+    if isinstance(content, dict):
+        content = [content]
+    if not isinstance(content, list):
+        if text := _content_text(content):
+            yield "text", text
+        return
+    parts = []
+    for item in content:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind in ("text", None) and isinstance(item.get("text"), str) and item["text"]:
+            parts.append(item["text"])
+        elif kind in ("tool_use", "tool_result"):
+            if parts:
+                yield "text", _bounded("\n".join(parts))
+                parts.clear()
+            yield kind, item
+    if parts:
+        yield "text", _bounded("\n".join(parts))
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
+
+def _token_count(value):
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+class _BlockConversationAdapter(SessionConversationAdapter):
+    """Claude and Cursor share message blocks, with distinct native envelopes."""
+
+    role_key: str
+    call_roles: tuple[str, ...]
+    result_roles: tuple[str, ...]
+    session_key: str | None = None
+
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
         events: list[ConversationEvent] = []
-        tool_names: dict[str, str] = {}
-        resolved_session_id = session_id
-        for record in _load_json_lines(path):
-            kind = str(record.get("type") or "")
-            resolved_session_id = resolved_session_id or str(record.get("sessionId") or "")
+        tools: dict[str, str] = {}
+        for record in records if records is not None else _load_json_lines(path):
+            if self.session_key and not session_id:
+                session_id = str(record.get(self.session_key) or "")
+            role = record.get(self.role_key)
+            if role not in ("user", "assistant"):
+                continue
             timestamp = _timestamp(record)
             message = record.get("message") if isinstance(record.get("message"), dict) else {}
-            content = message.get("content")
-            if kind == "assistant":
-                text = _flatten_text_content(content)
-                usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
-                if text:
-                    events.append(
-                        ConversationEvent(
-                            type="response",
-                            timestamp=timestamp,
-                            content=_bounded(text),
-                            model=_bounded(message.get("model"), 200),
-                            input_tokens=int(usage.get("input_tokens") or 0),
-                            output_tokens=int(usage.get("output_tokens") or 0),
-                            cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
-                        )
-                    )
-                if isinstance(content, list):
-                    for item in content:
-                        if not isinstance(item, dict) or item.get("type") != "tool_use":
-                            continue
-                        tool_use_id = _bounded(item.get("id"), 300)
-                        tool_name = _bounded(item.get("name"), 300)
-                        if tool_use_id:
-                            tool_names[tool_use_id] = tool_name
-                        events.append(
-                            ConversationEvent(
-                                type="tool_call",
-                                timestamp=timestamp,
-                                content=_bounded(_json_dumps(item.get("input") or {})),
-                                tool_name=tool_name,
-                                tool_use_id=tool_use_id,
-                            )
-                        )
-            elif kind == "user":
-                text = (
-                    _flatten_text_content(content)
-                    if isinstance(content, list)
-                    else _content_text(content)
-                )
-                if text:
-                    events.append(
-                        ConversationEvent(
-                            type="prompt", timestamp=timestamp, content=_bounded(text)
-                        )
-                    )
-                if isinstance(content, list):
-                    for item in content:
-                        if not isinstance(item, dict) or item.get("type") != "tool_result":
-                            continue
-                        tool_use_id = _bounded(item.get("tool_use_id"), 300)
-                        events.append(
-                            ConversationEvent(
-                                type="tool_result",
-                                timestamp=timestamp,
-                                content=_content_text(item.get("content")),
-                                tool_name=tool_names.get(tool_use_id, ""),
-                                tool_use_id=tool_use_id,
-                                success=not bool(item.get("is_error")),
-                            )
-                        )
-        return ConversationTranscript(resolved_session_id or path.stem, self.agent, events)
+            usage = message.get("usage") if isinstance(message.get("usage"), dict) else {}
+            for kind, item in _ordered_blocks(message.get("content")):
+                if kind == "text":
+                    if role == "user":
+                        events.append(ConversationEvent(type="prompt", timestamp=timestamp, content=item))
+                    else:
+                        events.append(ConversationEvent(
+                            type="response", timestamp=timestamp, content=item, model=_bounded(message.get("model"), 200),
+                            input_tokens=_token_count(usage.get("input_tokens")),
+                            output_tokens=_token_count(usage.get("output_tokens")),
+                            cache_read_tokens=_token_count(usage.get("cache_read_input_tokens")),
+                        ))
+                        usage = {}  # Token counts belong to the message, not each text run.
+                elif kind == "tool_use" and role in self.call_roles:
+                    key = _bounded(item.get("id"), 300)
+                    name = _bounded(item.get("name"), 300)
+                    if key:
+                        tools[key] = name
+                    events.append(ConversationEvent(
+                        type="tool_call", timestamp=timestamp, content=_bounded(_json_dumps(item.get("input") or {})),
+                        tool_name=name, tool_use_id=key,
+                    ))
+                elif kind == "tool_result" and role in self.result_roles:
+                    key = _bounded(item.get("tool_use_id"), 300)
+                    events.append(ConversationEvent(
+                        type="tool_result", timestamp=timestamp, content=_content_text(item.get("content")),
+                        tool_name=tools.get(key, ""), tool_use_id=key, success=not bool(item.get("is_error")),
+                    ))
+        return ConversationTranscript(session_id or path.stem, self.agent, events)
+
+
+class ClaudeConversationAdapter(_BlockConversationAdapter):
+    agent = "claude"
+    role_key = "type"
+    session_key = "sessionId"
+    call_roles = ("assistant",)
+    result_roles = ("user",)
+
+
+class CursorConversationAdapter(_BlockConversationAdapter):
+    agent = "cursor"
+    role_key = "role"
+    call_roles = result_roles = ("assistant", "user")
 
 
 class CodexConversationAdapter(SessionConversationAdapter):
     agent = "codex"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
-        records = list(_load_json_lines(path))
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
         meta = next(
             (
                 record.get("payload") or {}
-                for record in records
+                for record in (records if records is not None else _load_json_lines(path))
                 if record.get("type") == "session_meta"
             ),
             {},
         )
-        resolved_session_id = session_id or str(meta.get("id") or path.stem).removeprefix(
+        resolved_session_id = session_id or str(meta.get("id") or jsonl_source_path(path).stem).removeprefix(
             "rollout-"
         )
         model = _bounded(meta.get("model") or meta.get("last_known_model"), 200)
         events: list[ConversationEvent] = []
         tools: dict[str, str] = {}
-        for record in records:
+        for record in records if records is not None else _load_json_lines(path):
             if record.get("type") != "response_item":
                 continue
             payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
@@ -231,6 +278,7 @@ class CodexConversationAdapter(SessionConversationAdapter):
                     role == "user"
                     and text
                     and not text.lstrip().startswith("<environment_context>")
+                    and not (text.startswith("# AGENTS.md instructions for ") and "<INSTRUCTIONS>" in text)
                 ):
                     events.append(
                         ConversationEvent(type="prompt", timestamp=timestamp, content=text)
@@ -246,7 +294,7 @@ class CodexConversationAdapter(SessionConversationAdapter):
                     )
             elif item_type in {"function_call", "custom_tool_call"}:
                 tool_use_id = _bounded(payload.get("call_id") or payload.get("id"), 300)
-                tool_name = _bounded(payload.get("name") or payload.get("tool_name"), 300)
+                tool_name = qualify_mcp_tool_name(_bounded(payload.get("name") or payload.get("tool_name"), 300), payload.get("namespace"))
                 tools[tool_use_id] = tool_name
                 events.append(
                     ConversationEvent(
@@ -268,7 +316,9 @@ class CodexConversationAdapter(SessionConversationAdapter):
                         content=output_text,
                         tool_name=tools.get(tool_use_id, _bounded(payload.get("name"), 300)),
                         tool_use_id=tool_use_id,
-                        success=not bool(payload.get("error")),
+                        success=not bool(payload.get("error")) and tool_failure(
+                            "PostToolUse", {"tool.output": output}
+                        ) is None,
                     )
                 )
         return ConversationTranscript(resolved_session_id, self.agent, events)
@@ -277,11 +327,11 @@ class CodexConversationAdapter(SessionConversationAdapter):
 class CopilotConversationAdapter(SessionConversationAdapter):
     agent = "copilot"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
         events: list[ConversationEvent] = []
         tools: dict[str, str] = {}
         resolved_session_id = session_id or path.parent.name
-        for record in _load_json_lines(path):
+        for record in records if records is not None else _load_json_lines(path):
             kind = str(record.get("type") or "")
             data = record.get("data") if isinstance(record.get("data"), dict) else {}
             timestamp = _timestamp(record)
@@ -338,8 +388,8 @@ class CopilotConversationAdapter(SessionConversationAdapter):
 class GeminiConversationAdapter(SessionConversationAdapter):
     agent = "gemini"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
-        payload = _json_loads(path.read_text(encoding="utf-8"))
+    def load(self, session_id: str, path: Path, *, records: list[dict] | None = None) -> ConversationTranscript:
+        payload = {"messages": records} if records is not None else _json_loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             return ConversationTranscript(session_id or path.stem, self.agent)
         events: list[ConversationEvent] = []
@@ -373,7 +423,7 @@ class GeminiConversationAdapter(SessionConversationAdapter):
                         continue
                     tool_use_id = _bounded(call.get("id") or f"{timestamp}:{index}", 300)
                     tool_name = _bounded(call.get("displayName") or call.get("name"), 300)
-                    call_timestamp = _bounded(call.get("timestamp") or timestamp, 100)
+                    call_timestamp = _timestamp(call)
                     events.append(
                         ConversationEvent(
                             type="tool_call",
@@ -401,76 +451,12 @@ class GeminiConversationAdapter(SessionConversationAdapter):
         )
 
 
-class CursorConversationAdapter(SessionConversationAdapter):
-    agent = "cursor"
-
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
-        events: list[ConversationEvent] = []
-        tools: dict[str, str] = {}
-        for index, record in enumerate(_load_json_lines(path)):
-            role = str(record.get("role") or "")
-            if role not in {"user", "assistant"}:
-                continue
-            timestamp = _timestamp(record, _file_fallback_timestamp(path, index))
-            message = record.get("message") if isinstance(record.get("message"), dict) else {}
-            content = message.get("content")
-            text = (
-                _flatten_text_content(content)
-                if isinstance(content, list)
-                else _content_text(content)
-            )
-            if role == "user" and text:
-                events.append(
-                    ConversationEvent(type="prompt", timestamp=timestamp, content=_bounded(text))
-                )
-            elif role == "assistant" and text:
-                events.append(
-                    ConversationEvent(
-                        type="response",
-                        timestamp=timestamp,
-                        content=_bounded(text),
-                        model=_bounded(message.get("model"), 200),
-                    )
-                )
-            if not isinstance(content, list):
-                continue
-            for item in content:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("type") == "tool_use":
-                    tool_use_id = _bounded(item.get("id"), 300)
-                    tool_name = _bounded(item.get("name"), 300)
-                    tools[tool_use_id] = tool_name
-                    events.append(
-                        ConversationEvent(
-                            type="tool_call",
-                            timestamp=timestamp,
-                            content=_bounded(_json_dumps(item.get("input") or {})),
-                            tool_name=tool_name,
-                            tool_use_id=tool_use_id,
-                        )
-                    )
-                elif item.get("type") == "tool_result":
-                    tool_use_id = _bounded(item.get("tool_use_id"), 300)
-                    events.append(
-                        ConversationEvent(
-                            type="tool_result",
-                            timestamp=timestamp,
-                            content=_content_text(item.get("content")),
-                            tool_name=tools.get(tool_use_id, ""),
-                            tool_use_id=tool_use_id,
-                            success=not bool(item.get("is_error")),
-                        )
-                    )
-        return ConversationTranscript(session_id or path.stem, self.agent, events)
-
-
 class OpenCodeConversationAdapter(SessionConversationAdapter):
     agent = "opencode"
 
-    def load(self, session_id: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, path: Path, *, records=None) -> ConversationTranscript:
         try:
-            sessions = OpenCodeSessionStore(path).load(session_id)
+            sessions = records if records is not None else OpenCodeSessionStore(path).load(session_id)
         except (OSError, sqlite3.DatabaseError, TypeError, ValueError) as exc:
             return ConversationTranscript(
                 session_id,
@@ -537,12 +523,14 @@ class OpenCodeConversationAdapter(SessionConversationAdapter):
                     timing = state.get("time") if isinstance(state.get("time"), dict) else {}
                     tool_name = _bounded(part.data.get("tool"), 300)
                     tool_use_id = _bounded(part.data.get("callID") or part.id, 300)
-                    started_ms = int(timing.get("start") or part.created_ms or 0)
-                    ended_ms = int(timing.get("end") or started_ms)
+                    started_at = _millisecond_timestamp(timing.get('start')) or None
+                    ended_at = _millisecond_timestamp(timing.get('end')) or None
+                    duration_ms = (int(timing['end']) - int(timing['start'])
+                                   if started_at and ended_at and int(timing['end']) >= int(timing['start']) else None)
                     events.append(
                         ConversationEvent(
                             type="tool_call",
-                            timestamp=_millisecond_timestamp(started_ms),
+                            timestamp=started_at,
                             content=_bounded(_json_dumps(state.get("input") or {})),
                             tool_name=tool_name,
                             tool_use_id=tool_use_id,
@@ -554,11 +542,11 @@ class OpenCodeConversationAdapter(SessionConversationAdapter):
                     events.append(
                         ConversationEvent(
                             type="tool_result",
-                            timestamp=_millisecond_timestamp(ended_ms),
+                            timestamp=ended_at,
                             content=_content_text(state.get("output") or state.get("error")),
                             tool_name=tool_name,
                             tool_use_id=tool_use_id,
-                            duration_ms=max(ended_ms - started_ms, 0),
+                            duration_ms=duration_ms,
                             success=success,
                         )
                     )
@@ -585,12 +573,12 @@ class SessionConversationAdapterRegistry:
     def supported_agents(self) -> tuple[str, ...]:
         return tuple(sorted(self._adapters))
 
-    def load(self, session_id: str, agent: str, path: Path) -> ConversationTranscript:
+    def load(self, session_id: str, agent: str, path: Path, **options) -> ConversationTranscript:
         normalized_agent = self._agent_key(agent)
         adapter = self._adapters.get(normalized_agent)
         if adapter is None:
             raise ValueError(f"Session detail loading is not implemented for agent '{agent}' yet.")
-        return adapter.load(session_id, path)
+        return adapter.load(session_id, path, **options)
 
     @staticmethod
     def _agent_key(agent: str) -> str:

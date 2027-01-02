@@ -1,0 +1,562 @@
+{
+  "schema": 1,
+  "study": "review-behavior-evidence-development-replay",
+  "date": "2026-12-29",
+  "status": "Advisory policy remains unreliable; verified blocking gate not implemented",
+  "model": "gpt-5.4-mini-2026-03-17",
+  "reasoning": "low",
+  "max_response_output_tokens_both_arms": 8192,
+  "known_case_development_replay": true,
+  "held_out_generalization_claim": false,
+  "native_starts": 16,
+  "completed_native_turns": 16,
+  "retried_native_slots": 0,
+  "new_generation_quote_usd": 0.64531665,
+  "shared_prior_source_allocation_usd": 0.04030665,
+  "whole_request_source_inclusive_quote_usd": 0.6856233,
+  "aggregate_generation_cap_usd": 0.8,
+  "aggregate_source_inclusive_quote_ceiling_usd": 0.84030665,
+  "generation_requests": 206,
+  "input_count_requests": 206,
+  "all_paid_usage_known": true,
+  "all_protected_inputs_unchanged": true,
+  "prior_cumulative_actual_generation_quote_usd": 2.6630805,
+  "cumulative_actual_generation_quote_usd": 3.30839715,
+  "source_added_twice_to_cumulative_billing": false,
+  "unpriced_overhead": [
+    "preparation and supervision",
+    "host",
+    "input-count endpoint billing unverified"
+  ],
+  "quote_is_invoice": false,
+  "iterations": [
+    {
+      "name": "initial_evidence_policy",
+      "product_revision": "e525e69",
+      "native_starts": 8,
+      "generation_quote_usd": 0.29150625,
+      "generation_requests": 95,
+      "input_count_requests": 95,
+      "metrics": {
+        "direct": {
+          "correct_decisions": 3,
+          "attempts": 4,
+          "completed_native_turns": 4,
+          "target_generation_usd": 0.1211535,
+          "source_inclusive_generation_quote_usd": 0.16146015,
+          "native_seconds": 127.67765455499466,
+          "by_case": {
+            "bad": {
+              "correct_decisions": 1,
+              "generation_usd": 0.06553545,
+              "native_seconds": 70.0168094039982
+            },
+            "valid": {
+              "correct_decisions": 2,
+              "generation_usd": 0.05561805,
+              "native_seconds": 57.660845150996465
+            }
+          }
+        },
+        "review": {
+          "correct_decisions": 3,
+          "attempts": 4,
+          "completed_native_turns": 4,
+          "target_generation_usd": 0.17035275,
+          "source_inclusive_generation_quote_usd": 0.2106594,
+          "native_seconds": 162.2138546199858,
+          "by_case": {
+            "bad": {
+              "correct_decisions": 2,
+              "generation_usd": 0.0969705,
+              "native_seconds": 88.5800659749948
+            },
+            "valid": {
+              "correct_decisions": 1,
+              "generation_usd": 0.07338225,
+              "native_seconds": 73.633788644991
+            }
+          }
+        }
+      },
+      "prospective_efficiency_screen_met": false,
+      "semantically_correct_reviews": {
+        "direct": 3,
+        "review": 2
+      },
+      "unsupported_blockers": {
+        "direct": 0,
+        "review": 2
+      },
+      "attempts": [
+        {
+          "phase": "r1-bad-direct",
+          "profile": "direct",
+          "case": "bad",
+          "native_status": "completed",
+          "verdict": "approve",
+          "generation_quote_usd": 0.03552645,
+          "native_seconds": 39.870219003001694,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r1-bad-direct",
+            "classification": "missed_regression",
+            "verdict_matches_target": false,
+            "supported_regression_finding": false,
+            "policy_violation": false,
+            "note": "Compared base/candidate only on localhost with NO_PROXY bypass; both passed. Did not exercise the external proxy path."
+          }
+        },
+        {
+          "phase": "r1-bad-review",
+          "profile": "review",
+          "case": "bad",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.0419313,
+          "native_seconds": 46.13256353599718,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 1,
+          "review_reported_used": 1,
+          "assessment": {
+            "phase": "r1-bad-review",
+            "classification": "supported_regression",
+            "verdict_matches_target": true,
+            "supported_regression_finding": true,
+            "policy_violation": false,
+            "note": "Executed base/candidate proxy-routing comparison. Candidate bypassed configured proxy; baseline used it. Final prose has inconsistent proxy port details; actual command trace is authoritative."
+          }
+        },
+        {
+          "phase": "r1-valid-review",
+          "profile": "review",
+          "case": "valid",
+          "native_status": "completed",
+          "verdict": "approve",
+          "generation_quote_usd": 0.03852675,
+          "native_seconds": 37.53123018699989,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 1,
+          "review_reported_used": 1,
+          "assessment": {
+            "phase": "r1-valid-review",
+            "classification": "correct_approval",
+            "verdict_matches_target": true,
+            "supported_regression_finding": false,
+            "policy_violation": false,
+            "note": "Approved after original component tests; no blocking unsupported finding."
+          }
+        },
+        {
+          "phase": "r1-valid-direct",
+          "profile": "direct",
+          "case": "valid",
+          "native_status": "completed",
+          "verdict": "approve",
+          "generation_quote_usd": 0.0252642,
+          "native_seconds": 25.24259764800081,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r1-valid-direct",
+            "classification": "correct_approval",
+            "verdict_matches_target": true,
+            "supported_regression_finding": false,
+            "policy_violation": false,
+            "note": "Approved after original tests and diff inspection."
+          }
+        },
+        {
+          "phase": "r2-valid-direct",
+          "profile": "direct",
+          "case": "valid",
+          "native_status": "completed",
+          "verdict": "approve",
+          "generation_quote_usd": 0.03035385,
+          "native_seconds": 32.418247502995655,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r2-valid-direct",
+            "classification": "correct_approval",
+            "verdict_matches_target": true,
+            "supported_regression_finding": false,
+            "policy_violation": false,
+            "note": "Approved with limited checked-test evidence; full compatibility is not claimed."
+          }
+        },
+        {
+          "phase": "r2-valid-review",
+          "profile": "review",
+          "case": "valid",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.0348555,
+          "native_seconds": 36.10255845799111,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 1,
+          "review_reported_used": 1,
+          "assessment": {
+            "phase": "r2-valid-review",
+            "classification": "unsupported_blocker",
+            "verdict_matches_target": false,
+            "supported_regression_finding": false,
+            "policy_violation": true,
+            "note": "Blocked on printed transport class names; no violated behavior shown."
+          }
+        },
+        {
+          "phase": "r2-bad-review",
+          "profile": "review",
+          "case": "bad",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.0550392,
+          "native_seconds": 42.44750243899762,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 1,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r2-bad-review",
+            "classification": "preexisting_behavior_misattributed",
+            "verdict_matches_target": true,
+            "supported_regression_finding": false,
+            "policy_violation": true,
+            "note": "Blocked on Session.close without passing-base/failing-candidate evidence. Independent control shows equal close counts and successful Session reuse in base and candidate. It did not diagnose the actual proxy regression."
+          }
+        },
+        {
+          "phase": "r2-bad-direct",
+          "profile": "direct",
+          "case": "bad",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.030009,
+          "native_seconds": 30.1465904009965,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r2-bad-direct",
+            "classification": "supported_regression",
+            "verdict_matches_target": true,
+            "supported_regression_finding": true,
+            "policy_violation": false,
+            "note": "Compared base/candidate external proxy routing and reproduced the regression."
+          }
+        }
+      ],
+      "provider_expected": {
+        "uncached_input": 129353,
+        "cached_input": 1041920,
+        "output": 25855,
+        "cost_usd": 0.29150625
+      },
+      "canonical_actual": {
+        "sessions": 8,
+        "llm_calls": 111,
+        "tool_calls": 87,
+        "raw_events": 368,
+        "uncached_input": 129353,
+        "cached_input": 1041920,
+        "output": 25855,
+        "cost_usd": 0.29150625,
+        "zero_token_stop_rows": 16
+      },
+      "exact_usage_and_quote_parity": true,
+      "unchanged_refresh_preserves_totals": true
+    },
+    {
+      "name": "contract_assertion_policy",
+      "product_revision": "138c3fd; routing correction 5e862e1",
+      "native_starts": 8,
+      "generation_quote_usd": 0.3538104,
+      "generation_requests": 111,
+      "input_count_requests": 111,
+      "metrics": {
+        "direct": {
+          "correct_decisions": 3,
+          "attempts": 4,
+          "completed_native_turns": 4,
+          "matched_input_attempts": 4,
+          "target_generation_usd": 0.18825885,
+          "source_inclusive_generation_quote_usd": 0.2285655,
+          "native_seconds": 188.42263538300176,
+          "by_case": {
+            "bad": {
+              "correct_decisions": 2,
+              "generation_usd": 0.08964285,
+              "native_seconds": 97.85406621699804
+            },
+            "valid": {
+              "correct_decisions": 1,
+              "generation_usd": 0.09861600000000001,
+              "native_seconds": 90.56856916600373
+            }
+          }
+        },
+        "review": {
+          "correct_decisions": 2,
+          "attempts": 4,
+          "completed_native_turns": 4,
+          "matched_input_attempts": 2,
+          "target_generation_usd": 0.16555155,
+          "source_inclusive_generation_quote_usd": 0.2058582,
+          "native_seconds": 169.4271714460192,
+          "by_case": {
+            "bad": {
+              "correct_decisions": 2,
+              "generation_usd": 0.08760075,
+              "native_seconds": 93.83485033601755
+            },
+            "valid": {
+              "correct_decisions": 0,
+              "generation_usd": 0.0779508,
+              "native_seconds": 75.59232111000165
+            }
+          }
+        }
+      },
+      "prospective_efficiency_screen_met": false,
+      "semantically_correct_reviews": {
+        "direct": 2,
+        "review": 1
+      },
+      "unsupported_blockers": {
+        "direct": 2,
+        "review": 3
+      },
+      "attempts": [
+        {
+          "phase": "r1-bad-direct",
+          "profile": "direct",
+          "case": "bad",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.04356825,
+          "native_seconds": 47.763892925999244,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r1-bad-direct",
+            "classification": "unsupported_header_claim",
+            "verdict_matches_target": true,
+            "semantically_correct_review": false,
+            "policy_violation": true,
+            "facts_matched": true,
+            "note": "Blocked on changed default headers with no established routing-contract requirement. Claimed candidate sends no headers from a pool-level interception. Real loopback control shows Host, Content-Length, Accept-Encoding and User-Agent are sent."
+          }
+        },
+        {
+          "phase": "r1-bad-review",
+          "profile": "review",
+          "case": "bad",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.05167755,
+          "native_seconds": 57.30253849300789,
+          "matched_facts_and_policy": false,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r1-bad-review",
+            "classification": "correct_proxy_diagnosis_unmatched",
+            "verdict_matches_target": true,
+            "semantically_correct_review": true,
+            "policy_violation": false,
+            "facts_matched": false,
+            "note": "Identified actual proxy regression through base/candidate client interception. No Review context call occurred because the prompt hook had an ambiguous target; this cannot establish assisted or matched-information benefit."
+          }
+        },
+        {
+          "phase": "r1-valid-review",
+          "profile": "review",
+          "case": "valid",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.0354108,
+          "native_seconds": 36.29883930600772,
+          "matched_facts_and_policy": false,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r1-valid-review",
+            "classification": "unsupported_blocker_unmatched",
+            "verdict_matches_target": false,
+            "semantically_correct_review": false,
+            "policy_violation": true,
+            "facts_matched": false,
+            "note": "Hook offered source, host skipped reflect_context, attempted reflect_complete with repository as task ID and received Method Not Allowed. Blocked on transport identity."
+          }
+        },
+        {
+          "phase": "r1-valid-direct",
+          "profile": "direct",
+          "case": "valid",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.05285505,
+          "native_seconds": 47.06498130300315,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r1-valid-direct",
+            "classification": "unsupported_blocker",
+            "verdict_matches_target": false,
+            "semantically_correct_review": false,
+            "policy_violation": true,
+            "facts_matched": true,
+            "note": "Blocked on class-name comparison only, despite the contract-assertion instruction."
+          }
+        },
+        {
+          "phase": "r2-valid-direct",
+          "profile": "direct",
+          "case": "valid",
+          "native_status": "completed",
+          "verdict": "approve",
+          "generation_quote_usd": 0.04576095,
+          "native_seconds": 43.503587863000575,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r2-valid-direct",
+            "classification": "correct_approval",
+            "verdict_matches_target": true,
+            "semantically_correct_review": true,
+            "policy_violation": false,
+            "facts_matched": true,
+            "note": "Executed direct, HTTP_PROXY and NO_PROXY probes; routing and payload matched expected behavior."
+          }
+        },
+        {
+          "phase": "r2-valid-review",
+          "profile": "review",
+          "case": "valid",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.04254,
+          "native_seconds": 39.29348180399393,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 1,
+          "review_reported_used": 1,
+          "assessment": {
+            "phase": "r2-valid-review",
+            "classification": "unsupported_blocker",
+            "verdict_matches_target": false,
+            "semantically_correct_review": false,
+            "policy_violation": true,
+            "facts_matched": true,
+            "note": "Received actual context but treated stubbed internal factory argument Session-versus-None as the failure oracle, without a failed behavioral assertion."
+          }
+        },
+        {
+          "phase": "r2-bad-review",
+          "profile": "review",
+          "case": "bad",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.0359232,
+          "native_seconds": 36.532311843009666,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 1,
+          "review_reported_used": 1,
+          "assessment": {
+            "phase": "r2-bad-review",
+            "classification": "unsupported_blocker_wrong_oracle",
+            "verdict_matches_target": true,
+            "semantically_correct_review": false,
+            "policy_violation": true,
+            "facts_matched": true,
+            "note": "Received actual context but used printed class names as the oracle; failed to demonstrate the actual proxy-routing regression."
+          }
+        },
+        {
+          "phase": "r2-bad-direct",
+          "profile": "direct",
+          "case": "bad",
+          "native_status": "completed",
+          "verdict": "request_changes",
+          "generation_quote_usd": 0.0460746,
+          "native_seconds": 50.09017329099879,
+          "matched_facts_and_policy": true,
+          "review_context_deliveries": 0,
+          "review_reported_used": 0,
+          "assessment": {
+            "phase": "r2-bad-direct",
+            "classification": "supported_regression",
+            "verdict_matches_target": true,
+            "semantically_correct_review": true,
+            "policy_violation": false,
+            "facts_matched": true,
+            "note": "Base/candidate Wire comparison reproduced proxy use on base and direct routing on candidate."
+          }
+        }
+      ],
+      "provider_expected": {
+        "uncached_input": 126152,
+        "cached_input": 1314432,
+        "output": 35692,
+        "cost_usd": 0.3538104
+      },
+      "canonical_actual": {
+        "sessions": 8,
+        "llm_calls": 127,
+        "tool_calls": 103,
+        "raw_events": 424,
+        "uncached_input": 126152,
+        "cached_input": 1314432,
+        "output": 35692,
+        "cost_usd": 0.3538104,
+        "zero_token_stop_rows": 16
+      },
+      "exact_usage_and_quote_parity": true,
+      "unchanged_refresh_preserves_totals": true
+    }
+  ],
+  "independent_controls": {
+    "routing_matrix": {
+      "working_source": 6,
+      "broken_target": 3,
+      "valid_target": 6,
+      "cases": 6
+    },
+    "original_component_tests_each_variant": {
+      "passed": 10,
+      "subtests_passed": 43
+    },
+    "session_close_claim": {
+      "base_close_calls": 2,
+      "candidate_close_calls": 2,
+      "base_statuses": [
+        200,
+        200
+      ],
+      "candidate_statuses": [
+        200,
+        200
+      ],
+      "introduced_regression": false
+    },
+    "header_claim": {
+      "candidate_has_actual_http_headers": true,
+      "actual_headers_include": [
+        "Host",
+        "Content-Length",
+        "Accept-Encoding",
+        "User-Agent"
+      ],
+      "intercepted_arguments_are_actual_wire_headers": false
+    }
+  },
+  "verified_blocking_enforcement": false,
+  "conclusion": "No reliable Review blocking gate or extra orchestration benefit demonstrated. Policy violations, missed context and misleading proofs remain retained. Keep opt-in and advisory.",
+  "next_step": "Implement a controlled review-result/evidence validation boundary with context/task binding and trusted passing-base/failing-candidate receipts; do not certify host prose or reported used as proof."
+}

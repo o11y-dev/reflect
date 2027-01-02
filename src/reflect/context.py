@@ -3,9 +3,9 @@ from __future__ import annotations
 import sqlite3
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from reflect.changes import (
     ChangeAction,
@@ -13,6 +13,7 @@ from reflect.changes import (
     ChangeReviewAnswer,
     ChangeReviewService,
 )
+from reflect.guidance_efficiency import GuidanceEfficiencyService
 from reflect.improvements.contracts import WorkflowContract, WorkflowMilestoneEvidence
 from reflect.improvements.milestones import (
     WorkflowMilestoneResult,
@@ -24,6 +25,8 @@ from reflect.improvements.models import (
     LoopKind,
     LoopStatus,
     SkillLifecycleState,
+    SkillVersionRecord,
+    WorkflowCandidateRecord,
     WorkflowStatus,
 )
 from reflect.improvements.scope import ImprovementScopeResolver, session_scope_predicate
@@ -34,8 +37,10 @@ from reflect.inspection import (
     PatternType,
     SkillAvailability,
     SkillInspectionAnswer,
+    SkillMatchMode,
 )
 from reflect.memory import MemoryService
+from reflect.memory.models import confidence_metadata
 from reflect.schema.base import ReflectModel
 from reflect.task_runs import (
     MCPSelectedMemoryRef,
@@ -44,12 +49,16 @@ from reflect.task_runs import (
     MCPTaskRunResult,
     MCPTaskRunService,
     MCPTaskRunStatus,
+    TaskStart,
 )
 from reflect.usage import UsageService
+from reflect.utils import _json_loads
+
+SkillExplanationView = Literal["full", "applicability", "instructions"]
 
 
 class ContextMemory(ReflectModel):
-    """A bounded memory result with explicit provenance."""
+    """Untrusted reference data; source freshness never grants authority."""
 
     id: str
     content: str
@@ -57,7 +66,10 @@ class ContextMemory(ReflectModel):
     scope: str = ""
     provider: str
     provenance: str
-    confidence: float = 0.5
+    trust_level: Literal["untrusted_data"] = "untrusted_data"
+    instruction_authority: Literal["none"] = "none"
+    reported_confidence: float | None = None
+    confidence_basis: str = 'unavailable'
     score: float = 0.0
     validation_status: str = ""
     source_kind: str = ""
@@ -92,6 +104,8 @@ class SkillInstallationState(StrEnum):
 
 
 class ContextSkill(ReflectModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     """A versioned skill selected for the current task."""
 
     skill_id: str
@@ -103,6 +117,7 @@ class ContextSkill(ReflectModel):
     registry_lifecycle_state: str
     execution_state: SkillExecutionState
     execution_reason: str
+    applicability_basis: Literal["caller_selected"] = "caller_selected"
     installation_targets: list[str] = Field(default_factory=list)
     installation_state: SkillInstallationState
     installation_requires_operator_approval: bool
@@ -120,6 +135,9 @@ class ReflectContextAnswer(AskAnswer):
     task_run_id: str | None = None
     selected_skills: list[ContextSkill] = Field(default_factory=list)
     next_action: ContextNextAction | None = None
+    tracking_state: str | None = None
+    runtime_session_id: str | None = None
+    link_state: str | None = None
 
 
 class TaskCompletionAnswer(MCPTaskRunResult):
@@ -164,61 +182,100 @@ class ReflectContextService:
         path: Path | None = None,
         memory_provider: str = "local_sqlite",
         memory_limit: int = 5,
+        skill_version_id: str | None = None,
     ) -> ReflectContextAnswer:
-        resolved_path = (path or Path.cwd()).expanduser().resolve()
-        answer = self.improvements.ask(question, task_file=task_file, path=resolved_path)
-        limitations = list(answer.limitations)
-        try:
-            rows = self.memory.select_context(
-                question,
-                path=resolved_path,
-                provider=memory_provider,
-                limit=max(1, min(memory_limit, 20)),
-            )
-        except Exception as exc:  # noqa: BLE001 - context must preserve local guidance
-            rows = []
-            limitations.append(f"Memory provider {memory_provider!r} was unavailable: {exc}")
+        from reflect.store.sqlite import read_transaction, snapshot_incomplete
 
-        memories = [
-            self._context_memory(row, memory_provider)
-            for row in rows
-        ]
-        memories = [memory for memory in memories if memory.validation_status != "stale"]
-        unvalidated = sum(
-            1
-            for memory in memories
-            if memory.provider == "local_sqlite" and memory.validation_status != "validated"
-        )
-        if unvalidated:
-            limitations.append(
-                f"{unvalidated} matching local memory item(s) are unvalidated context, not approved guidance."
-            )
+        with read_transaction(self.conn):
+            resolved_path = (path or Path.cwd()).expanduser().resolve()
+            candidate_id = None
+            if skill_version_id:
+                version, workflow = self.improvements.skills.reviewed_version(skill_version_id)
+                if workflow.lifecycle.deployment.value != "active" or not self.improvements.candidate_is_installed_for_path(
+                    workflow.id, resolved_path, content_hash=version.content_hash,
+                ):
+                    raise ValueError("The selected skill version is not actively installed for this path")
+                candidate_id = workflow.id
+            if snapshot_incomplete(self.conn):
+                if skill_version_id:
+                    raise ValueError("The selected skill version cannot be delivered until the snapshot is ready")
+                answer = AskAnswer(
+                    question=question,
+                    answer="Telemetry insights are unavailable until the snapshot refresh completes.",
+                    guidance=[], evidence=[], rule_score=0,
+                    limitations=["The telemetry snapshot is incomplete; only independent memory context is available."],
+                )
+            else:
+                answer = self.improvements.ask(question, task_file=task_file, path=resolved_path, **({"candidate_id":candidate_id} if candidate_id else {}))
+            if skill_version_id and answer.workflow_id != candidate_id:
+                raise ValueError("The selected skill version is not eligible for this task scope")
+            selected_skills = [self._selected_skill(version, workflow)] if skill_version_id else []
+            limitations = list(answer.limitations)
+            try:
+                rows = [] if memory_limit == 0 else self.memory.select_context(
+                    question,
+                    path=resolved_path,
+                    provider=memory_provider,
+                    limit=max(1, min(memory_limit, 20)),
+                )
+            except Exception as exc:  # noqa: BLE001 - context must preserve local guidance
+                rows = []
+                limitations.append(f"Memory provider {memory_provider!r} was unavailable: {exc}")
 
-        answer_text = answer.answer
-        confidence = answer.confidence
-        if memories and not answer.evidence:
-            answer_text = (
-                f"Reflect found {len(memories)} scoped memory item(s), but no matching approved workflow. "
-                "Treat memory as context and verify it against the current repository state."
+            memories = [
+                self._context_memory(row, memory_provider)
+                for row in rows
+            ]
+            memories = [memory for memory in memories if memory.validation_status != "stale"]
+            unvalidated = sum(
+                1
+                for memory in memories
+                if memory.provider == "local_sqlite" and memory.validation_status != "validated"
             )
-            confidence = min(0.8, sum(memory.confidence for memory in memories) / len(memories))
-        elif memories:
-            answer_text = (
-                f"Reflect found {len(answer.evidence)} workflow or observation item(s) and "
-                f"{len(memories)} scoped memory item(s). Use approved guidance first and treat memory "
-                "as supporting context."
-            )
+            if unvalidated:
+                limitations.append(
+                    f"{unvalidated} matching local memory item(s) are unvalidated context, not approved guidance."
+                )
 
-        return ReflectContextAnswer(
-            **answer.model_dump(exclude={"answer", "evidence", "confidence", "limitations"}),
-            answer=answer_text,
-            evidence=answer.evidence,
-            confidence=confidence,
-            limitations=list(dict.fromkeys(limitations)),
-            memories=memories,
-        )
+            answer_text = answer.answer
+            if memories and not answer.evidence:
+                answer_text = (
+                    f"Reflect found {len(memories)} scoped memory item(s), but no matching approved workflow. "
+                    "Treat memory as context and verify it against the current repository state."
+                )
+            elif memories:
+                answer_text = (
+                    f"Reflect found {len(answer.evidence)} workflow or observation item(s) and "
+                    f"{len(memories)} scoped memory item(s). "
+                    + ("Use explicitly selected guidance first and treat memory as supporting context."
+                       if selected_skills else "Workflow candidates remain unassessed; treat memory as supporting context.")
+                )
+
+            return ReflectContextAnswer(
+                **answer.model_dump(exclude={"answer", "evidence", "limitations", "guidance"}),
+                answer=answer_text,
+                evidence=answer.evidence,
+                limitations=list(dict.fromkeys(limitations)),
+                memories=memories,
+                selected_skills=selected_skills,
+                guidance=[],  # Exact instructions live only in selected_skills, never duplicated step arrays.
+            )
 
     def begin_task(
+        self, question: str, *, task_file: Path | None = None, path: Path | None = None,
+        memory_provider: str = "local_sqlite", memory_limit: int = 5,
+        runtime_session_id: str | None = None, runtime_agent: str | None = None,
+        skill_version_id: str | None = None,
+    ) -> ReflectContextAnswer:
+        answer, start = self.prepare_task(
+            question, task_file=task_file, path=path, memory_provider=memory_provider,
+            memory_limit=memory_limit, runtime_session_id=runtime_session_id, runtime_agent=runtime_agent,
+            skill_version_id=skill_version_id,
+        )
+        self.task_runs.apply_start(start)
+        return answer.model_copy(update={"tracking_state": "applied"})
+
+    def prepare_task(
         self,
         question: str,
         *,
@@ -226,24 +283,44 @@ class ReflectContextService:
         path: Path | None = None,
         memory_provider: str = "local_sqlite",
         memory_limit: int = 5,
-    ) -> ReflectContextAnswer:
-        """Return task guidance and record a privacy-safe MCP guidance run."""
+        runtime_session_id: str | None = None,
+        runtime_agent: str | None = None,
+        skill_version_id: str | None = None,
+        evaluation_treatment=None,
+    ) -> tuple[ReflectContextAnswer, TaskStart]:
+        """Freeze guidance and task metadata without writing to the store."""
 
         resolved_path = (path or Path.cwd()).expanduser().resolve()
         resolved_task = task_file.expanduser().resolve() if task_file else None
-        answer = self.ask(
-            question,
-            task_file=resolved_task,
-            path=resolved_path,
-            memory_provider=memory_provider,
-            memory_limit=memory_limit,
-        )
-        selected_skills = self._selected_skills(answer.workflow_id)
+        if evaluation_treatment is not None:
+            if skill_version_id and skill_version_id != evaluation_treatment.version_id:
+                raise ValueError("The selected skill version differs from the frozen evaluation version")
+            if resolved_path != Path(evaluation_treatment.project_root).resolve():
+                raise ValueError("The evaluation context path differs from its frozen project scope")
+            candidate = self.improvements.workflows.show(evaluation_treatment.candidate_id)
+            if candidate.status.value not in {"approved", "active"} or candidate.revision_hash != evaluation_treatment.revision_hash:
+                raise ValueError("The reviewed evaluation workflow changed")
+            memory_limit = 0
+        from reflect.store.sqlite import read_transaction
+
+        with read_transaction(self.conn):
+            answer = self.ask(
+                question,
+                task_file=resolved_task,
+                path=resolved_path,
+                memory_provider=memory_provider,
+                memory_limit=memory_limit,
+                skill_version_id=skill_version_id,
+            )
+            selected_skills = answer.selected_skills
+            if evaluation_treatment and any(skill.content_hash != evaluation_treatment.content_hash or skill.instructions != evaluation_treatment.instructions[:20_000] for skill in selected_skills):
+                raise ValueError("The exact frozen skill instructions changed")
         skill_refs = [
             MCPSelectedSkillRef(
                 skill_id=skill.skill_id,
                 version_id=skill.version_id,
                 slug=skill.slug,
+                applicability_basis=skill.applicability_basis,
             )
             for skill in selected_skills
         ]
@@ -256,25 +333,33 @@ class ReflectContextService:
             )
             for memory in answer.memories
         ]
-        task_run_id = self.task_runs.start(
+        start = TaskStart.capture(
             question=question,
             workspace_path=resolved_path,
             task_file_path=resolved_task,
             workflow_id=answer.workflow_id,
             selected_skills=skill_refs,
             selected_memories=memory_refs,
+            runtime_session_id=runtime_session_id,
+            runtime_agent=runtime_agent,
+            session_hint=self.usage.runtime_session_hint(),
         )
         return answer.model_copy(
             update={
-                "task_run_id": task_run_id,
+                "task_run_id": start.task_run_id,
                 "selected_skills": selected_skills,
+                "runtime_session_id": start.runtime_session_id,
+                "link_state": start.status().link_state.value,
                 "next_action": ContextNextAction(
                     tool="reflect_complete",
-                    arguments={"task_run_id": task_run_id},
+                    arguments={"task_run_id": start.task_run_id,
+                               **({"runtime_session_id": start.runtime_session_id,
+                                   "runtime_agent": start.runtime_agent or ""}
+                                  if start.runtime_session_id else {})},
                     when="After completing task validation and before the final response.",
                 ),
             }
-        )
+        ), start
 
     def complete_task(
         self,
@@ -283,6 +368,8 @@ class ReflectContextService:
         outcome: MCPTaskOutcome | str,
         verification_passed: bool | None = None,
         summary_redacted: str = "",
+        runtime_session_id: str | None = None,
+        runtime_agent: str | None = None,
     ) -> TaskCompletionAnswer:
         """Record the agent-reported outcome for one MCP guidance run."""
 
@@ -291,6 +378,8 @@ class ReflectContextService:
             outcome=outcome,
             verification_passed=verification_passed,
             summary_redacted=summary_redacted,
+            runtime_session_id=runtime_session_id,
+            runtime_agent=runtime_agent,
         )
         return TaskCompletionAnswer(
             **result.model_dump(mode="python"),
@@ -335,6 +424,7 @@ class ReflectContextService:
         all_findings = self.improvements.list_findings(limit=500, scope=scope)
         findings = all_findings[page_offset : page_offset + page_limit]
         attribution_complete = self.improvements.repository.finding_evidence_complete()
+        analysis_state, coverage, limitations = self.improvements.repository.analysis_readiness(scope)
         serialized: list[dict[str, Any]] = []
         for finding in findings:
             evidence_count = len(finding.evidence)
@@ -382,16 +472,20 @@ class ReflectContextService:
             "provenance": "local_telemetry",
             "resolved_scope": scope.model_dump(mode="json"),
             "attribution_complete": attribution_complete,
+            "analysis_state": analysis_state,
+            "analysis_pending": analysis_state != "ready",
+            "evidence_state": "current" if analysis_state == "ready" else "recorded",
+            "analysis_coverage": coverage,
             "freshness": {
                 "evidence_cutoff": evidence_cutoff,
                 "last_successful_refresh": last_successful_refresh,
                 "excluded_new_sessions": excluded_new_sessions,
                 "safe_for_before_after": bool(
                     evidence_cutoff and last_successful_refresh and attribution_complete
-                    and excluded_new_sessions == 0
+                    and excluded_new_sessions == 0 and analysis_state == "ready"
                 ),
             },
-            "limitations": (
+            "limitations": limitations + (
                 []
                 if attribution_complete
                 else [
@@ -405,6 +499,7 @@ class ReflectContextService:
         self,
         *,
         query: str = "",
+        match_mode: SkillMatchMode = SkillMatchMode.ALL_TERMS,
         lifecycle: SkillLifecycleState | None = None,
         availability: SkillAvailability = SkillAvailability.ANY,
         source_agent: str | None = None,
@@ -415,6 +510,7 @@ class ReflectContextService:
 
         return self.agent_inspection.search_skills(
             query=query,
+            match_mode=match_mode,
             lifecycle=lifecycle,
             availability=availability,
             source_agent=source_agent,
@@ -452,10 +548,14 @@ class ReflectContextService:
     ) -> dict[str, Any]:
         """Inspect persisted impact checks without recomputing measurements."""
 
+        from reflect.store.sqlite import snapshot_incomplete
+
+        pending = snapshot_incomplete(self.conn)
+        evidence_state = {"analysis_pending": pending, "evidence_state": "recorded" if pending else "current"}
         bounded_limit = max(1, min(limit, 100))
         if impact_id:
             try:
-                comparison = self.improvements.measurements.sessions(impact_id)
+                comparison = self.improvements.measurements.sessions(impact_id, recorded_only=pending)
             except KeyError:
                 return {
                     "found": False,
@@ -466,27 +566,21 @@ class ReflectContextService:
             impact_check = next(
                 (
                     item
-                    for item in self.improvements.measurements.list(limit=500)
-                    if item["id"] == impact_id
+                    for item in self.improvements.measurements.list(limit=1, measurement_id=impact_id, recorded_only=pending)
                 ),
                 None,
             )
             return {
                 "found": True,
+                **evidence_state,
                 "provenance": "reflect_measurement_ledger",
                 "impact_check": impact_check,
                 "comparison": comparison,
             }
 
-        query_limit = 500 if workflow_id else bounded_limit
-        impact_checks = self.improvements.measurements.list(limit=query_limit)
-        if workflow_id:
-            impact_checks = [
-                item
-                for item in impact_checks
-                if item["candidate_id"] == workflow_id
-            ][:bounded_limit]
+        impact_checks = self.improvements.measurements.list(limit=bounded_limit, candidate_id=workflow_id, recorded_only=pending)
         return {
+            **evidence_state,
             "impact_checks": impact_checks,
             "count": len(impact_checks),
             "provenance": "reflect_measurement_ledger",
@@ -496,6 +590,18 @@ class ReflectContextService:
         """Return a read-only task lifecycle snapshot."""
 
         return self.task_runs.status(task_run_id)
+
+    def guidance_efficiency(
+        self, *, repo_id: str, task_archetype_id: str, model: str, limit: int = 100
+    ) -> dict[str, Any]:
+        """Compare observed, verified task units with and without Reflect guidance."""
+
+        return GuidanceEfficiencyService(self.conn).compare(
+            repo_id=repo_id,
+            task_archetype_id=task_archetype_id,
+            model=model,
+            limit=limit,
+        )
 
     def record_milestone(
         self,
@@ -542,7 +648,16 @@ class ReflectContextService:
 
         return self.change_reviews.apply(approval_token)
 
-    def explain(self, entity_id: str) -> dict[str, Any]:
+    def explain(self, entity_id: str, *, view: SkillExplanationView = "full") -> dict[str, Any]:
+        if view not in {"full", "applicability", "instructions"}:
+            raise ValueError(f"Unknown skill explanation view: {view}")
+        if view != "full":
+            return self._skill_version_view(entity_id, view=view)
+        if entity_id.startswith('skill_learning_'):
+            from reflect.improvements.skill_learning import SkillLearningService
+            learning = SkillLearningService(self.conn).inspect(entity_id)
+            return {'found': learning is not None, 'kind': 'skill_completion_assessment',
+                    'provenance': 'reflect_canonical_completion', 'entity': learning}
         observation = self.improvements.repository.get_observation(entity_id)
         if observation is not None:
             ledger = self.improvements.finding_evidence_ledger(entity_id, limit=50)
@@ -586,11 +701,13 @@ class ReflectContextService:
             except KeyError:
                 pass
             else:
+                from reflect.improvements.skill_learning import SkillLearningService
                 return {
                     "found": True,
                     "kind": "task_run",
                     "provenance": "reflect_mcp_task_ledger",
-                    "entity": task_run.model_dump(mode="json"),
+                    "entity": {**task_run.model_dump(mode="json"),
+                               'learning': SkillLearningService(self.conn).inspect(entity_id)},
                 }
         if entity_id.startswith("change_review_"):
             review = self.change_reviews.inspect(entity_id)
@@ -618,7 +735,9 @@ class ReflectContextService:
                     "provider": memory.get("provider"),
                     "provider_memory_id": memory.get("provider_memory_id"),
                     "provider_status": memory.get("provider_status"),
-                    "confidence": memory.get("confidence"),
+                    "trust_level": "untrusted_data",
+                    "instruction_authority": "none",
+                    **confidence_metadata(memory.get('reported_confidence')),
                     "validation_status": memory.get("validation_status"),
                     "stale_reason": memory.get("stale_reason") or "",
                     "source_metadata": source,
@@ -642,28 +761,54 @@ class ReflectContextService:
             agent=agent,
         ).model_dump(mode="json")
 
-    def _selected_skills(self, workflow_id: str | None) -> list[ContextSkill]:
-        if not workflow_id:
-            return []
-        workflow = self.improvements.repository.get_candidate(workflow_id)
-        if workflow is None or workflow.status.value not in {"approved", "active"}:
-            return []
-        self.improvements.skills.sync_workflow_candidates([workflow_id])
-        try:
-            skill = self.improvements.skills.skill_for_candidate(workflow_id)
-            detail = self.improvements.skills.show(skill.id)
-        except (KeyError, RuntimeError):
-            return []
-        current = next(
-            (
-                version
-                for version in detail.versions
-                if version.id == detail.skill.current_version_id
-            ),
-            detail.versions[0] if detail.versions else None,
-        )
-        if current is None:
-            return []
+    def _skill_version_view(self, version_id: str, *, view: SkillExplanationView) -> dict[str, Any]:
+        row = self.conn.execute(
+            """SELECT v.id, v.skill_id, v.content_hash, v.content_markdown, v.workflow_json,
+                      s.slug, s.lifecycle_state, wc.status
+               FROM skill_versions v JOIN skills s ON s.id=v.skill_id
+               LEFT JOIN workflow_candidates wc ON wc.id=v.workflow_candidate_id
+               WHERE v.id=?""",
+            (version_id,),
+        ).fetchone()
+        if row is None:
+            return {"found": False, "reason": "skill_version_not_found", "entity_id": version_id}
+        entity = {"workflow_status": row[7], "registry_lifecycle_state": row[6]}
+        if view == "instructions":
+            entity.update({
+                "version": {"id": row[0], "content_hash": row[2], "content_markdown": row[3]},
+                "instructions_truncated": False,
+            })
+        else:
+            workflow = _json_loads(row[4])
+            truncated = False
+
+            def bounded(text: str, limit: int = 300) -> str:
+                nonlocal truncated
+                encoded = text.encode("utf-8")
+                truncated |= len(encoded) > limit
+                return encoded[:limit].decode("utf-8", errors="ignore")
+
+            conditions = {}
+            for key in ("preconditions", "abstain_when"):
+                values = workflow.get(key) or []
+                truncated |= len(values) > 8
+                conditions[key] = [bounded(str(value)) for value in values[:8]]
+            entity.update({
+                "skill_id": row[1], "version_id": row[0], "content_hash": row[2],
+                "slug": bounded(str(workflow.get("slug") or row[5]), 128),
+                "description": bounded(str(workflow.get("description") or ""), 500),
+                "conditions_available": all(key in workflow for key in ("preconditions", "abstain_when")),
+                "applicability_state": "unassessed", **conditions,
+                "preview_truncated": truncated,
+            })
+        return {"found": True, "kind": "skill_version", "provenance": "reflect_skill_registry", "entity": entity}
+
+    def _selected_skill(self, current: SkillVersionRecord, workflow: WorkflowCandidateRecord) -> ContextSkill:
+        metadata = self.conn.execute(
+            "SELECT slug, name, lifecycle_state FROM skills WHERE id=?", (current.skill_id,),
+        ).fetchone()
+        if metadata is None:
+            raise ValueError("The selected skill version is no longer available")
         instructions_limit = 20_000
         instructions_truncated = len(current.content_markdown) > instructions_limit
         execution_state = (
@@ -674,44 +819,47 @@ class ReflectContextService:
         execution_reason = (
             "Retrieve the complete versioned instructions before following this skill."
             if instructions_truncated
-            else "The linked workflow is approved or active and its inline instructions are complete."
+            else "The caller selected this exact reviewed, installed version; applicability remains caller-assessed."
         )
-        installation_targets = detail.skill.installation_targets
-        return [
-            ContextSkill(
-                skill_id=detail.skill.id,
-                version_id=current.id,
-                slug=detail.skill.slug,
-                name=detail.skill.name,
-                description=detail.skill.description,
-                workflow_status=workflow.status.value,
-                registry_lifecycle_state=detail.skill.lifecycle_state.value,
-                execution_state=execution_state,
-                execution_reason=execution_reason,
-                installation_targets=installation_targets,
-                installation_state=(
-                    SkillInstallationState.INSTALLED
-                    if installation_targets
-                    else SkillInstallationState.NOT_INSTALLED
-                ),
-                installation_requires_operator_approval=True,
-                content_hash=current.content_hash,
-                workflow_contract=WorkflowContract.from_raw(
-                    current.workflow.get("workflow_contract")
-                ),
-                instructions=current.content_markdown[:instructions_limit],
-                instructions_truncated=instructions_truncated,
-                full_instructions_action=(
-                    ContextNextAction(
-                        tool="reflect_explain",
-                        arguments={"entity_id": current.id},
-                        when="Before following this skill because its inline instructions are truncated.",
-                    )
-                    if instructions_truncated
-                    else None
-                ),
-            )
-        ]
+        installation_targets = [str(row[0]) for row in self.conn.execute(
+            """SELECT i.target_path FROM interventions i
+               JOIN workflow_versions v ON v.id=i.workflow_version_id
+               WHERE v.candidate_id=? AND i.status='active' AND i.applied_hash=?
+               ORDER BY i.target_path LIMIT 100""", (workflow.id, current.content_hash),
+        )]
+        return ContextSkill(
+            skill_id=current.skill_id,
+            version_id=current.id,
+            slug=str(current.workflow.get("slug") or metadata[0]),
+            name=str(current.workflow.get("slug") or metadata[1]),
+            description=str(current.workflow.get("description") or ""),
+            workflow_status=workflow.status.value,
+            registry_lifecycle_state=str(metadata[2]),
+            execution_state=execution_state,
+            execution_reason=execution_reason,
+            installation_targets=installation_targets,
+            installation_state=(
+                SkillInstallationState.INSTALLED
+                if installation_targets
+                else SkillInstallationState.NOT_INSTALLED
+            ),
+            installation_requires_operator_approval=True,
+            content_hash=current.content_hash,
+            workflow_contract=WorkflowContract.from_raw(
+                current.workflow.get("workflow_contract")
+            ),
+            instructions=current.content_markdown[:instructions_limit],
+            instructions_truncated=instructions_truncated,
+            full_instructions_action=(
+                ContextNextAction(
+                    tool="reflect_explain",
+                    arguments={"entity_id": current.id, "view": "instructions"},
+                    when="Before following this skill because its inline instructions are truncated.",
+                )
+                if instructions_truncated
+                else None
+            ),
+        )
 
     def _skill_explanation(self, entity_id: str) -> dict[str, Any] | None:
         version_row = self.conn.execute(
@@ -738,15 +886,15 @@ class ReflectContextService:
         source_execution_units = self.agent_inspection.skill_source_execution_units(
             version.id
         )
-        usage_sessions = [
+        usage_occurrences = [
             item
-            for item in detail.usage_sessions
-            if item.skill_version_id in {None, version.id}
+            for item in detail.usage_occurrences
+            if version_row is None or item.skill_version_id == version.id
         ]
         measurements = [
             item
             for item in detail.measurements
-            if item.skill_version_id in {None, version.id}
+            if version_row is None or item.skill_version_id == version.id
         ]
         return {
             "found": True,
@@ -760,8 +908,8 @@ class ReflectContextService:
                 "source_execution_units": [
                     item.model_dump(mode="json") for item in source_execution_units
                 ],
-                "usage_sessions": [
-                    item.model_dump(mode="json") for item in usage_sessions[:50]
+                "usage_occurrences": [
+                    item.model_dump(mode="json") for item in usage_occurrences[:50]
                 ],
                 "measurements": [
                     item.model_dump(mode="json") for item in measurements[:50]
@@ -779,16 +927,15 @@ class ReflectContextService:
         return ContextMemory(
             id=str(row.get("id") or row.get("memory_id") or ""),
             content=str(
-                row.get("context_content")
-                or row.get("content_preview_redacted")
-                or row.get("content")
-                or ""
+                row["context_content"] if "context_content" in row else (
+                    row.get("content_preview_redacted") or row.get("content") or ""
+                )
             )[:4_000],
             type=str(row.get("type") or ""),
             scope=str(row.get("scope") or ""),
             provider=provider,
             provenance="local_memory" if provider == "local_sqlite" else "provider_memory",
-            confidence=float(row.get("confidence") or 0.5),
+            **confidence_metadata(row.get('reported_confidence')),
             score=float(row.get("score") or 0.0),
             validation_status=str(row.get("validation_status") or ""),
             source_kind=str(source.get("source_kind") or row.get("source") or ""),

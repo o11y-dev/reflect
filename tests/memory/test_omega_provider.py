@@ -115,7 +115,7 @@ def test_omega_remember_uses_public_store_contract_and_preserves_provenance(tmp_
         content="Keep release gates evidence-backed.",
         type="repo_convention",
         scope="project",
-        confidence=0.9,
+        reported_confidence=0.9,
         sensitivity="private",
         source_metadata=MemorySourceMetadata(
             source_kind="filesystem_instruction_scan",

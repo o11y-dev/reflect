@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from reflect.context import ReflectContextService
 from reflect.improvements.models import SkillLifecycleState
 from reflect.improvements.service import ImprovementService
@@ -30,6 +32,74 @@ def _stage_skill(
         session_ids=session_ids or [],
         source_agent="codex",
     )[0]
+
+
+@pytest.mark.parametrize(("query", "expected_terms"), [
+    ("pydantic preserve whitespace literal instructions envelope validation JSON roundtrip", {"preserve", "literal", "whitespace"}),
+    ("pydantic instruction envelope preserve whitespace JSON roundtrip content hash", {"preserve", "whitespace"}),
+])
+def test_partial_term_skill_search_retrieves_unassessed_metadata_without_changing_strict_filters(tmp_path, query, expected_terms):
+    from reflect.inspection import SkillMatchMode
+
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        _stage_skill(conn, name="literal-fields", description="Preserve literal field whitespace")
+        _stage_skill(conn, name="other-review", description="Review deployment permissions")
+        context = ReflectContextService(conn)
+        before = conn.total_changes
+        strict = context.skills_search(query=query)
+        partial = context.skills_search(query=query, match_mode=SkillMatchMode.ANY_TERMS)
+        assert conn.total_changes == before
+        assert strict.count == 0
+        assert [skill.slug for skill in partial.skills] == ["literal-fields"]
+        assert partial.match_mode == "any_terms"
+        assert partial.applicability_state == "unassessed"
+        assert set(partial.matched_query_terms[partial.skills[0].id]) == expected_terms
+        assert "content_markdown" not in partial.model_dump_json()
+    finally:
+        conn.close()
+
+
+def test_partial_term_search_keeps_lifecycle_installation_and_agent_filters(tmp_path):
+    from reflect.inspection import SkillMatchMode
+
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    root = tmp_path / "project"
+    (root / ".git").mkdir(parents=True)
+    try:
+        candidate = _stage_skill(conn, name="review-whitespace", description="Preserve literal whitespace")
+        _stage_skill(conn, name="pending-whitespace", description="Preserve literal whitespace")
+        improvements = ImprovementService(conn)
+        improvements.workflows.apply(candidate, project_root=root)
+        improvements.skills.sync_workflow_candidates()
+        context = ReflectContextService(conn)
+        answer = context.skills_search(query="literal whitespace for a new target", match_mode=SkillMatchMode.ANY_TERMS,
+                                       lifecycle=SkillLifecycleState.ACTIVE, availability=SkillAvailability.INSTALLED,
+                                       source_agent="codex")
+        assert [skill.slug for skill in answer.skills] == ["review-whitespace"]
+        assert context.skills_search(query="whitespace", match_mode=SkillMatchMode.ANY_TERMS,
+                                     source_agent="another-client").count == 0
+        assert context.skills_search(query="???", match_mode=SkillMatchMode.ANY_TERMS).count == 0
+    finally:
+        conn.close()
+
+
+def test_partial_search_ranks_distinct_word_matches_and_bounds_explanations(tmp_path):
+    from reflect.inspection import SkillMatchMode
+
+    conn = connect_sqlite(tmp_path / "reflect.db")
+    try:
+        _stage_skill(conn, name="a-one-term", description="Preserve literal fields")
+        _stage_skill(conn, name="z-two-terms", description="Preserve literal whitespace")
+        answer = ReflectContextService(conn).skills_search(
+            query="whitespace literal literal unrelated", match_mode=SkillMatchMode.ANY_TERMS, limit=1,
+        )
+        assert [skill.slug for skill in answer.skills] == ["z-two-terms"]
+        assert answer.count == 2
+        assert answer.truncated is True
+        assert answer.matched_query_terms == {answer.skills[0].id: ["whitespace", "literal"]}
+    finally:
+        conn.close()
 
 
 def test_agent_skill_search_filters_existing_registry_without_refreshing(tmp_path):
@@ -79,10 +149,10 @@ def test_agent_skill_search_filters_existing_registry_without_refreshing(tmp_pat
             """
             INSERT INTO skill_measurements(
               id, skill_id, skill_version_id, metric_name, before_value,
-              after_value, verdict, confidence, measured_at, details_json,
+              after_value, verdict, measured_at, details_json,
               created_at, updated_at
             ) VALUES ('measurement-1', ?, ?, 'verification_pass_rate',
-                      0.5, 1.0, 'improved', 0.9, ?, '{}', ?, ?)
+                      0.5, 1.0, 'improved', ?, '{}', ?, ?)
             """,
             (release_skill.skill.id, release_version_id, now, now, now),
         )
@@ -104,9 +174,8 @@ def test_agent_skill_search_filters_existing_registry_without_refreshing(tmp_pat
         assert answer.skills[0].evidence_count >= 1
         explanation = service.explain(release_version_id)
         assert explanation["kind"] == "skill_version"
-        source = explanation["entity"]["source_execution_units"][0]
-        assert source["execution_unit_id"] == "source-unit"
-        assert source["session_id"] == "source-session"
+        # A manual draft does not inherit checked support from an entire session.
+        assert explanation["entity"]["source_execution_units"] == []
         assert explanation["entity"]["measurements"][0]["id"] == "measurement-1"
     finally:
         conn.close()
@@ -169,10 +238,10 @@ def test_context_impact_lists_and_explains_persisted_measurements(tmp_path):
             INSERT INTO measurements(
               id, intervention_id, metric_name, cohort_json, before_value,
               after_value, before_count, after_count, delta, verdict,
-              confidence, confounders_json, measured_at, created_at, updated_at
+              confounders_json, measured_at, created_at, updated_at
             ) VALUES (
               'impact-1', ?, 'unverified_change_sessions', ?, 1.0,
-              0.0, 1, 1, -1.0, 'improved', 0.9, '[]', ?, ?, ?
+              0.0, 1, 1, -1.0, 'improved', '[]', ?, ?, ?
             )
             """,
             (
@@ -201,8 +270,14 @@ def test_context_impact_lists_and_explains_persisted_measurements(tmp_path):
         assert listed["count"] == 1
         assert listed["impact_checks"][0]["id"] == "impact-1"
         assert explained["found"] is True
-        assert explained["impact_check"]["verdict"] == "improved"
-        assert explained["comparison"]["snapshot_exact"] is True
+        # This historical fixture has no archetype evidence for either unit.
+        assert explained["impact_check"]["verdict"] == "insufficient_data"
+        assert explained["impact_check"]["recorded_result"]["verdict"] == "improved"
+        assert explained["impact_check"]["delta"] is None
+        assert explained["comparison"]["snapshot_exact"] is False
+        assert explained["comparison"]["invalid_members"]["before-unit"] == [
+            "Archetype is missing or mixed."
+        ]
         assert explained["comparison"]["before_execution_units"][0]["session_id"] == (
             "before-session"
         )
@@ -215,6 +290,24 @@ def test_context_impact_lists_and_explains_persisted_measurements(tmp_path):
             "impact_id": "missing",
             "provenance": "reflect_measurement_ledger",
         }
+        # A preserved policy revision remains inspectable beyond the recent
+        # list cap; exact lookup must not validate 500 unrelated measurements.
+        conn.execute("""WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value+1 FROM n WHERE value<501)
+            INSERT INTO measurements(id,intervention_id,metric_name,cohort_json,before_count,after_count,
+                verdict,confounders_json,measured_at,created_at,updated_at)
+            SELECT 'newer-'||value,intervention_id,metric_name,'{}',0,0,'insufficient_data','[]',
+                strftime('%Y-%m-%dT%H:%M:%SZ','2026-11-01','+'||value||' seconds'),created_at,updated_at
+                FROM measurements,n WHERE id='impact-1'""")
+        assert service.impact(impact_id="impact-1")["impact_check"]["id"] == "impact-1"
+        from reflect.store.sqlite import mark_snapshot
+
+        mark_snapshot(conn, ready=False)
+        retained = service.impact(impact_id="impact-1")
+        assert retained["analysis_pending"] is True
+        assert retained["evidence_state"] == "recorded"
+        assert [item["execution_unit_id"] for item in retained["comparison"]["before_execution_units"]] == ["before-unit"]
+        assert retained["comparison"]["before_execution_units"][0]["snapshot_missing"] is True
+        assert retained["comparison"]["missing_snapshot_execution_unit_ids"] == ["before-unit", "after-unit"]
     finally:
         conn.close()
 
@@ -235,7 +328,7 @@ def test_agent_pattern_inspection_and_explain_cover_workflows_and_loops(tmp_path
             INSERT INTO loop_patterns(
               id, fingerprint, kind, title, summary, scope_type, scope_id,
               occurrence_count, affected_session_count, state_change_count,
-              confidence, status, evidence_json, first_seen_at, last_seen_at,
+              rule_score, status, evidence_json, first_seen_at, last_seen_at,
               created_at, updated_at
             ) VALUES (?, 'release-retry', 'stalled', 'Release retry loop',
                       'Repeated release validation without a state change.',
@@ -275,11 +368,16 @@ def test_completed_task_is_reconciled_when_runtime_session_is_ingested(
             name="safe-release",
             description="Publish a release with validation.",
         )
-        ImprovementService(conn).workflows.apply(candidate_id, project_root=tmp_path)
+        improvements = ImprovementService(conn)
+        improvements.workflows.apply(candidate_id, project_root=tmp_path)
+        improvements.skills.sync_workflow_candidates([candidate_id])
         monkeypatch.setenv("REFLECT_SESSION_ID", "late-session")
 
         service = ReflectContextService(conn)
-        started = service.begin_task("Publish the safe release with validation", path=tmp_path)
+        started = service.begin_task(
+            "Publish the safe release with validation", path=tmp_path,
+            skill_version_id=improvements.skills.skill_for_candidate(candidate_id).current_version_id,
+        )
         assert len(started.selected_skills) == 1
         completed = service.complete_task(
             started.task_run_id,

@@ -555,7 +555,7 @@ class ChangeReviewService:
         ledger = self.workflows.repository.workflow_evidence_ledger(candidate.id, limit=10)
         return {
             "support_execution_unit_count": candidate.support_execution_unit_count,
-            "confidence": candidate.confidence,
+            "rule_score": candidate.rule_score,
             "provenance_session_count": ledger.provenance_session_count,
             "provenance_sessions": [
                 {

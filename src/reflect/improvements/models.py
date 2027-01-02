@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
+from reflect.heuristics import GROUPING_BASIS
 from reflect.schema.base import ReflectModel
 
 
@@ -64,6 +65,7 @@ class WorkflowSourceKind(StrEnum):
 
     RULE_BLUEPRINT = "rule_blueprint"
     AGENT_AUTHORED = "agent_authored"
+    USER_AUTHORED = "user_authored"
     MANUAL_SKILL_FILE = "manual_skill_file"
 
 
@@ -76,6 +78,7 @@ class WorkflowArtifactKind(StrEnum):
 class SkillOrigin(StrEnum):
     RULE_BLUEPRINT = "rule_blueprint"
     AGENT_AUTHORED = "agent_authored"
+    USER_AUTHORED = "user_authored"
     IMPORTED = "imported"
 
 
@@ -165,8 +168,37 @@ class EvidenceRef(ReflectModel):
     llm_call_id: str | None = None
     file_id: str | None = None
     memory_id: str | None = None
-    confidence: float = Field(default=1.0, ge=0, le=1)
+    rule_score: float = Field(default=1.0, ge=0, le=1, description='Uncalibrated evidence rule weight, not a probability')
     attrs: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskIntent(ReflectModel):
+    family: str | None = None
+    source_refs: list[EvidenceRef] = Field(default_factory=list)
+    target_refs: list[str] = Field(default_factory=list)
+    state: Literal["identified", "inferred", "mixed", "unknown"] = "unknown"
+    basis: Literal['declared', 'keyword_rules', 'unknown'] = 'unknown'
+    rule_version: int | None = None
+    matched_terms: list[str] = Field(default_factory=list)
+    reason: str
+
+
+class ProcedureStep(ReflectModel):
+    action: str
+    target_parameter: str
+    evidence_required: str
+    decision: str = ""
+    source_kind: Literal["observed", "user_instruction", "proposed"]
+    source_refs: list[EvidenceRef] = Field(default_factory=list)
+
+
+class ProcedureDefinition(ReflectModel):
+    task_intent: TaskIntent
+    applicability: dict[str, str]
+    inputs: list[str]
+    steps: list[ProcedureStep]
+    stop_conditions: list[str]
+    expected_output: str
 
 
 class ObservationSessionRef(ReflectModel):
@@ -195,9 +227,9 @@ class ObservationDraft(ReflectModel):
     baseline_query: dict[str, Any] = Field(default_factory=dict)
     impact_score: float = Field(ge=0, le=100)
     severity: Severity
-    confidence: float = Field(ge=0, le=1)
-    occurrence_count: int = Field(default=1, ge=1)
-    affected_session_count: int = Field(default=1, ge=1)
+    rule_score: float = Field(ge=0, le=1)
+    occurrence_count: int = Field(default=1, ge=0)
+    affected_session_count: int = Field(default=1, ge=0)
     actionability: str = "review"
     repo_id: str | None = None
     evidence: list[EvidenceRef] = Field(default_factory=list)
@@ -275,6 +307,7 @@ class WorkflowLifecycleProjection(ReflectModel):
 
 
 class WorkflowCandidateRecord(ReflectModel):
+    grouping_basis: dict[str, Any] = Field(default_factory=lambda: dict(GROUPING_BASIS))
     id: str
     observation_id: str
     action_type: str
@@ -286,7 +319,7 @@ class WorkflowCandidateRecord(ReflectModel):
     contract_signature: str
     revision_hash: str
     support_execution_unit_count: int = Field(default=0, ge=0)
-    confidence: float = Field(ge=0, le=1)
+    rule_score: float = Field(ge=0, le=1)
     target_metric: str
     target_value: float | None = None
     measurement_window: int = Field(default=10, ge=1)
@@ -371,6 +404,8 @@ class SkillRecord(ReflectModel):
     current_version_id: str | None = None
     current_version: int | None = None
     current_version_status: SkillVersionStatus | None = None
+    pending_workflow_candidate_id: str | None = None
+    pending_workflow_candidate_status: WorkflowStatus | None = None
     source_agent: str | None = None
     version_count: int = Field(default=0, ge=0)
     evidence_count: int = Field(default=0, ge=0)
@@ -384,6 +419,8 @@ class SkillRecord(ReflectModel):
 
 
 class SkillVersionRecord(ReflectModel):
+    model_config = ConfigDict(str_strip_whitespace=False)
+
     id: str
     skill_id: str
     version: int = Field(ge=1)
@@ -421,12 +458,15 @@ class SkillMeasurementRecord(ReflectModel):
     before_value: float | None = None
     after_value: float | None = None
     verdict: str
-    confidence: float = Field(default=0, ge=0, le=1)
     measured_at: str
     details: dict[str, Any] = Field(default_factory=dict)
 
 
-class SkillUsageSessionRecord(ReflectModel):
+class SkillUsageOccurrenceRecord(ReflectModel):
+    usage_id: str = ""
+    execution_unit_id: str | None = None
+    source_kind: str = "legacy"
+    source_id: str = ""
     session_id: str
     skill_version_id: str | None = None
     title: str | None = None
@@ -436,7 +476,7 @@ class SkillUsageSessionRecord(ReflectModel):
     workspace: str | None = None
     state: str
     outcome: str | None = None
-    confidence: float = Field(default=0, ge=0, le=1)
+    rule_score: float = Field(default=0, ge=0, le=1, description='Uncalibrated usage rule weight, not a probability')
     observed_at: str
     evidence: dict[str, Any] = Field(default_factory=dict)
 
@@ -446,7 +486,7 @@ class SkillDetail(ReflectModel):
     versions: list[SkillVersionRecord] = Field(default_factory=list)
     installations: list[SkillInstallationRecord] = Field(default_factory=list)
     evidence: list[dict[str, Any]] = Field(default_factory=list)
-    usage_sessions: list[SkillUsageSessionRecord] = Field(default_factory=list)
+    usage_occurrences: list[SkillUsageOccurrenceRecord] = Field(default_factory=list)
     measurements: list[SkillMeasurementRecord] = Field(default_factory=list)
 
 
@@ -463,7 +503,7 @@ class LoopRecord(ReflectModel):
     occurrence_count: int = Field(default=0, ge=0)
     affected_session_count: int = Field(default=0, ge=0)
     state_change_count: int = Field(default=0, ge=0)
-    confidence: float = Field(default=0, ge=0, le=1)
+    rule_score: float = Field(default=0, ge=0, le=1)
     status: LoopStatus
     evidence: dict[str, Any] = Field(default_factory=dict)
     first_seen_at: str
@@ -499,13 +539,16 @@ class ImprovementSummary(ReflectModel):
     resolved_scope: ImprovementScope | None = None
     eligible_session_count: int = Field(default=0, ge=0)
     attribution_complete: bool = True
+    analysis_state: str = "ready"
+    analysis_coverage: dict[str, dict[str, int]] = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
 
 
 class AskEvidence(ReflectModel):
     kind: str
     id: str
     summary: str
-    confidence: float = Field(ge=0, le=1)
+    rule_score: float = Field(ge=0, le=1)
 
 
 class AskAnswer(ReflectModel):
@@ -513,7 +556,7 @@ class AskAnswer(ReflectModel):
     answer: str
     guidance: list[str]
     evidence: list[AskEvidence]
-    confidence: float = Field(ge=0, le=1)
+    rule_score: float = Field(ge=0, le=1)
     workflow_id: str | None = None
     freshness: str | None = None
     constraints: list[str] = Field(default_factory=list)
