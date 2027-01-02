@@ -178,7 +178,8 @@ provider. For a no-upload project, follow [Sensitive workspaces](#sensitive-work
    in at least three independent roots with a visible request. Preview explains
    overlap, missing operations, unknown targets, parallel steps and signal
    limits. A blocked preview reserves no budget. Shared procedures alone
-   cannot establish a recurring decision.
+   cannot establish a recurring decision. If procedure support changes, open
+   a fresh preview before starting analysis, even when the excerpts look identical.
 2. Inspect the model, instructions, all eight redacted inputs and omissions
    before continuing. Each packet keeps up to 36 events per root, favoring dialogue and both ends of the conversation. Long roots contribute the first and last six units. Masking is
    best effort. Anonymous session and execution labels distinguish child work and later turns.

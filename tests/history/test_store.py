@@ -246,9 +246,40 @@ def test_populated_initial_schema_upgrades_without_replay(history, tmp_path):
     assert page['messages'][0]['timestamp'] is None
     assert history.search(str(tmp_path), 'Saved')['matches']
     with history.open() as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 6
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 7
         assert db.execute('SELECT indexed_at FROM messages').fetchone()[0]
         assert json.loads(db.execute('SELECT checkpoint FROM sources').fetchone()[0]) == {'complete': True}
+
+
+def test_recent_receipt_upgrade_preserves_history_and_uses_index(history, tmp_path):
+    from reflect.background_agents import BackgroundAgents
+
+    root = str(tmp_path)
+    history.configure(root, include_content=True)
+    publish(history, source(tmp_path))
+    BackgroundAgents(history).configure(root, True)
+    with history.open() as db:
+        db.execute("DROP INDEX recent_agent_receipts")
+        db.execute("PRAGMA user_version=6")
+        db.executemany(
+            """INSERT INTO agent_receipts(task_id, workspace, agent, session_id, actor, created, name)
+               VALUES(?, ?, 'codex', 'one', '', ?, 'review')""",
+            ((str(i), root, i // 10) for i in range(10_000)),
+        )
+        checkpoints = db.execute("SELECT * FROM sources").fetchall()
+        assert checkpoints
+
+    for _ in range(2):
+        with HistoryStore(history.db_path).open() as db:
+            query = BackgroundAgents._recent_tasks
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query, (root,))]
+            assert any("recent_agent_receipts" in step for step in plan)
+            assert not any("TEMP B-TREE" in step for step in plan)
+            assert [int(r[0]) for r in db.execute(query, (root,))] == list(range(9999, 9978, -1))
+            assert db.execute("SELECT count(*) FROM agent_receipts").fetchone()[0] == 10_000
+            assert db.execute("SELECT * FROM sources").fetchall() == checkpoints
+            assert db.execute("SELECT count(*) FROM messages").fetchone()[0] == 1
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
 
 
 def test_adversarial_punctuation_cannot_stall_redaction():

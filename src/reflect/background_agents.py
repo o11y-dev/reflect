@@ -5,9 +5,10 @@ import hashlib
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 from uuid import uuid4
 
-from reflect.history.models import TICKET
+from reflect.history.models import TICKET, PolicyChanged
 from reflect.history.store import HistoryStore, redact, workspace_path
 from reflect.utils import _json_dumps
 
@@ -79,6 +80,17 @@ class BackgroundAgent:
 
 
 AGENTS = {'review': BackgroundAgent(review_target, PROCEDURE)}
+
+
+class _TaskRun(NamedTuple):
+    task_id: str
+    workspace: str
+    agent: str
+    outcome: str | None
+    status: str
+    unit: str | None
+    check: int | None
+    session_id: str
 
 
 class BackgroundAgents:
@@ -241,45 +253,73 @@ class BackgroundAgents:
             return {'agents': {name: {'enabled': name in enabled, 'active_decisions': active.get(name, 0)}
                                for name in AGENTS}, 'receipts': [dict(row) for row in counts]}
 
+    _recent_tasks = """
+        SELECT a.task_id, a.session_id, a.agent, s.id AS history_id
+        FROM agent_receipts a LEFT JOIN sessions s
+          ON s.workspace=a.workspace AND s.id=a.agent||':'||a.session_id
+          AND s.native_id=a.session_id AND s.agent=a.agent
+        WHERE a.workspace=? AND a.name='review'
+        ORDER BY a.created DESC,a.rowid DESC LIMIT 21
+    """
+
     def recent(self, conn, workspace: str) -> dict:
         """Recent review tasks only. Keep History availability separate from task credit."""
         from reflect.history.earlier import earlier_work
 
         root = workspace_path(workspace)
-        with self.store.open() as db:
-            db.execute("BEGIN")
-            tasks = db.execute("""SELECT a.task_id,a.session_id,a.agent,s.id AS history_id
-                FROM agent_receipts a LEFT JOIN sessions s
-                  ON s.workspace=a.workspace AND s.id=a.agent||':'||a.session_id
-                  AND s.native_id=a.session_id AND s.agent=a.agent
-                WHERE a.workspace=? AND a.name='review' ORDER BY a.created DESC,a.rowid DESC LIMIT 21""",
-                (root,)).fetchall()
-            pending = db.execute("""SELECT count(*) FROM review_offers o JOIN current_review_decisions d
-                ON d.id=o.decision_id WHERE d.workspace=? AND o.task_id IS NULL
-                AND o.created>unixepoch()-86400""", (root,)).fetchone()[0]
+        with self.store.read_snapshot(root) as db:
+            tasks = db.execute(self._recent_tasks, (root,)).fetchall()
+            ids = [row["task_id"] for row in tasks[:20]]
+            runs = {
+                row[0]: _TaskRun(*row)
+                for row in conn.execute(
+                    self._runs + """
+                    WHERE r.id IN (SELECT value FROM json_each(?)) AND r.workspace_path=?
+                    AND r.runtime_identity_conflict IS NULL""",
+                    (_json_dumps(ids), root),
+                )
+            }
+            linked = []
             earlier = {}
             for row in tasks[:20]:
-                sid = row['history_id']
+                run = runs.get(row["task_id"])
+                if not run or (run.agent, run.session_id) != (row["agent"], row["session_id"]):
+                    continue
+                sid = row["history_id"]
                 if sid and sid not in earlier:
-                    earlier[sid] = earlier_work(db, root, sid)['status']
-            ids = [row['task_id'] for row in tasks[:20]]
+                    earlier[sid] = earlier_work(db, root, sid, status_only=True)["status"]
+                linked.append((run, sid))
+
+        # Disabling Review can delete receipts during a search without changing
+        # History consent. Re-read the exact task identities before returning.
+        with self.store.read_snapshot(root) as db:
             records = self._receipts(db, root, ids)
-        runs = {r[0]: r for r in conn.execute(self._runs + """
-            WHERE r.id IN (SELECT value FROM json_each(?)) AND r.workspace_path=?
-            AND r.runtime_identity_conflict IS NULL""", (_json_dumps(ids), root))}
+            if len(records) != len(ids):
+                raise PolicyChanged("Review settings changed. Reload the workspace.")
+            pending = db.execute(
+                """SELECT count(*) FROM review_offers o JOIN current_review_decisions d
+                   ON d.id=o.decision_id WHERE d.workspace=? AND o.task_id IS NULL
+                   AND o.created>unixepoch()-86400""",
+                (root,),
+            ).fetchone()[0]
+
         items = []
-        for row in tasks[:20]:
-            run = runs.get(row["task_id"])
-            if not run or (run[2], run[7]) != (row["agent"], row["session_id"]):
-                continue
+        for run, sid in linked:
             item = self._item(run, records)
-            items.append({'task_run_id': run[0], 'history_id': row['history_id'], 'agent': run[2],
-                              'earlier': earlier.get(row['history_id'], 'unavailable'),
-                              'offered': item['offered'], 'context_prepared': item['context_prepared'],
-                              'disposition': item['disposition'], 'observed_check': item['observed_check'],
-                              'gap': item['gap']})
-        return {'items': items, 'truncated': len(tasks)>20, 'unclaimed_offers': pending,
-                    'unlinked_tasks': len(ids)-len(items), 'independent_benefit': None}
+            items.append({
+                "task_run_id": run.task_id, "history_id": sid, "agent": run.agent,
+                "earlier": earlier.get(sid, "unavailable"),
+                "offered": item["offered"], "context_prepared": item["context_prepared"],
+                "disposition": item["disposition"], "observed_check": item["observed_check"],
+                "gap": item["gap"],
+            })
+        return {
+            "items": items,
+            "truncated": len(tasks) > 20,
+            "unclaimed_offers": pending,
+            "unlinked_tasks": len(ids) - len(items),
+            "independent_benefit": None,
+        }
 
     _runs = """SELECT r.id,r.workspace_path,r.runtime_agent,r.outcome,r.status,
             u.id,u.verification_passed,r.runtime_session_id FROM mcp_task_runs r LEFT JOIN execution_units u
