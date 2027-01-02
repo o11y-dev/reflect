@@ -32,4 +32,5 @@ Other views retain their own scopes:
 
 The interface marks saved session filters inactive where they do not apply. Project filtering does not grant History content access or change a frozen comparison.
 
-This version uses backend API 16. Restart an older running backend after updating so project filters cannot be silently ignored.
+[Check the backend version after upgrading](upgrading.md#verify-the-installation)
+so an older server cannot silently ignore project filters.

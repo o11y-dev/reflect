@@ -39,6 +39,15 @@ def _load_bump_version():
 bump_version = _load_bump_version()
 
 
+def test_documented_client_headers_match_backend():
+    from reflect.backend_client import API_VERSION
+
+    for path in ("README.md", "docs/upgrading.md"):
+        guide = (release_workflow.ROOT / path).read_text(encoding="utf-8")
+        versions = re.findall(r"X-Reflect-API-Version:\s*(\d+)", guide)
+        assert set(versions) == {str(API_VERSION)}, path
+
+
 @pytest.mark.parametrize(
     ("version", "force", "arguments"),
     [

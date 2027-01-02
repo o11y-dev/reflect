@@ -1,6 +1,9 @@
 # Task interpretation and delivery
 
-Use the Delivery tab with a checkout root. This version uses backend API 19. Restart older backends after updating. The CLI defaults to your current directory. Use the exact workspace root recorded by Reflect. [Project filters](projects.md) in Sessions and Explore use recorded workspace identities; Delivery keeps its own checkout and evidence window.
+Use the Delivery tab with the exact checkout root recorded by Reflect. The CLI
+defaults to your current directory. Delivery keeps its own checkout and evidence
+window, separate from [project filters](projects.md) in Sessions and Explore.
+After an update, [verify that the backend matches the CLI](upgrading.md#verify-the-installation).
 
 ## Sensitive workspaces
 

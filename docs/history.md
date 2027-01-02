@@ -212,5 +212,4 @@ The [OpenTelemetry native audit](otel-history-evaluation.md) verifies exact sour
 retrieval and reported use with passing independent checks. It does not establish
 engineering savings; its earlier negative and incomplete comparisons remain recorded.
 
-The dashboard, CLI and MCP share backend API 19. After upgrading, restart
-any older backend, reload the browser and reconnect existing MCP clients.
+After upgrading, [verify the backend and reconnect existing clients](upgrading.md#verify-the-installation).

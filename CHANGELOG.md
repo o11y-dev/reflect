@@ -2,6 +2,18 @@
 
 ## 0.9.8 (unreleased)
 
+Pick up a ticket from an earlier session and see what your agent used in a review.
+
+- **Sessions** links a request to an earlier answer in the same workspace. Read the original message and later corrections. History works while analytics is still loading.
+- **Did Reflect help?** shows offers, agent-reported use and checks on the same task. A passing check alone cannot establish savings.
+- **Inbox** explains why a recurring decision qualifies or why the evidence falls short. A pilot with no supported check closes without a questionnaire.
+- **Delivery and Impact** keep repository activity, task interpretation and measured outcomes separate.
+
+**Upgrading** — This release uses backend API 19. Restart the server with your existing settings, reload the dashboard and reconnect MCP clients. Run `reflect doctor mcp` to verify the installation. Review the [upgrade guide](https://github.com/o11y-dev/reflect/blob/v0.9.8/docs/upgrading.md) before starting a previously frozen evaluation. History content indexing and model analysis remain opt-in.
+
+<details>
+<summary>Full changes, dependencies and migration notes</summary>
+
 ### Dependencies
 
 - Add ijson for bounded streaming of historical conversation documents.
@@ -17,7 +29,7 @@
 ### Added
 
 - Find earlier ticket exchanges directly in Sessions, `reflect history earlier` and the read-only `reflect_earlier_work` MCP tool. Links bind the workspace, conversation revision and message.
-- Inspect review offers, reported use, observed checks and missing evidence in Sessions and `reflect agents recent`. Restart the backend and reconnect MCP clients for API 19.
+- Inspect review offers, reported use, observed checks and missing evidence in Sessions and `reflect agents recent`.
 
 - Surface cited recurring decisions in Inbox with local feedback and an optional, preview-bound eight-conversation Intent pilot with optional MR/PR or PCR review sampling, anonymous session and execution labels, and four sealed review cases.
 
@@ -27,13 +39,13 @@
 
 - Add a local review-history diagnostic for comparing reference reuse and checking current repository knowledge without model calls.
 
-- Filter Sessions and Explore by a recorded project, with full-root choices, explicit unassigned sessions, shared usage/tool scope and persistent URLs. Backend API 16 requires restarting older backends so project filters cannot be silently ignored.
+- Filter Sessions and Explore by a recorded project, with full-root choices, explicit unassigned sessions, shared usage/tool scope and persistent URLs.
 
-- Freeze explicit OpenAI-key authentication across native pilot source capture, discovery and comparison. Pilot preparation records the credential mode and endpoint fingerprint; missing keys stop before reserving a model start. Backend API 15 requires restarting older daemons.
+- Freeze explicit OpenAI-key authentication across native pilot source capture, discovery and comparison. Pilot preparation records the credential mode and endpoint fingerprint; missing keys stop before reserving a model start.
 
 - Add a Project Knowledge guide connecting earlier-work search, current code locations, reviewed procedures and controlled benefit checks.
 
-- Browse and search local conversation History independently of analytics through Sessions, `reflect history`, four read-only MCP tools and the bundled `reflect-history` reference skill. Native indexing uses private SQLite/FTS storage, incremental checkpoints, revision-bound message windows and explicit workspace content/tool consent. Backend API 15 requires restarting older daemons.
+- Browse and search local conversation History independently of analytics through Sessions, `reflect history`, five read-only MCP tools and the bundled `reflect-history` reference skill. Native indexing uses private SQLite/FTS storage, incremental checkpoints, revision-bound message windows and explicit workspace content/tool consent.
 
 - Load session Summary, Execution, Changes and Evidence on demand from bounded canonical queries without reloading the conversation.
 
@@ -43,11 +55,11 @@
 
 - Read Cursor skill-authoring output as bounded native streams. Require a matching session and successful terminal record, extract the final assistant body, and support an explicit catalog-checked model route through discovery job arguments. Draft evidence and review gates still apply; native usage remains unverified.
 
-- Add explicit per-execution OpenAI-key authentication for native Codex evaluations. Freeze the endpoint and credential source, keep keys out of plans/arguments, and expose the configured mode separately from authentication success. Backend API 15 requires restarting older daemons.
+- Add explicit per-execution OpenAI-key authentication for native Codex evaluations. Freeze the endpoint and credential source, keep keys out of plans/arguments, and expose the configured mode separately from authentication success.
 
-- Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection. Backend API 15 requires restarting older daemons.
+- Enforce intervention availability before paired evaluation trials reserve a model start. Recheck exact reviewed skill availability and publication freshness, preserve baseline isolation, retain immutable preflight history and blocked reports, and require a frozen purpose for empty-context controls. Availability does not establish semantic applicability or actual selection.
 
-- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required. Backend API 15 requires restarting older daemons.
+- Add bounded, opt-in AI diagnosis of captured repository work through `reflect diagnose`. Freeze a text-only request and one-attempt budget, retain failures and token usage, and inspect evidence-cited hypotheses and guarded exact-version proposals in CLI, API, read-only MCP and Impact. Diagnosis cannot select, stage or deploy instructions; semantic verification and operator review remain required.
 
 - Automatically record model-free skill-maintenance assessments when tasks complete and reassess them after captured evidence refreshes. Inspect immutable receipts and bounded provenance graphs through CLI, API and MCP; distinguish reported completion, explicit selection, historical offers, observed references and check results. Authoring and deployment remain separate reviewed steps.
 
@@ -57,7 +69,7 @@
 
 - Automatically retain source-checked Python symbol locations from structured file observations during refresh. CLI, API and MCP context reuse compact matching locations without authoring rules; stale, unrelated and already-supplied locations are suppressed.
 
-- Add explicit `any_terms` skill-metadata retrieval across CLI, API and MCP for task-language queries. Return matched words and unassessed applicability, preserve strict search and registry filters, and require caller inspection before selecting instructions. Backend API 7 prevents silently ignored search modes on older servers.
+- Add explicit `any_terms` skill-metadata retrieval across CLI, API and MCP for task-language queries. Return matched words and unassessed applicability, preserve strict search and registry filters, and require caller inspection before selecting instructions.
 
 - Inspect compact skill-version applicability and exact-instruction views through CLI, API and MCP. Applicability remains explicitly unassessed, and incomplete previews carry truncation flags.
 
@@ -102,7 +114,7 @@
 ### Changed
 
 - Explain Inbox abstentions, evidence gaps and eligible recurring checks. Show exact citations, applicable conditions, exceptions and alternative choices. Recheck retained proposals locally after validator changes.
-- Link a Review hook offer to one exact task, worker and current source. Separate context, reported use and missing independent acceptance in session history. Restart older backends for API 18. The History migration preserves prior receipts without inventing past offers.
+- Link a Review hook offer to one exact task, worker and current source. Separate context, reported use and missing independent acceptance in session history. The History migration preserves prior receipts without inventing past offers.
 
 - Specify affected-path coverage and passing-base/failing-candidate behavioral assertions in opt-in Review guidance. This remains advisory: development replays still contain unsupported blockers and missing-context failures, so it is not a verified blocking gate.
 
@@ -124,13 +136,13 @@
 
 - Advance the backend API to 9 for typed task-status learning-receipt references; browser and CLI clients share the updated contract. Receipt freshness checks never promote completion claims to independent acceptance or authorize instruction use.
 
-- Treat retrieved memory as untrusted data with no instruction authority across context and inspection. Emit bounded JSON symbol locations, verify current definitions and captured lineage, reject unsafe paths and symlink races, and prevent attributes from overriding provenance. Source validation is freshness only; backend API 8 requires the hardened context contract.
+- Treat retrieved memory as untrusted data with no instruction authority across context and inspection. Emit bounded JSON symbol locations, verify current definitions and captured lineage, reject unsafe paths and symlink races, and prevent attributes from overriding provenance. Source validation checks freshness only.
 
 - Consult Reflect context when local evidence, a selected workflow or explicit task tracking is needed. Callers may continue without context/completion calls when no workflow applies; every started task still requires completion. Native evaluation prompts follow the same policy while retaining missing delivery/completion evidence and all observed overhead.
 
 - Require caller selection of an exact reviewed, deployed skill version before returning task instructions. Word matches retrieve unassessed candidates; draft steps are withheld. CLI `ask --skill-version`, API and MCP share selection and scope guards, and task starts no longer refresh or load the full skill evidence graph. Advance the backend API to 6 so clients cannot reuse automatic-selection backends.
 
-- Remove unsupported confidence claims from memory, pricing, specs and agent support. Memory shows source-check state; explicitly supplied scores remain nullable `reported_confidence` with a `reported_uncalibrated` basis, preserving real zeroes. Evidence, skill, workspace and execution weights use `rule_score` without changing their ranking policies. Schema 71 retains legacy memory values and raw evidence; backend API version 4 requires upgraded clients and publications.
+- Remove unsupported confidence claims from memory, pricing, specs and agent support. Memory shows source-check state; explicitly supplied scores remain nullable `reported_confidence` with a `reported_uncalibrated` basis, preserving real zeroes. Evidence, skill, workspace and execution weights use `rule_score` without changing their ranking policies. Schema 71 retains legacy memory values and raw evidence.
 
 - Label automatic task groups and workflow matching as keyword heuristics, with rule versions and matched terms. Rule weights are exposed as `rule_score`; Impact comparisons show observed sample counts and a 10% decision policy instead of synthetic confidence percentages. Saved reviews and frozen comparison membership survive the upgrade.
 
@@ -365,8 +377,6 @@
 - Automatic analysis and the dashboard default to a configurable seven-day window, retaining all captured history and all-time accounting. Explicit session and all-history refreshes remain available.
 - Simplified CLI service contexts, removed duplicate MCP migration checks and an unreachable cost-repair fallback, and clarified the shared writer lock's scope.
 
-### Fixed
-
 - Add compact graph ranking indexes so cold graph reads fetch evidence payloads only after node and edge limits, preserving selection and ordering.
 
 - Load Explore Usage directly from its displayed SQL views and rank recent graph call IDs before fetching details, preserving exact evidence while avoiding unused overview work and full payload sorts.
@@ -489,6 +499,8 @@
 - Context outlier findings include cache read and creation tokens; reasoning remains a diagnostic subset of output. The dashboard reports observed cache-read token share instead of labeling a reuse ratio as provider cache hit rate.
 - Guidance comparisons exclude calls with unknown model identity, keep reasoning output separate from observed-token means, and apply the result limit after matching a single model and an unambiguous task archetype.
 - Impact measurements of context outliers count cache read and cache creation tokens consistently without adding reasoning twice.
+
+</details>
 
 ## 0.9.7 (2026-08-11)
 

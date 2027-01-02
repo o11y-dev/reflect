@@ -36,16 +36,31 @@ evidence, workflow reviews, and SQLite state remain on your machine.
 
 ## Put earlier work to use
 
+You ask “Can we finish OPS-42?” in a new session. You investigated that
+ticket last week. In **Sessions**, choose the workspace, open the new conversation
+and look for **Earlier work**. Follow **Open earlier response** to the
+original message and check whether anyone corrected the answer.
+
+From the repository root, use the History ID and revision returned by the
+first command. This [ticket lookup](docs/history.md#continue-work-on-a-ticket)
+requires workspace content indexing and runs locally without a model.
+
+```bash
+reflect history sessions --period week
+reflect history earlier SESSION_ID --revision REVISION
+```
+
 | What you need | Where to go | What to verify |
 |---|---|---|
-| Find a previous decision or fix | Sessions and History | Open the source and check later corrections. |
-| Reuse a useful engineering procedure | Skills and Workflows | Review the exact version and its prerequisites. |
-| Decide whether the procedure helped | Impact | Check correctness, comparable time/cost and all setup overhead. |
+| Find a fix without a ticket number | [History search](docs/history.md) | Search for a distinctive phrase and read the source. |
+| See what an agent used in a review | [Sessions → Did Reflect help?](docs/project-knowledge.md#did-reflect-help) | Inspect the offer, reported use and observed check for the same task. |
+| Understand a recurring correction | [Inbox → View evidence](docs/intent-delivery.md#recurring-decisions-in-inbox) | Compare choices, exceptions and corrections across independent conversations. |
+| Reuse a procedure | [Skills and Workflows](#workflow-and-impact-lifecycle) | Review the exact version and its prerequisites. |
+| Measure whether it helped | [Impact](docs/evaluation.md) | Compare correctness, time and cost on similar tasks, including setup. |
 
-Start with the [Project Knowledge workflow](docs/project-knowledge.md). It connects
-searchable earlier work, current code locations and reviewed procedures to a
-bounded test on the next task. Results and missing evidence remain visible; the
-presence of a memory or skill does not establish a saving.
+A previous answer shows what was available. An agent can report using it.
+A passing check shows what was tested. Establishing that the guidance
+improved the result takes a separate comparison.
 
 ## Try guidance on engineering tasks
 
@@ -87,9 +102,9 @@ order: pipx, uv, then Python's pip in an isolated environment. It never uses
 in a terminal you choose the integrations and text-capture mode, while
 non-interactive use defaults to all detected agents with metadata-only capture.
 
-Re-run the same command to update Reflect. The script detects whether the active
-installation belongs to pipx, uv, or pip, upgrades it with that owner, and
-preserves the existing setup.
+For an existing installation, see [Upgrading Reflect](docs/upgrading.md).
+The installer detects pipx, uv or pip and preserves the existing setup.
+Restart an older server and reconnect MCP clients after upgrading.
 
 Prefer manual installation?
 
@@ -107,12 +122,20 @@ report server for login startup; pass `--no-autostart` to opt out.
 configuration from an observed event, an ingested session, and reconciled
 logical calls.
 
-Conversation [History](docs/history.md) works before analytics is ready. Use
-`reflect history status --workspace /path/to/repository` to inspect coverage.
-Content is off by default; explicitly enable redacted text for the selected
-workspace with `reflect history configure --include-content --workspace /path/to/repository`.
-Then use `reflect history search "previous decision" --workspace /path/to/repository`
-or browse Sessions. History does not require a model or start a tracked task.
+Conversation [History](docs/history.md) works before analytics is ready.
+Run `reflect history status` from the repository root to check coverage.
+New workspaces start with metadata only. If you want to index redacted
+conversation text in this workspace, run the following commands.
+
+```bash
+reflect history configure --include-content
+reflect history sync --wait
+reflect history search "previous decision"
+```
+
+`configure` replaces the workspace policy. The example uses 90 days of
+retention and excludes tool excerpts. Check the existing settings before
+changing them. History lookups do not start a tracked task or call a model.
 
 If a conversation seems to be missing from **Sessions**, compare its native
 record with the published dashboard using the local calendar date:
@@ -387,6 +410,8 @@ reflect usage --global --period week # all matching local usage for seven days
 reflect compare options --json       # discover matched cohorts and full session IDs
 reflect compare sessions A B         # lifetime resources, quality and context evidence
 reflect compare cohorts KEY REF CAND --json # compare discovered context profiles
+reflect history earlier SESSION_ID   # find a prior answer for the same ticket
+reflect agents recent                # inspect review evidence in this workspace
 reflect refresh --json               # explicit ingest and snapshot refresh
 reflect refresh --analysis-days 7    # bounded analysis, retaining all history
 reflect refresh --session SESSION_ID # explicitly refresh historical analysis
@@ -460,8 +485,8 @@ The dashboard, CLI and MCP use the same authenticated local FastAPI service.
 Resource comparisons use `GET /api/session-comparison-cohorts` for discovery and
 read-only `POST /api/session-comparisons` for sessions or matched context cohorts.
 MCP exposes the same contracts as `reflect_comparison_options` and `reflect_compare`.
-Backend API version 15 separates model activity records from request, aggregate,
-and unclassified usage observations; `llm_calls` remains only a storage/export name.
+Reflect separates model activity records from request, aggregate and
+unclassified usage observations. `llm_calls` remains a storage and export name.
 
 Automatic cohorts require closed root sessions with the same repository (or known
 workspace), agent, exact observed model, and one keyword heuristic task group. The
@@ -473,11 +498,11 @@ Deltas compare per-session medians, with sample sizes and totals reported separa
 Missing token buckets, incomplete prices and incompatible quality evidence suppress
 unsupported deltas. Zero reference values never produce percentage changes.
 
-Local API resources require `X-Reflect-API-Version: 15`; `/api/backend` remains an
-unversioned discovery handshake. Upgrade refreshes schema-71 analysis while preserving
-saved reviews, captured evidence and frozen comparison members. Impact reports actual
-sample counts and coverage; its 10% change threshold is a decision policy and does
-not establish statistical significance.
+Local API resources require `X-Reflect-API-Version: 19`. The unversioned
+`GET /api/backend` handshake reports the server version. See the
+[upgrade checks](docs/upgrading.md#verify-the-installation) for mixed versions.
+Impact reports sample counts and coverage. Its 10% change threshold is a
+decision policy and does not establish statistical significance.
 
 Memory shows source-check state: Current, Stale, Unchecked, or User supplied.
 These states describe source freshness or origin and do not verify factual accuracy.
@@ -493,7 +518,7 @@ absence of hidden provider context, and historical coalescing or missing hashes/
 remain uncertain. These comparisons establish neither causal savings nor semantic
 task success; strict verified outcomes remain in guidance efficiency. Use `--json`,
 `--offset`, `--limit` and `--context-offset` to inspect paginated evidence without the UI.
-Product commands start it automatically when needed. Reads use the last completed
+Product commands start the backend automatically when needed. Reads use the last completed
 snapshot while a separate worker ingests and derives new evidence. Workflow
 reviews and saved drafts use a separate local state store, so a refresh does not
 block review. Setup, gateway and server administration remain local commands.
@@ -657,7 +682,16 @@ evidence inspection commands above.
 
 ## Reflect MCP
 
-`reflect-mcp` is a local stdio MCP server. Its main tools are:
+`reflect-mcp` is a local stdio MCP server.
+
+`reflect_history_status`, `reflect_search`, `reflect_messages` and
+`reflect_history` read [workspace History](docs/history.md#agent-access).
+On explicit request, `reflect_earlier_work` finds earlier ticket exchanges
+by History session ID. `reflect_agents` inspects review evidence by published
+session ID. These calls are read-only. A calling agent may forward excerpts
+to a hosted model. Use the local CLI for private lookups.
+
+Other tools cover the task lifecycle, evidence and reviewed changes.
 
 - `reflect_context` — start task-specific guidance
 - `reflect_record_milestone` — record idempotent workflow checkpoints
